@@ -11,6 +11,7 @@ import (
 
 	"github.com/eul-ai/eul/app"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/backend/abliteration"
 	"github.com/eul-ai/eul/backend/codex"
 	"github.com/eul-ai/eul/backend/opencodego"
 	"github.com/eul-ai/eul/backend/openrouter"
@@ -42,7 +43,7 @@ func main() {
 		stdout:     os.Stdout,
 		stderr:     os.Stderr,
 		interrupts: interrupts,
-		backends:   backend.Registry{codex.New(), opencodego.New(), openrouter.New()},
+		backends:   backend.Registry{codex.New(), opencodego.New(), openrouter.New(), abliteration.New()},
 		openURL:    openBrowser,
 	})
 
