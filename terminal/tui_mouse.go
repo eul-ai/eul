@@ -123,37 +123,30 @@ func selectedTextFromRows(rows []screenRow, bounds selectionBounds) string {
 		if row > startRow {
 			selected.WriteByte('\n')
 		}
-		selected.WriteString(selectedLineText(rows[row].text, row, bounds, 0))
+		content := cellRange{start: rows[row].content.start, end: text.Width(rows[row].text)}
+		selected.WriteString(selectedLineText(rows[row].text, row, bounds, content))
 	}
 	return selected.String()
 }
 
-func selectedLineText(line string, row int, bounds selectionBounds, leftPadding int) string {
-	columns := selectedColumns(line, row, bounds)
-	selected := text.Slice(line, columns.start, columns.end)
-	selected = strings.TrimRightFunc(selected, unicode.IsSpace)
-	return trimLeftPadding(selected, leftPadding)
+func selectedLineText(line string, row int, bounds selectionBounds, content cellRange) string {
+	columns := selectedColumns(line, row, bounds, content)
+	return strings.TrimRightFunc(text.Slice(line, columns.start, columns.end), unicode.IsSpace)
 }
 
-func trimLeftPadding(line string, padding int) string {
-	for padding > 0 && strings.HasPrefix(line, " ") {
-		line = line[1:]
-		padding--
-	}
-	return line
-}
-
-func selectedColumns(line string, row int, bounds selectionBounds) cellRange {
-	width := text.Width(line)
-	start := 0
-	end := width
+// selectedColumns returns the selected cells among those of the content.
+func selectedColumns(line string, row int, bounds selectionBounds, content cellRange) cellRange {
+	selected := content
 	if row == bounds.start.row {
-		start, _ = cellRangeAt(line, bounds.start.column)
+		start, _ := cellRangeAt(line, bounds.start.column)
+		selected.start = max(selected.start, start)
 	}
 	if row == bounds.end.row {
-		_, end = cellRangeAt(line, bounds.end.column)
+		_, end := cellRangeAt(line, bounds.end.column)
+		selected.end = min(selected.end, end)
 	}
-	return cellRange{start: max(0, min(width, start)), end: max(0, min(width, end))}
+	selected.end = max(selected.start, selected.end)
+	return selected
 }
 
 func cellRangeAt(line string, column int) (int, int) {
@@ -179,18 +172,20 @@ func highlightSelection(model *tuiModel, layout tuiLayout, rows []screenRow) {
 		return
 	}
 
-	firstRow, padding := 0, 0
+	firstRow := 0
 	if bounds.start.conversation {
-		firstRow, padding = model.conversation.top, conversationPadding
+		firstRow = model.conversation.top
 		rows = rows[:layout.conversationHeight]
 	}
 	for index, row := range rows {
 		if firstRow+index < bounds.start.row || firstRow+index > bounds.end.row {
 			continue
 		}
-		line := strings.TrimRightFunc(row.text, unicode.IsSpace)
-		columns := selectedColumns(line, firstRow+index, bounds)
-		columns.start = max(columns.start, min(padding, text.Width(line)))
+		content := row.content
+		if !bounds.start.conversation {
+			content.end = max(content.start, text.Width(strings.TrimRightFunc(row.text, unicode.IsSpace)))
+		}
+		columns := selectedColumns(row.text, firstRow+index, bounds, content)
 		if columns.start < columns.end {
 			rows[index] = row.reverse(columns)
 		}

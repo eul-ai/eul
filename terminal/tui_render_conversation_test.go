@@ -2,7 +2,6 @@ package terminal
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,39 +11,34 @@ import (
 	"github.com/eul-ai/eul/terminal/text"
 )
 
-func TestConversationBlocksUseCurrentTheme(t *testing.T) {
-	lines := conversationLines([]session.Entry{
-		{Kind: session.EntryUser, Text: "user"},
-		{Kind: session.EntryAssistant, Text: "assistant"},
-		{Kind: session.EntryReasoning, Text: "summary"},
-		{Kind: session.EntryToolPending, ToolName: "pending tool"},
-		{Kind: session.EntryTool, ToolName: "successful tool"},
-		{Kind: session.EntryToolError, ToolName: "failed tool"},
-		{Kind: session.EntryContext, Text: "context"},
-		{Kind: session.EntryError, Text: "error"},
-	}, 40)
-	want := map[string]lineStyle{
-		"user":            {foreground: currentTheme.strong},
-		"assistant":       {foreground: currentTheme.text},
-		"summary":         {foreground: currentTheme.muted, italic: true},
-		"pending tool":    {foreground: currentTheme.text, background: currentTheme.toolPendingBackground, paintBackground: true},
-		"successful tool": {foreground: currentTheme.text, background: currentTheme.toolSuccessBackground, paintBackground: true},
-		"failed tool":     {foreground: currentTheme.text, background: currentTheme.toolErrorBackground, paintBackground: true},
-		"context":         {foreground: currentTheme.muted},
-		"error":           {foreground: currentTheme.failure},
-	}
-	for _, line := range lines {
-		style, ok := want[line.text]
-		if !ok {
-			continue
-		}
-		if line.style != style || line.padding != conversationPadding {
-			t.Fatalf("line %q = %+v, want style %+v and padding %d", line.text, line, style, conversationPadding)
-		}
-		delete(want, line.text)
-	}
-	if len(want) != 0 {
-		t.Fatalf("missing themed lines: %+v", want)
+func TestConversationEntriesHaveLabelsAndColors(t *testing.T) {
+	you := lineStyle{foreground: currentTheme.strong, bold: true}
+	muted := lineStyle{foreground: currentTheme.muted}
+	for _, test := range []struct {
+		entry session.Entry
+		label string
+		color terminalColor
+		style lineStyle
+	}{
+		{entry: session.Entry{Kind: session.EntryUser, Text: "content"}, label: "you", color: currentTheme.you, style: you},
+		{entry: session.Entry{Kind: session.EntryAssistant, Text: "content"}, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryReasoning, Text: "content"}, style: lineStyle{foreground: currentTheme.muted, italic: true}},
+		{entry: session.Entry{Kind: session.EntryToolPending, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.muted, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryTool, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.muted, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryToolError, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.failure, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryContext, Text: "content"}, style: muted},
+		{entry: session.Entry{Kind: session.EntryInfo, Text: "content"}, style: muted},
+		{entry: session.Entry{Kind: session.EntryError, Text: "content"}, label: "error", color: currentTheme.failure, style: lineStyle{foreground: currentTheme.failure}},
+	} {
+		t.Run(string(test.entry.Kind), func(t *testing.T) {
+			lines := conversationBlockLines(test.entry, 80)
+			if len(lines) != 1 || lines[0].text != "content" || lines[0].style != test.style || lines[0].label.Text != test.label {
+				t.Fatalf("lines = %+v", lines)
+			}
+			if test.label != "" && !strings.Contains(encodeLine(lines[0], 80), ansiForeground(test.color)) {
+				t.Fatalf("label color is missing: %q", encodeLine(lines[0], 80))
+			}
+		})
 	}
 }
 
@@ -58,13 +52,8 @@ func TestUserMessagesRenderInlineMarkdown(t *testing.T) {
 	}
 
 	rendered := encodeLine(lines[0], 80)
-	for _, want := range []string{
-		ansiBold + "bold" + ansiNormalIntensity,
-		ansiItalic + "italic" + ansiNotItalic,
-	} {
-		if !strings.Contains(rendered, want) {
-			t.Fatalf("rendered line %q omits %q", rendered, want)
-		}
+	if want := ansiItalic + "italic" + ansiNotItalic; !strings.Contains(rendered, want) || !strings.Contains(rendered, ansiBold) {
+		t.Fatalf("rendered line %q omits %q", rendered, want)
 	}
 }
 
@@ -96,7 +85,7 @@ func TestToolDiffRemainsHardWrapped(t *testing.T) {
 			Diff: []agent.ToolDiffLine{{Kind: agent.ToolDiffLineContext, OldLine: 1, NewLine: 1, Text: "abc def"}},
 		},
 	}}, 10)
-	if !slices.ContainsFunc(lines, func(line styledLine) bool { return line.text == " 1 abc d" }) {
+	if !slices.ContainsFunc(lines, func(line styledLine) bool { return line.text == "abc de" && line.label.Text == "1" }) {
 		t.Fatalf("lines = %+v", lines)
 	}
 }
@@ -111,14 +100,13 @@ func TestAssistantFencedCodeUsesCodePresentation(t *testing.T) {
 	}
 
 	code := lines[1]
-	if code.prefixText != "" || code.style.foreground != currentTheme.strong || len(code.spans) != 1 || code.spans[0].Style != (text.Style{}) {
+	if code.style.foreground != currentTheme.strong || len(code.spans) != 1 || code.spans[0].Style != (text.Style{}) {
 		t.Fatalf("code style = %+v", code)
 	}
 
 	rendered := encodeLine(code, 80)
-	want := ansiColors(currentTheme.strong, terminalColor{}, false) + " **literal**"
-	if !strings.Contains(rendered, want) {
-		t.Fatalf("rendered code = %q, want %q", rendered, want)
+	if !strings.HasPrefix(rendered, ansiForeground(currentTheme.strong)) || !strings.Contains(rendered, "**literal**") {
+		t.Fatalf("rendered code = %q", rendered)
 	}
 }
 
@@ -139,7 +127,7 @@ func TestAssistantBlockQuoteUsesMutedGutter(t *testing.T) {
 	}
 
 	rendered := encodeLine(lines[0], 20)
-	want := ansiForeground(currentTheme.muted) + "│ " + ansiForeground(currentTheme.text) + "quote"
+	want := "│ " + ansiForeground(currentTheme.text) + "quote"
 	if !strings.Contains(rendered, want) {
 		t.Fatalf("rendered quote = %q, want %q", rendered, want)
 	}
@@ -161,21 +149,17 @@ func TestAssistantLinksAreClickable(t *testing.T) {
 	}
 }
 
-func TestAssistantReasoningAndToolDetailsRenderInlineMarkdown(t *testing.T) {
+func TestAssistantAndReasoningRenderInlineMarkdown(t *testing.T) {
 	lines := conversationLines([]session.Entry{
 		{Kind: session.EntryReasoning, Text: "**Planning**"},
 		{Kind: session.EntryAssistant, Text: "Use *care* and **`code`**"},
-		{Kind: session.EntryTool, ToolName: "launch_subagents", Tool: agent.ToolPresentation{
-			Arguments: "(3)", Markdown: true,
-			Lines: []string{"1. complete — Read `./terminal/api.go`"}, Outcome: "ok",
-		}},
 	}, 80)
 	if lines[0].text != "Planning" || lines[2].text != "Use care and code" {
 		t.Fatalf("lines = %+v", lines)
 	}
 
 	reasoning := encodeLine(lines[0], 80)
-	if !strings.Contains(reasoning, ansiBold+"Planning") || !strings.Contains(reasoning, ansiItalic) {
+	if !strings.Contains(reasoning, ansiBold) || !strings.Contains(reasoning, ansiItalic) {
 		t.Fatalf("reasoning line = %q", reasoning)
 	}
 	assistant := encodeLine(lines[2], 80)
@@ -185,43 +169,6 @@ func TestAssistantReasoningAndToolDetailsRenderInlineMarkdown(t *testing.T) {
 	code := ansiForeground(currentTheme.strong) + ansiBold + "code" + ansiForeground(currentTheme.text) + ansiNormalIntensity
 	if !strings.Contains(assistant, code) {
 		t.Fatalf("assistant code = %q", assistant)
-	}
-
-	var heading, detail *styledLine
-	for index := range lines {
-		switch lines[index].text {
-		case "launch_subagents (3) — ok":
-			heading = &lines[index]
-		case "1. complete — Read ./terminal/api.go":
-			detail = &lines[index]
-		}
-	}
-	if heading == nil || detail == nil {
-		t.Fatalf("tool lines = %+v", lines)
-	}
-	renderedHeading := encodeLine(*heading, 80)
-	if !strings.Contains(renderedHeading, ansiForeground(currentTheme.strong)+ansiBold+"launch_subagents") || !strings.Contains(renderedHeading, ansiForeground(currentTheme.text)+ansiNormalIntensity+" (3)") {
-		t.Fatalf("tool heading = %q", renderedHeading)
-	}
-	renderedDetail := encodeLine(*detail, 80)
-	if strings.Contains(detail.text, "`") || !strings.Contains(renderedDetail, ansiForeground(currentTheme.strong)+"./terminal/api.go"+ansiForeground(currentTheme.text)) {
-		t.Fatalf("tool detail = %q", renderedDetail)
-	}
-}
-
-func TestToolTruncationMarkerIsMuted(t *testing.T) {
-	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryTool,
-		ToolName: "write",
-		Tool: agent.ToolPresentation{
-			Arguments:      "tool/subagent.go",
-			Lines:          []string{"package tool", "opaque-summary"},
-			LinesTruncated: true,
-		},
-	}}, 80)
-
-	if len(lines) < 2 || lines[len(lines)-2].style.foreground != currentTheme.muted {
-		t.Fatalf("tool lines = %+v", lines)
 	}
 }
 
@@ -234,8 +181,6 @@ func TestBashToolShowsOutputTailAndDuration(t *testing.T) {
 			Lines:     []string{"one", "two", "three", "ok github.com/eul-ai/eul/cmd", "ok github.com/eul-ai/eul/provider", "ok github.com/eul-ai/eul/terminal", "ok github.com/eul-ai/eul/tool", "ok github.com/eul-ai/eul/terminal race"},
 			TailLines: 5,
 			Elapsed:   2*time.Second + 900*time.Millisecond,
-			Timeout:   120 * time.Second,
-			Outcome:   "exit status: 0",
 		},
 	}}, 80)
 
@@ -248,10 +193,8 @@ func TestBashToolShowsOutputTailAndDuration(t *testing.T) {
 			t.Fatalf("lines = %+v, missing %q", lines, want)
 		}
 	}
-	if slices.IndexFunc(texts, func(text string) bool {
-		return strings.Contains(text, (2*time.Second+900*time.Millisecond).String()) && strings.Contains(text, strconv.Itoa(int((120*time.Second)/time.Second))+"s")
-	}) < 0 {
-		t.Fatalf("lines omit dynamic durations: %+v", lines)
+	if details := text.Plain(lines[0].details); details != "2.9s" {
+		t.Fatalf("details = %q", details)
 	}
 	for _, hidden := range []string{"one", "two", "three"} {
 		if slices.Contains(texts, hidden) {
@@ -260,22 +203,34 @@ func TestBashToolShowsOutputTailAndDuration(t *testing.T) {
 	}
 }
 
-func TestPendingBashToolShowsElapsedTime(t *testing.T) {
-	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryToolPending,
-		ToolName: "bash",
-		Tool: agent.ToolPresentation{
-			Lines:   []string{"running"},
-			Elapsed: time.Second + 200*time.Millisecond,
-		},
-	}}, 80)
-
-	var texts []string
-	for _, line := range lines {
-		texts = append(texts, line.text)
-	}
-	if !slices.Contains(texts, "running") || slices.IndexFunc(texts, func(text string) bool { return strings.Contains(text, (time.Second + 200*time.Millisecond).String()) }) < 0 {
-		t.Fatalf("lines = %+v", lines)
+func TestToolDetailsDescribeOutcome(t *testing.T) {
+	added := agent.ToolDiffLine{Kind: agent.ToolDiffLineAdded, NewLine: 1, Text: "new"}
+	removed := agent.ToolDiffLine{Kind: agent.ToolDiffLineRemoved, OldLine: 1, Text: "old"}
+	for _, test := range []struct {
+		name  string
+		kind  session.EntryKind
+		tool  agent.ToolPresentation
+		width int
+		want  string
+		below string
+	}{
+		{name: "running", kind: session.EntryToolPending, tool: agent.ToolPresentation{Elapsed: 1200 * time.Millisecond}, width: 80, want: "1.2s"},
+		{name: "minutes", kind: session.EntryTool, tool: agent.ToolPresentation{Elapsed: 72*time.Second + 300*time.Millisecond}, width: 80, want: "1m12s"},
+		{name: "changes", kind: session.EntryTool, tool: agent.ToolPresentation{Diff: []agent.ToolDiffLine{removed, added, added}}, width: 80, want: "+2 -1"},
+		{name: "failure", kind: session.EntryToolError, tool: agent.ToolPresentation{Outcome: "exit status: 1", Elapsed: time.Second}, width: 80, want: "exit status: 1  1.0s"},
+		{name: "long failure", kind: session.EntryToolError, tool: agent.ToolPresentation{Outcome: strings.Repeat("x", 31), Elapsed: time.Second}, width: 112, want: "1.0s", below: strings.Repeat("x", 31)},
+		{name: "narrow failure", kind: session.EntryToolError, tool: agent.ToolPresentation{Outcome: "interrupted", Elapsed: 72 * time.Second}, width: 40, want: "1m12s", below: "interrupted"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.tool.Arguments = "title"
+			lines := conversationBlockLines(session.Entry{Kind: test.kind, ToolName: "bash", Tool: test.tool}, test.width)
+			if got := text.Plain(lines[0].details); got != test.want || lines[0].text != "title" {
+				t.Fatalf("line = %+v, details = %q, want %q", lines[0], got, test.want)
+			}
+			if test.below != "" && (len(lines) != 2 || lines[1].text != test.below) {
+				t.Fatalf("lines = %+v, want %q below the title", lines, test.below)
+			}
+		})
 	}
 }
 
@@ -295,7 +250,7 @@ func TestToolTailLimitCountsWrappedVisualLines(t *testing.T) {
 			bodyLines++
 		}
 	}
-	if bodyLines != 5 || slices.IndexFunc(lines, func(line styledLine) bool { return line.text != "" && line.style.foreground == currentTheme.muted }) < 0 {
+	if bodyLines != 5 || len(lines) != bodyLines+2 {
 		t.Fatalf("lines = %+v", lines)
 	}
 }
@@ -333,44 +288,25 @@ func TestToolDiffLinesUseAddedRemovedAndContextColors(t *testing.T) {
 	}}, 80)
 
 	want := map[string]terminalColor{
-		" 1 before":             currentTheme.muted,
-		"-2 old":                currentTheme.removed,
-		"+2 new":                currentTheme.added,
-		" 3 after":              currentTheme.muted,
-		"   … (diff truncated)": currentTheme.muted,
+		"1 before":            currentTheme.muted,
+		"- 2 old":             currentTheme.removed,
+		"+ 2 new":             currentTheme.added,
+		"3 after":             currentTheme.muted,
+		" … (diff truncated)": currentTheme.muted,
 	}
 	for _, line := range lines {
-		color, exists := want[line.text]
+		shown := line.label.Text + " " + line.text
+		color, exists := want[shown]
 		if !exists {
 			continue
 		}
-		if line.style.foreground != color || line.style.background != currentTheme.toolSuccessBackground || !line.style.paintBackground {
-			t.Fatalf("diff line %q style = %+v", line.text, line.style)
+		if line.style.foreground != color || !strings.Contains(encodeLine(line, 80), ansiForeground(color)) {
+			t.Fatalf("diff line %q = %+v, want color %+v", shown, line, color)
 		}
-
-		rendered := encodeLine(line, 80)
-		if !strings.Contains(rendered, ansiForeground(color)) {
-			t.Fatalf("diff line %q does not render color %+v: %q", line.text, color, rendered)
-		}
-		delete(want, line.text)
+		delete(want, shown)
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing diff lines: %+v in %+v", want, lines)
-	}
-}
-
-func TestToolBlockHasHorizontalAndVerticalPadding(t *testing.T) {
-	lines := conversationLines([]session.Entry{{Kind: session.EntryTool, ToolName: "tool output"}}, 40)
-	if len(lines) != 3 {
-		t.Fatalf("lines = %+v", lines)
-	}
-	for index, line := range lines {
-		if line.padding != conversationPadding || line.style.background != currentTheme.toolSuccessBackground || !line.style.paintBackground {
-			t.Fatalf("line %d = %+v", index, line)
-		}
-	}
-	if lines[0].text != "" || lines[1].text != "tool output" || lines[2].text != "" {
-		t.Fatalf("lines = %+v", lines)
 	}
 }
 
@@ -394,16 +330,6 @@ func TestSubmittedImagesRenderInline(t *testing.T) {
 	lines := conversationBlockLines(session.Entry{Kind: session.EntryUser, Content: content}, 80)
 	if len(lines) != 1 || !strings.Contains(lines[0].text, "before ") || !strings.Contains(lines[0].text, " after") || strings.Index(lines[0].text, "before ") >= strings.Index(lines[0].text, " after") {
 		t.Fatalf("lines = %+v", lines)
-	}
-}
-
-func TestPaddedBlockBackgroundFillsWidth(t *testing.T) {
-	style := blockPresentation(session.EntryTool)
-	frame := encodeLine(styledLine{text: "x", style: style, padding: conversationPadding}, 6)
-
-	want := ansiColors(style.foreground, style.background, true) + strings.Repeat(" ", conversationPadding) + "x" + strings.Repeat(" ", 6-conversationPadding-1) + ansiReset
-	if !strings.Contains(frame, want) {
-		t.Fatalf("line = %q, want full-width background sequence %q", frame, want)
 	}
 }
 

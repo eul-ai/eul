@@ -258,16 +258,15 @@ func description(entries []Entry) string {
 	return ""
 }
 
+// toolResultOutcome is empty for a success that needs no remark. An error
+// without a presentation of its own is described by its output.
 func toolResultOutcome(result agent.ToolResult, presentation agent.ToolPresentation) string {
-	if presentation.Outcome != "" {
+	if !result.IsError || result.Presentation != nil && presentation.Outcome != "" {
 		return presentation.Outcome
-	}
-	if !result.IsError {
-		return "ok"
 	}
 	detail, _, _ := strings.Cut(result.Output, "\n")
 	if detail == "" {
-		return "error"
+		return "failed"
 	}
-	return "error: " + detail
+	return detail
 }

@@ -15,14 +15,19 @@ func TestResumePickerReturnsSelection(t *testing.T) {
 		newID = "fedcba9876543210fedcba9876543210"
 	)
 	now := time.Now()
-	terminal := newTestTerminal(t, 80, 24, &fakeSession{summaries: []session.Summary{
+	terminal := newTestTerminal(t, 112, 24, &fakeSession{summaries: []session.Summary{
 		{ID: newID, Description: "new prompt", UpdatedAt: now, Active: true},
 		{ID: oldID, Description: "old prompt", UpdatedAt: now.Add(-time.Hour)},
 	}})
 	terminal.submit("/resume")
 	picker := terminal.pickerRows()
-	if len(picker) != 2 || !strings.HasPrefix(picker[0], "> new prompt") || !strings.Contains(picker[0], newID) || !strings.Contains(picker[1], oldID) {
+	if len(picker) != 2 || !strings.HasPrefix(picker[0], "› new prompt") || !strings.Contains(picker[0], newID) || !strings.Contains(picker[1], oldID) {
 		t.Fatalf("picker = %q", picker)
+	}
+
+	terminal.resize(60, 24)
+	if narrow := terminal.pickerRows(); !strings.HasPrefix(narrow[0], "› new prompt") || !strings.HasSuffix(narrow[0], "interrupted") {
+		t.Fatalf("narrow picker = %q", narrow)
 	}
 
 	terminal.typeText("ignored")

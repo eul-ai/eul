@@ -12,48 +12,60 @@ import (
 	"github.com/eul-ai/eul/terminal/text"
 )
 
-func renderStatus(model *tuiModel, width int) (string, string, string) {
-	spinner, activity := activityText(model)
-	left := spinner + activity
+// renderStatus drops the model before the usage when they do not both fit.
+func renderStatus(model *tuiModel) styledLine {
 	settings := model.session.Settings()
-	modelText := model.model + " (" + clip.SingleLine(string(settings.ThinkingLevel), 40) + ")"
+	name := model.model + detailSeparator + clip.SingleLine(string(settings.ThinkingLevel), 40)
 	if settings.FastMode {
-		modelText += " fast"
+		name += detailSeparator + "fast"
 	}
-	if model.sessionID != "" {
-		modelText += " · session " + text.Truncate(model.sessionID, 8, false)
-	}
-	contextLong, contextShort := contextText(model.contextTokens, model.contextWindow)
 	usageLong, usageShort := providerUsageText(model.providerUsage, time.Now())
 
-	candidates := []string{
-		modelText + " · " + contextLong,
-		modelText + " · " + contextShort,
-		contextShort,
-		"",
-	}
-	if usageLong != "" {
-		candidates = []string{
-			modelText + " · " + contextLong + " · " + usageLong,
-			modelText + " · " + contextShort + " · " + usageShort,
-			contextShort + " · " + usageShort,
-			usageLong,
-			usageShort,
-			modelText + " · " + contextLong,
-			contextShort,
-			"",
+	label := mutedSpan(contextText(model.contextTokens, model.contextWindow))
+	line := styledLine{label: label, column: contentColumn(model.width, label.Text), style: lineStyle{foreground: currentTheme.muted}}
+	available := contentWidth(model.width, line.column)
+	for _, candidate := range [][2]string{{name, usageLong}, {name, usageShort}, {"", usageLong}, {"", usageShort}} {
+		title, usage := candidate[0], candidate[1]
+		if usage != "" && text.Width(title)+len(detailSeparator)+text.Width(usage) <= available {
+			line.text, line.details = title, []text.Span{{Text: usage}}
+			return line
 		}
 	}
-	for _, right := range candidates {
-		gap := 0
-		if right != "" && left != "" {
-			gap = 1
-		}
-		if text.Width(left)+gap+text.Width(right) <= width {
-			return spinner, activity, right
-		}
+	line.text = name
+	return line
+}
+
+// renderMessage shows what needs attention above the input.
+func renderMessage(model *tuiModel) styledLine {
+	line := styledLine{column: contentColumn(model.width, ""), style: lineStyle{foreground: currentTheme.muted}}
+	switch {
+	case model.activity.kind == activityError:
+		line.text = model.activity.detail
+		line.style.foreground = currentTheme.failure
+	case model.activity.kind == activityRetrying:
+		line.text = model.activity.detail
+	case model.conversation.top < model.conversation.bottom():
+		line.text = "↓ more (alt+↓)"
 	}
-	return spinner, text.Truncate(activity, width-text.Width(spinner), true), ""
+	return line
+}
+
+// inputLabel shows whose turn it is.
+func inputLabel(model *tuiModel) text.Span {
+	current := model.activity
+	if current.kind == activityError && model.running {
+		current = model.pendingToolActivity()
+	}
+	if !current.animated() {
+		return youLabel()
+	}
+
+	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+	label := text.Span{Text: frames[model.spinner%len(frames)], Style: text.Style{Foreground: text.ForegroundWorking}}
+	if model.width >= gutterMinimumScreen {
+		label.Text += " " + activityName(current)
+	}
+	return label
 }
 
 func providerUsageText(usage backend.AccountUsage, now time.Time) (string, string) {
@@ -160,45 +172,30 @@ func usageWindowLabel(duration time.Duration) string {
 	}
 }
 
-func activityText(model *tuiModel) (string, string) {
-	label := "ready"
-	switch model.activity.kind {
+func activityName(activity activity) string {
+	switch activity.kind {
 	case activityThinking:
-		label = "thinking"
+		return "thinking"
 	case activityResponding:
-		label = "responding"
+		return "responding"
 	case activityRetrying:
-		label = "retrying"
-		if model.activity.detail != "" {
-			label += " (" + model.activity.detail + ")"
-		}
+		return "retrying"
 	case activityCompacting:
-		label = "compacting"
-	case activityTool:
-		label = model.activity.detail
+		return "compacting"
 	case activityCanceling:
-		label = "canceling"
-	case activityError:
-		label = "error: " + model.activity.detail
+		return "canceling"
+	case activityTool:
+		return toolLabel(activity.detail)
+	default:
+		return ""
 	}
-	if model.permission.active() {
-		return "", "waiting for permission"
-	}
-	if !model.activity.animated() {
-		return "", label
-	}
-	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-	return frames[model.spinner%len(frames)], " " + label
 }
 
-func contextText(tokens, window int64) (string, string) {
+func contextText(tokens, window int64) string {
 	if window <= 0 {
-		text := "context " + formatTokens(tokens)
-		return text, text
+		return formatTokens(tokens)
 	}
-
-	text := fmt.Sprintf("context %d%%", tokens*100/window)
-	return text, text
+	return strconv.FormatInt(tokens*100/window, 10) + "%"
 }
 
 func formatTokens(tokens int64) string {

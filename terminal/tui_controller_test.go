@@ -24,14 +24,14 @@ func TestTurnShowsEventsInOrder(t *testing.T) {
 		t.Fatalf("sent = %+v", terminal.session.sent)
 	}
 	terminal.requireInput("")
-	terminal.requireStatus("thinking")
+	terminal.requireLabel("thinking")
 
 	terminal.events(
 		agent.Event{Kind: agent.EventAssistantText, Text: "answer"},
 		agent.Event{Kind: agent.EventContextUsage, Usage: agent.Usage{TotalTokens: 42}},
 	)
 	terminal.receive(terminal.session.settle(nil))
-	terminal.requireStatus("ready")
+	terminal.requireLabel("you")
 	terminal.requireStatus("42%")
 	if hello, answer := strings.Index(terminal.screen(), "hello"), strings.Index(terminal.screen(), "answer"); hello < 0 || answer < hello {
 		t.Fatalf("screen = %s", terminal.screen())
@@ -79,7 +79,7 @@ func TestOperationsShowTheirActivity(t *testing.T) {
 		t.Run(test.input, func(t *testing.T) {
 			terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{{Name: "review"}}}})
 			terminal.submit(test.input)
-			terminal.requireStatus(test.activity)
+			terminal.requireLabel(test.activity)
 			if sent := contentTexts(terminal.session.sent); !slices.Equal(sent, test.sent) {
 				t.Fatalf("sent = %q", sent)
 			}
@@ -91,7 +91,7 @@ func TestOperationsShowTheirActivity(t *testing.T) {
 				t.Fatalf("start error = %v", err)
 			}
 			failing.render()
-			failing.requireStatus("ready")
+			failing.requireLabel("you")
 		})
 	}
 }
@@ -110,7 +110,7 @@ func TestCompactionResetsContext(t *testing.T) {
 		agent.Event{Kind: agent.EventCompactionEnd, Usage: agent.Usage{TotalTokens: 100}},
 	)
 	terminal.receive(terminal.session.settle(nil))
-	terminal.requireStatus("ready")
+	terminal.requireLabel("you")
 	terminal.requireStatus("0%")
 	terminal.requireScreen("existing conversation", "Context compacted")
 }
@@ -179,11 +179,12 @@ func TestCommandsWhileRunning(t *testing.T) {
 	if level := terminal.session.Settings().ThinkingLevel; level != agent.ThinkingHigh {
 		t.Fatalf("thinking level = %q", level)
 	}
-	terminal.requireStatus("thinking")
+	terminal.requireLabel("thinking")
 
 	terminal.submit("/new")
 	terminal.requireInput("/new")
-	terminal.requireStatus("error")
+	terminal.requireMessage("")
+	terminal.requireLabel("thinking")
 	if len(terminal.session.sent) != 1 || len(terminal.session.queue) != 0 || terminal.session.saves != 0 {
 		t.Fatalf("sent=%+v queue=%+v saves=%d", terminal.session.sent, terminal.session.queue, terminal.session.saves)
 	}
@@ -192,7 +193,7 @@ func TestCommandsWhileRunning(t *testing.T) {
 func TestFailedGoalDoesNotStartTurn(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, &fakeSession{goalErr: errors.New("invalid goal")})
 	terminal.submit("/goal goal")
-	terminal.requireStatus("invalid goal")
+	terminal.requireMessage("invalid goal")
 	if len(terminal.session.sent) != 0 {
 		t.Fatalf("sent = %+v", terminal.session.sent)
 	}
@@ -202,7 +203,6 @@ func TestUnknownCommandIsReported(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, nil)
 	terminal.submit("/unknown")
 	terminal.requireScreen("Unknown command /unknown")
-	terminal.requireStatus("error")
 	terminal.requireInput("")
 	if len(terminal.session.sent) != 0 || !slices.Equal(terminal.session.remembered, []string{"/unknown"}) {
 		t.Fatalf("sent=%+v remembered=%q", terminal.session.sent, terminal.session.remembered)
@@ -263,7 +263,7 @@ func TestInterruptKeysCancelTurnOnce(t *testing.T) {
 			agent.Event{Kind: agent.EventContextUsage, Usage: agent.Usage{TotalTokens: 450}},
 			agent.Event{Kind: agent.EventToolExecute, Call: agent.ToolCall{ID: "call-1", Name: "write"}},
 		)
-		terminal.requireStatus("write")
+		terminal.requireLabel("write")
 
 		terminal.session.calls = make(chan string, 2)
 		terminal.press(code, code)
@@ -271,10 +271,10 @@ func TestInterruptKeysCancelTurnOnce(t *testing.T) {
 			t.Fatalf("interrupts=%d interrupted=%t", len(terminal.session.calls), terminal.session.interrupted)
 		}
 		terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "late text"})
-		terminal.requireStatus("canceling")
+		terminal.requireLabel("canceling")
 
 		terminal.receive(terminal.session.settle(context.Canceled))
-		terminal.requireStatus("ready")
+		terminal.requireLabel("you")
 		terminal.requireStatus("45%")
 		terminal.requireScreen("work", "late text")
 	}
@@ -286,7 +286,7 @@ func TestQueuedPromptsReturnToEditor(t *testing.T) {
 		terminal.startTurn()
 		terminal.submit("accepted")
 		terminal.submit("deferred")
-		terminal.requireScreen("Queued: accepted", "Queued: deferred")
+		terminal.requireOrder("queued", "accepted", "queued", "deferred")
 		if queued := contentTexts(terminal.session.queue); !slices.Equal(queued, []string{"accepted", "deferred"}) || len(terminal.session.sent) != 1 {
 			t.Fatalf("queue=%q sent=%+v", queued, terminal.session.sent)
 		}
@@ -295,7 +295,7 @@ func TestQueuedPromptsReturnToEditor(t *testing.T) {
 	}
 	requireRestored := func(t *testing.T, terminal *testTerminal) {
 		terminal.requireInput("accepted\n\ndeferred\n\ndraft")
-		if len(terminal.session.queue) != 0 || strings.Contains(terminal.screen(), "Queued") {
+		if len(terminal.session.queue) != 0 || strings.Contains(terminal.screen(), "queued") {
 			t.Fatalf("queue=%+v screen=%s", terminal.session.queue, terminal.screen())
 		}
 	}
@@ -309,13 +309,13 @@ func TestQueuedPromptsReturnToEditor(t *testing.T) {
 		terminal := queue(t)
 		terminal.press(keys.Escape)
 		requireRestored(t, terminal)
-		terminal.requireStatus("canceling")
+		terminal.requireLabel("canceling")
 	})
 	t.Run("when the turn fails", func(t *testing.T) {
 		terminal := queue(t)
 		terminal.receive(terminal.session.settle(errors.New("turn failed")))
 		requireRestored(t, terminal)
-		terminal.requireStatus("turn failed")
+		terminal.requireScreen("turn failed")
 	})
 }
 
@@ -336,21 +336,18 @@ func TestThinkingLevelCyclesSupportedLevels(t *testing.T) {
 		info:     session.Info{Model: backend.ModelMetadata{ThinkingLevels: levels}},
 	})
 	for index, want := range []agent.ThinkingLevel{agent.ThinkingOff, agent.ThinkingLow, agent.ThinkingHigh} {
-		terminal.output.Reset()
 		terminal.press(keys.ShiftTab)
 		if level := terminal.session.Settings().ThinkingLevel; level != want || terminal.session.saves != index+1 {
 			t.Fatalf("thinking level = %q, want %q, saves = %d", level, want, terminal.session.saves)
 		}
-		if color := ansiColors(currentTheme.thinkingColor(want), terminalColor{}, false); !strings.Contains(terminal.output.String(), color) {
-			t.Fatalf("%s color is missing: %q", want, terminal.output.String())
-		}
+		terminal.requireStatus(string(want))
 	}
 }
 
 func TestThinkingLevelStaysWhenUpdateFails(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, &fakeSession{thinkingErr: errors.New("update failed")})
 	terminal.press(keys.ShiftTab)
-	terminal.requireStatus("update failed")
+	terminal.requireMessage("update failed")
 	if level := terminal.session.Settings().ThinkingLevel; level != agent.DefaultThinkingLevel {
 		t.Fatalf("thinking level = %q", level)
 	}
@@ -359,12 +356,12 @@ func TestThinkingLevelStaysWhenUpdateFails(t *testing.T) {
 func TestSubagentStatusIsSanitized(t *testing.T) {
 	terminal := newTestTerminal(t, 120, 24, nil)
 	terminal.receive(session.Update{Kind: session.UpdateBackground, Background: background.Status{
-		Active: []background.JobStatus{{ID: "subagent-1\nignored", Description: "inspect\nignored", State: background.StateRunning}},
+		Active: []background.JobStatus{{ID: "sub\n1", Description: "inspect\nignored", State: background.StateRunning}},
 	}})
-	terminal.requireScreen("subagent-1 ignored", "inspect ignored")
+	terminal.requireScreen("sub 1", "inspect ignored")
 
 	terminal.receive(session.Update{Kind: session.UpdateBackground})
-	if strings.Contains(terminal.screen(), "subagent-") {
+	if strings.Contains(terminal.screen(), "sub 1") {
 		t.Fatalf("screen = %s", terminal.screen())
 	}
 }

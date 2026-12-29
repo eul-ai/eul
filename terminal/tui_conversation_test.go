@@ -30,16 +30,16 @@ func TestQueuedPromptFollowsConversationUntilDelivered(t *testing.T) {
 	terminal.pasteImage([]byte("png"))
 	terminal.press(keys.Enter)
 	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: " continues"})
-	terminal.requireOrder("work", "answer continues", "Queued: describe "+imageAttachmentLabel, "alt+↑")
+	terminal.requireOrder("work", "answer continues", "queued", "describe "+imageAttachmentLabel, "alt+↑")
 	if !terminal.frame().cursorVisible {
 		t.Fatal("cursor hidden while agent is running")
 	}
 
 	terminal.receive(terminal.session.takePrompt())
-	terminal.requireStatus("thinking")
+	terminal.requireLabel("thinking")
 	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "adjusted"})
 	terminal.requireOrder("work", "answer continues", "describe "+imageAttachmentLabel, "adjusted")
-	if strings.Contains(terminal.screen(), "Queued") {
+	if strings.Contains(terminal.screen(), "queued") {
 		t.Fatalf("screen = %s", terminal.screen())
 	}
 }
@@ -53,7 +53,7 @@ func TestGoalContinuationSeparatesResponses(t *testing.T) {
 		agent.Event{Kind: agent.EventGoalContinuation, Text: "same text"},
 		agent.Event{Kind: agent.EventAssistantText, Text: "second response"},
 	)
-	terminal.requireOrder("first response", "Goal", "second response", "Queued: same text")
+	terminal.requireOrder("first response", "Goal", "second response", "queued", "same text")
 }
 
 func TestConversationIsSanitized(t *testing.T) {
@@ -75,7 +75,7 @@ func TestStreamingToolsUpdateTheirOwnBlock(t *testing.T) {
 		agent.Event{Kind: agent.EventToolStart, Call: first, Presentation: agent.ToolPresentation{Lines: []string{"partial"}}},
 		agent.Event{Kind: agent.EventToolStart, Call: second, Presentation: agent.ToolPresentation{Lines: []string{"running"}}},
 	)
-	terminal.requireStatus("launch_subagents")
+	terminal.requireLabel("launch")
 	terminal.events(
 		agent.Event{Kind: agent.EventToolUpdate, Call: first, Presentation: agent.ToolPresentation{
 			Arguments: "first\n" + strings.Repeat("x", 1_000),
@@ -84,11 +84,11 @@ func TestStreamingToolsUpdateTheirOwnBlock(t *testing.T) {
 		}},
 		agent.Event{Kind: agent.EventToolEnd, Call: second, Presentation: agent.ToolPresentation{Lines: []string{"complete"}}, Result: agent.ToolResult{Tool: "launch_subagents"}},
 	)
-	terminal.requireOrder("write first", "xxx...", "safe�[31m", "new�[32m", "launch_subagents", "complete")
-	terminal.requireStatus("write")
+	terminal.requireOrder("write", "first", "xxx...", "safe�[31m", "new�[32m", "launch", "complete")
+	terminal.requireLabel("write")
 
 	terminal.events(agent.Event{Kind: agent.EventToolEnd, Call: first, Result: agent.ToolResult{Tool: "write", IsError: true, Output: "failed"}})
-	terminal.requireStatus("thinking")
+	terminal.requireLabel("thinking")
 }
 
 func TestActivityFollowsEvents(t *testing.T) {
@@ -98,14 +98,14 @@ func TestActivityFollowsEvents(t *testing.T) {
 		event  agent.Event
 		status string
 	}{
-		{event: agent.Event{Kind: agent.EventGenerationRetry, Attempt: 2}, status: "retrying (attempt 2)"},
+		{event: agent.Event{Kind: agent.EventGenerationRetry, Attempt: 2}, status: "retrying"},
 		{event: agent.Event{Kind: agent.EventAssistantReasoning, Text: "hmm"}, status: "thinking"},
 		{event: agent.Event{Kind: agent.EventAssistantText, Text: "answer"}, status: "responding"},
 		{event: agent.Event{Kind: agent.EventCompactionStart}, status: "compacting"},
 		{event: agent.Event{Kind: agent.EventCompactionEnd}, status: "thinking"},
 	} {
 		terminal.events(test.event)
-		terminal.requireStatus(test.status)
+		terminal.requireLabel(test.status)
 	}
 }
 

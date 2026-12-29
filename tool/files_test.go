@@ -80,27 +80,13 @@ func TestFileToolPresentationArguments(t *testing.T) {
 		NewRead(t.TempDir()).Presentation(raw),
 		NewWrite(t.TempDir()).Presentation(raw),
 		NewEdit(t.TempDir()).Presentation(raw),
-		bashPresentation("go test ./...", defaultBashWait),
+		bashPresentation("cd app\ngo test ./...\n"),
 	}
-	wantArguments := []string{"demo.go", "demo.go", "demo.go", `"go test ./..."`}
+	wantArguments := []string{"demo.go", "demo.go", "demo.go", "cd app ↵ go test ./..."}
 	for index, presentation := range presentations {
 		if presentation.Arguments != wantArguments[index] {
 			t.Fatalf("presentation %d = %+v", index, presentation)
 		}
-	}
-}
-
-func TestBashPresentationShowsWait(t *testing.T) {
-	bashTool := NewBash(t.TempDir(), nil, nil)
-
-	defaultPresentation := bashTool.Presentation(`{"command":"sleep 1","wait":null}`)
-	if defaultPresentation.Timeout != defaultBashWait {
-		t.Fatalf("default presentation = %+v", defaultPresentation)
-	}
-
-	customPresentation := bashTool.Presentation(`{"command":"sleep 1","wait":30}`)
-	if customPresentation.Timeout != 30*time.Second {
-		t.Fatalf("custom presentation = %+v", customPresentation)
 	}
 }
 

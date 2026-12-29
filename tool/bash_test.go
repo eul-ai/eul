@@ -73,14 +73,6 @@ func TestBashAcceptsIntegerAndNumericStringWait(t *testing.T) {
 			if err != nil || result.IsError || !strings.Contains(result.Output, "ok") {
 				t.Fatalf("result = %+v, err = %v", result, err)
 			}
-			if result.Presentation == nil || result.Presentation.Timeout != time.Second {
-				t.Fatalf("presentation = %+v", result.Presentation)
-			}
-
-			initial := bashTool.Presentation(string(test.arguments))
-			if initial.Timeout != time.Second {
-				t.Fatalf("initial presentation = %+v", initial)
-			}
 		})
 	}
 }
@@ -108,16 +100,16 @@ func TestBashFinalPresentationShowsOutputTailAndDuration(t *testing.T) {
 
 	presentation := *result.Presentation
 	wantLines := []string{"one", "two", "three", "four", "five", "six", "seven", "eight"}
-	if !slices.Equal(presentation.Lines, wantLines) || presentation.TailLines != bashPreviewLines || presentation.Elapsed <= 0 || presentation.Timeout != defaultBashWait {
+	if !slices.Equal(presentation.Lines, wantLines) || presentation.TailLines != bashPreviewLines || presentation.Elapsed <= 0 {
 		t.Fatalf("presentation = %+v", presentation)
 	}
-	if presentation.Outcome != "exit status: 0" || !strings.Contains(result.Output, "one") || !strings.Contains(result.Output, "eight") {
+	if presentation.Outcome != "" || !strings.Contains(result.Output, "one") || !strings.Contains(result.Output, "eight") {
 		t.Fatalf("presentation = %+v, result = %+v", presentation, result)
 	}
 }
 
 func TestBashPresentationNormalizesCRLF(t *testing.T) {
-	presentation := bashOutputPresentation("printf", "one\r\ntwo\r\n", "", time.Second, defaultBashWait)
+	presentation := bashOutputPresentation("printf", "one\r\ntwo\r\n", "", time.Second)
 
 	if !slices.Equal(presentation.Lines, []string{"one", "two"}) {
 		t.Fatalf("presentation lines = %q", presentation.Lines)
@@ -220,7 +212,7 @@ func TestBashTimeoutIsRecoverableAndRetainsOutput(t *testing.T) {
 	if !result.IsError || !strings.Contains(result.Output, "before-timeout") || !strings.Contains(result.Output, "exit status:") {
 		t.Fatalf("timeout result = %+v", result)
 	}
-	if presentation := result.Presentation; presentation == nil || !slices.Equal(presentation.Lines, []string{"before-timeout"}) || presentation.Timeout != time.Second || presentation.Elapsed <= 0 {
+	if presentation := result.Presentation; presentation == nil || !slices.Equal(presentation.Lines, []string{"before-timeout"}) || presentation.Elapsed <= 0 {
 		t.Fatalf("timeout presentation = %+v", presentation)
 	}
 	if _, err := os.Stat(readyPath); err != nil {

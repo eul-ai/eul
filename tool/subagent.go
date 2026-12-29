@@ -68,10 +68,6 @@ type launchTaskArguments struct {
 	ThinkingLevel agent.ThinkingLevel `json:"thinking_level"`
 }
 
-type launchTool struct {
-	spec[launchArguments]
-}
-
 type subagentLauncher struct {
 	manager        *background.Manager
 	run            subagent.Runner
@@ -81,13 +77,13 @@ type subagentLauncher struct {
 
 func NewLaunchSubagents(manager *background.Manager, run subagent.Runner, thinkingLevels map[subagent.Profile][]agent.ThinkingLevel, settings *agent.Settings) agent.Tool {
 	launcher := subagentLauncher{manager: manager, run: run, thinkingLevels: thinkingLevels, settings: settings}
-	return launchTool{spec[launchArguments]{
+	return spec[launchArguments]{
 		definition: launchDefinition(thinkingLevels),
 		present: func(args launchArguments) agent.ToolPresentation {
-			return agent.ToolPresentation{Arguments: fmt.Sprintf("(%d)", len(args.Tasks))}
+			return launchPresentation(len(args.Tasks))
 		},
 		run: launcher.launch,
-	}}
+	}
 }
 
 func (launcher subagentLauncher) launch(_ context.Context, args launchArguments, _ agent.ToolRun) (agent.ToolResult, error) {
@@ -109,7 +105,7 @@ func (launcher subagentLauncher) launch(_ context.Context, args launchArguments,
 
 	var output strings.Builder
 	output.WriteString("Started subagents:")
-	presentation := agent.ToolPresentation{Arguments: fmt.Sprintf("(%d)", len(started))}
+	presentation := launchPresentation(len(started))
 	for _, job := range started {
 		fmt.Fprintf(&output, "\n- %s (%s): %s", job.ID, job.Details, job.Description)
 		presentation.Lines = append(presentation.Lines, job.ID+"  "+job.Description)
@@ -169,10 +165,9 @@ func (launcher subagentLauncher) resolve(task subagent.Task) (subagent.Task, err
 	return task, nil
 }
 
-func (launch launchTool) Execute(ctx context.Context, run agent.ToolRun) (agent.ToolResult, error) {
-	result, err := launch.spec.Execute(ctx, run)
-	if result.IsError {
-		result.Presentation = &agent.ToolPresentation{Markdown: true, Lines: []string{"No subagents were started."}}
+func launchPresentation(count int) agent.ToolPresentation {
+	if count == 1 {
+		return agent.ToolPresentation{Arguments: "1 subagent"}
 	}
-	return result, err
+	return agent.ToolPresentation{Arguments: fmt.Sprintf("%d subagents", count)}
 }

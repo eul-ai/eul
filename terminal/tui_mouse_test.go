@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/session"
@@ -101,6 +102,53 @@ func TestDragCopiesAcrossBlocks(t *testing.T) {
 	terminal.requireCopied("**first** answer\n\nplain notice\n\nthe **last**")
 }
 
+func TestDragCopiesContentWithoutLabelsAndDetails(t *testing.T) {
+	for _, width := range []int{112, 50} {
+		terminal := newTestTerminal(t, width, 30, nil)
+		terminal.append(session.EntryUser, "please **fix** it")
+		terminal.finishTool("edit", agent.ToolPresentation{Arguments: "client/retry.go", Diff: []agent.ToolDiffLine{
+			{Kind: agent.ToolDiffLineContext, OldLine: 41, NewLine: 41, Text: "func retry() {"},
+			{Kind: agent.ToolDiffLineAdded, NewLine: 42, Text: "\treturn"},
+		}}, false)
+		terminal.finishTool("bash", agent.ToolPresentation{Arguments: "go test ./...", Lines: []string{"ok"}, Elapsed: time.Second}, false)
+		terminal.append(session.EntryAssistant, "It is **fixed**.")
+		terminal.render()
+
+		last := terminal.frame().layout.conversationHeight - 1
+		terminal.drag(0, 0, width-1, last)
+		copied := terminal.copied()
+		want := "please **fix** it\n\nclient/retry.go\nfunc retry() {\n    return\ngo test ./...\nok\n\nIt is **fixed**."
+		if len(copied) != 1 || strings.Trim(copied[0], "\n") != want {
+			t.Fatalf("at width %d copied %q, want %q", width, copied, want)
+		}
+	}
+}
+
+func TestDragFromGutterCopiesWrappedAnswer(t *testing.T) {
+	answer := strings.Repeat("alpha **beta** ", 20) + "end"
+	for _, width := range []int{80, 40} {
+		terminal := newTestTerminal(t, width, 30, nil)
+		terminal.append(session.EntryAssistant, answer)
+		terminal.render()
+		rows := len(terminal.conversation().blocks[0].rows)
+		if rows < 2 {
+			t.Fatalf("answer did not wrap at width %d", width)
+		}
+		terminal.drag(0, 1, width-1, rows)
+		terminal.requireCopied(answer)
+	}
+}
+
+func TestDragHighlightsOnlyContent(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 12, nil)
+	terminal.finishTool("bash", agent.ToolPresentation{Arguments: "go vet", Elapsed: time.Second}, false)
+	terminal.mouse(keys.MousePress, 0, 1)
+	terminal.mouse(keys.MouseDrag, 79, 1)
+	if row := encodeRow(terminal.frame().rows[1]); !strings.Contains(row, ansiReverse+"go vet"+ansiNotReverse) || strings.Count(row, ansiReverse) != 1 {
+		t.Fatalf("selected row = %q", row)
+	}
+}
+
 func TestDragCopiesShownTextForImageMessages(t *testing.T) {
 	terminal := newTestTerminal(t, 40, 10, nil)
 	terminal.typeText("see **this** ")
@@ -114,9 +162,9 @@ func TestDragOutsideConversationCopiesScreen(t *testing.T) {
 	terminal := newTestTerminal(t, 40, 10, nil)
 	terminal.typeText("a界b\nsecond")
 	row := terminal.frame().layout.inputRow - 1
-	terminal.drag(3, row, 4, row)
-	terminal.drag(2, row, 7, row+1)
-	terminal.requireCopied("界", "a界b\n  second")
+	terminal.drag(6, row, 7, row)
+	terminal.drag(0, row, 10, row+1)
+	terminal.requireCopied("界", "a界b\nsecond")
 }
 
 func TestClickDoesNotCopy(t *testing.T) {

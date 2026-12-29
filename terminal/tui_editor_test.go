@@ -174,7 +174,7 @@ func TestPastedTextIsSanitized(t *testing.T) {
 	terminal.requireInput("one\n\ntwo three�")
 	terminal.typeText("bad\x00")
 	terminal.requireInput("one\n\ntwo three�")
-	terminal.requireStatus("error")
+	terminal.requireMessage("")
 }
 
 func TestDraftIsRestored(t *testing.T) {
@@ -198,7 +198,7 @@ func TestDraftIsRestored(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Draft: test.draft}})
-			terminal.requireStatus("ready")
+			terminal.requireLabel("you")
 			terminal.typeText("!")
 			if draft := terminal.session.draft; draft.Input != test.want.Input || draft.Cursor != test.want.Cursor {
 				t.Fatalf("draft = %+v, want %+v", draft, test.want)
@@ -237,8 +237,8 @@ func TestInputBoxGrowsWithLines(t *testing.T) {
 	terminal.typeText("first")
 	terminal.press(keys.Newline)
 	terminal.typeText("second")
-	terminal.requireInputRows("> first", "  second")
-	terminal.requireInputCursor(1, 9)
+	terminal.requireInputRows("you first", "second")
+	terminal.requireInputCursor(1, 12)
 	if layout := terminal.frame().layout; layout.conversationHeight != 3 || layout.inputRow != 5 {
 		t.Fatalf("layout = %+v", layout)
 	}
@@ -249,10 +249,10 @@ func TestInputBoxIsAtMostHalfTheTerminal(t *testing.T) {
 	for range 30 {
 		terminal.typeText("line\n")
 	}
-	if rows := terminal.inputRows(); len(rows) != 10 || rows[8] != "  line" {
+	if rows := terminal.inputRows(); len(rows) != 10 || rows[8] != "line" {
 		t.Fatalf("input = %q", rows)
 	}
-	terminal.requireInputCursor(9, 3)
+	terminal.requireInputCursor(9, 6)
 }
 
 func TestInputBoxWraps(t *testing.T) {
@@ -264,10 +264,10 @@ func TestInputBoxWraps(t *testing.T) {
 		row    int
 		column int
 	}{
-		{name: "characters", width: 8, input: "1234567", rows: []string{"> 123456", "  7"}, row: 1, column: 4},
-		{name: "cursor after full row", width: 8, input: "123456", rows: []string{"> 123456", ""}, row: 1, column: 3},
-		{name: "words", width: 10, input: "hello world", rows: []string{"> hello", "  world"}, row: 1, column: 8},
-		{name: "blank lines", width: 20, input: "abc\n\ndef", rows: []string{"> abc", "", "  def"}, row: 2, column: 6},
+		{name: "characters", width: 12, input: "1234567", rows: []string{"you 123456", "7"}, row: 1, column: 7},
+		{name: "cursor after full row", width: 12, input: "123456", rows: []string{"you 123456", ""}, row: 1, column: 6},
+		{name: "words", width: 14, input: "hello world", rows: []string{"you hello", "world"}, row: 1, column: 11},
+		{name: "blank lines", width: 20, input: "abc\n\ndef", rows: []string{"you abc", "", "def"}, row: 2, column: 9},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			terminal := newTestTerminal(t, test.width, 8, nil)
@@ -284,19 +284,20 @@ func TestInputBoxShowsImagesInline(t *testing.T) {
 	terminal.pasteImage([]byte("one"))
 	terminal.typeText(". Compare it to this: ")
 	terminal.pasteImage([]byte("two"))
-	want := "> Look at this: " + imageAttachmentLabel + ". Compare it to this: " + imageAttachmentLabel
-	terminal.requireInputRows(want)
-	terminal.requireInputCursor(0, len(want)+1)
+	want := "Look at this: " + imageAttachmentLabel + ". Compare it to this: " + imageAttachmentLabel
+	terminal.requireInputRows("you " + want)
+	end := contentColumn(120, "you") + len(want) + 1
+	terminal.requireInputCursor(0, end)
 	terminal.press(keys.Left)
-	terminal.requireInputCursor(0, len(want)-len(imageAttachmentLabel)+1)
+	terminal.requireInputCursor(0, end-len(imageAttachmentLabel))
 }
 
 func TestInputBoxWrapsImageAsUnit(t *testing.T) {
-	terminal := newTestTerminal(t, 20, 8, nil)
+	terminal := newTestTerminal(t, 24, 8, nil)
 	terminal.typeText("12345")
 	terminal.pasteImage([]byte("png"))
-	terminal.requireInputRows("> 12345", "  "+imageAttachmentLabel)
-	terminal.requireInputCursor(1, 3+len(imageAttachmentLabel))
+	terminal.requireInputRows("you 12345", imageAttachmentLabel)
+	terminal.requireInputCursor(1, 6+len(imageAttachmentLabel))
 }
 
 func TestInputBoxSeparatesCursorPositionsAroundNarrowImage(t *testing.T) {

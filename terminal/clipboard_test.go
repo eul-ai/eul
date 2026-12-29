@@ -23,9 +23,9 @@ func TestClipboardImageCountIsLimited(t *testing.T) {
 	for range maxAttachedImages {
 		terminal.pasteImage([]byte("png"))
 	}
-	terminal.requireStatus("ready")
+	terminal.requireLabel("you")
 	terminal.press(keys.CtrlV)
-	terminal.requireStatus(errTooManyImages.Error())
+	terminal.requireMessage(errTooManyImages.Error())
 	terminal.press(keys.Enter)
 	if images := len(terminal.session.sent[0]); images != maxAttachedImages {
 		t.Fatalf("sent %d images", images)
@@ -36,8 +36,8 @@ func TestClipboardImageSizeIsLimited(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, nil)
 	terminal.pasteImage(make([]byte, maxAttachedImagesTotalBytes))
 	terminal.pasteImage([]byte("png"))
-	terminal.requireStatus(errImagesTooLarge.Error())
-	terminal.requireInputRows("> " + imageAttachmentLabel)
+	terminal.requireMessage(errImagesTooLarge.Error())
+	terminal.requireInputRows("you " + imageAttachmentLabel)
 }
 
 func TestClipboardFailureIsReported(t *testing.T) {
@@ -45,8 +45,8 @@ func TestClipboardFailureIsReported(t *testing.T) {
 	terminal.clipboard(func(context.Context) (agent.Image, error) { return agent.Image{}, errors.New("no image") })
 	terminal.press(keys.CtrlV)
 	terminal.awaitImage()
-	terminal.requireStatus("no image")
-	terminal.requireInputRows(">")
+	terminal.requireMessage("no image")
+	terminal.requireInputRows("you ")
 }
 
 func TestClipboardImageKeepsItsPlaceWhileLoading(t *testing.T) {
@@ -60,12 +60,12 @@ func TestClipboardImageKeepsItsPlaceWhileLoading(t *testing.T) {
 	terminal.typeText("before ")
 	terminal.press(keys.CtrlV)
 	terminal.typeText(" after")
-	terminal.requireInputRows("> before [loading image] after")
+	terminal.requireInputRows("⠋ thinking before [loading image] after")
 
 	close(release)
 	terminal.awaitImage()
-	terminal.requireInputRows("> before " + imageAttachmentLabel + " after")
-	terminal.requireStatus("thinking")
+	terminal.requireInputRows("⠋ thinking before " + imageAttachmentLabel + " after")
+	terminal.requireLabel("thinking")
 	terminal.press(keys.Enter)
 	want := agent.Content{textPart("before "), imagePart("png"), textPart(" after")}
 	if queue := terminal.session.queue; len(queue) != 1 || !equalContent(queue[0], want) {

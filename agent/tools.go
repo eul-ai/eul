@@ -32,25 +32,19 @@ type ToolDiffLine struct {
 }
 
 type ToolPresentation struct {
-	Arguments      string         `json:"arguments"`
-	Lines          []string       `json:"lines"`
-	LinesTruncated bool           `json:"lines_truncated"`
-	Diff           []ToolDiffLine `json:"diff"`
-	Markdown       bool           `json:"markdown"`
-	Outcome        string         `json:"outcome"`
-	TailLines      int            `json:"tail_lines"`
-	Elapsed        time.Duration  `json:"elapsed"`
-	Timeout        time.Duration  `json:"timeout"`
+	Arguments string         `json:"arguments"`
+	Lines     []string       `json:"lines"`
+	Diff      []ToolDiffLine `json:"diff"`
+	Outcome   string         `json:"outcome"`
+	TailLines int            `json:"tail_lines"`
+	Elapsed   time.Duration  `json:"elapsed"`
 }
 
 func (presentation ToolPresentation) Equal(other ToolPresentation) bool {
 	return presentation.Arguments == other.Arguments &&
-		presentation.LinesTruncated == other.LinesTruncated &&
-		presentation.Markdown == other.Markdown &&
 		presentation.Outcome == other.Outcome &&
 		presentation.TailLines == other.TailLines &&
 		presentation.Elapsed == other.Elapsed &&
-		presentation.Timeout == other.Timeout &&
 		slices.Equal(presentation.Lines, other.Lines) &&
 		slices.Equal(presentation.Diff, other.Diff)
 }

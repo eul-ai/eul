@@ -88,7 +88,7 @@ func TestFilePickerAppliesSelection(t *testing.T) {
 		t.Fatalf("query = %q", query)
 	}
 	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("terminal/tui.go", "terminal/tui_model.go")...)
-	if picker := terminal.pickerRows(); !strings.HasPrefix(picker[0], "> tui.go") || !strings.HasPrefix(picker[1], "  tui_model.go") {
+	if picker := terminal.pickerRows(); !strings.HasPrefix(picker[0], "› tui.go") || !strings.HasPrefix(picker[1], "tui_model.go") {
 		t.Fatalf("picker = %q", picker)
 	}
 
@@ -206,7 +206,7 @@ func TestFilePickerRemovesStaleSelection(t *testing.T) {
 
 	terminal.press(keys.Enter)
 	terminal.requireInput("@gone")
-	terminal.requireStatus("error")
+	terminal.requireMessage("")
 	if strings.Contains(strings.Join(terminal.pickerRows(), "\n"), "gone.go") {
 		t.Fatalf("picker = %q", terminal.pickerRows())
 	}
@@ -285,16 +285,16 @@ func TestFilePickerKeepsHeightWhileSearching(t *testing.T) {
 	terminal := newTestTerminal(t, 30, 12, nil)
 	terminal.typeText("@")
 	layout := terminal.frame().layout
-	if layout.conversationHeight != 3 || layout.inputRow != 5 || layout.bottomRuleRow != 6 || layout.pickerRow != 7 || layout.pickerHeight != 5 || layout.statusRow != 12 {
+	if layout.conversationHeight != 3 || layout.inputRow != 5 || layout.pickerRow != 6 || layout.pickerHeight != 5 || layout.statusRow != 12 {
 		t.Fatalf("layout = %+v", layout)
 	}
 
 	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("a.go", "b.go", "c.go", "d.go", "e.go", "f.go")...)
-	if picker := terminal.pickerRows(); terminal.frame().layout != layout || picker[0] != "> a.go" || picker[4] != "  e.go" {
+	if picker := terminal.pickerRows(); terminal.frame().layout != layout || picker[0] != "› a.go" || picker[4] != "e.go" {
 		t.Fatalf("layout = %+v, picker = %q", terminal.frame().layout, picker)
 	}
 	terminal.press(keys.Up)
-	if picker := terminal.pickerRows(); picker[4] != "> f.go" {
+	if picker := terminal.pickerRows(); picker[4] != "› f.go" {
 		t.Fatalf("picker = %q", picker)
 	}
 

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/keys"
+	"github.com/eul-ai/eul/terminal/text"
 )
 
 // testTerminal drives the terminal from the outside. Tests send it keys and
@@ -69,9 +71,9 @@ func (terminal *testTerminal) press(codes ...keys.Code) {
 	}
 }
 
-func (terminal *testTerminal) typeText(text string) {
+func (terminal *testTerminal) typeText(value string) {
 	terminal.t.Helper()
-	terminal.send(keys.Event{Code: keys.Text, Text: text})
+	terminal.send(keys.Event{Code: keys.Text, Text: value})
 }
 
 func (terminal *testTerminal) submit(text string) {
@@ -263,12 +265,59 @@ func (terminal *testTerminal) rowsAt(row, height int) []string {
 	return rows
 }
 
+// labeledRowsAt returns rows without the space in and after the gutter.
+func (terminal *testTerminal) labeledRowsAt(row, height int) []string {
+	if height == 0 {
+		return nil
+	}
+	rows := make([]string, height)
+	for index := range rows {
+		current := terminal.frame().rows[row-1+index]
+		label := strings.TrimSpace(text.Slice(current.text, 0, current.content.start))
+		if label != "" {
+			label += " "
+		}
+		rows[index] = label + strings.TrimRight(text.Slice(current.text, current.content.start, terminal.frame().width), " ")
+	}
+	return rows
+}
+
 func (terminal *testTerminal) inputRows() []string {
-	return terminal.rowsAt(terminal.frame().layout.inputRow, terminal.frame().layout.inputHeight)
+	return terminal.labeledRowsAt(terminal.frame().layout.inputRow, terminal.frame().layout.inputHeight)
 }
 
 func (terminal *testTerminal) pickerRows() []string {
-	return terminal.rowsAt(terminal.frame().layout.pickerRow, terminal.frame().layout.pickerHeight)
+	return terminal.labeledRowsAt(terminal.frame().layout.pickerRow, terminal.frame().layout.pickerHeight)
+}
+
+// requireLabel checks whose turn the input shows it to be.
+func (terminal *testTerminal) requireLabel(want string) {
+	terminal.t.Helper()
+	row := terminal.frame().rows[terminal.frame().layout.inputRow-1]
+	if label := strings.TrimSpace(text.Slice(row.text, 0, row.content.start)); !strings.HasSuffix(label, want) {
+		terminal.t.Fatalf("input label = %q, want %q", label, want)
+	}
+}
+
+// requireMessage checks the row above the input.
+func (terminal *testTerminal) requireMessage(want string) {
+	terminal.t.Helper()
+	message := terminal.rowsAt(terminal.frame().layout.messageRow, 1)[0]
+	if !strings.Contains(message, want) || message == "" {
+		terminal.t.Fatalf("message = %q, want %q", message, want)
+	}
+}
+
+// finishTool adds a tool call that has ended to the conversation.
+func (terminal *testTerminal) finishTool(name string, presentation agent.ToolPresentation, isError bool) {
+	terminal.t.Helper()
+	terminal.session.transcript.Apply(agent.Event{
+		Kind:         agent.EventToolEnd,
+		Call:         agent.ToolCall{ID: name + strconv.Itoa(len(terminal.conversation().entries)), Name: name},
+		Presentation: presentation,
+		Result:       agent.ToolResult{IsError: isError, Presentation: &presentation},
+	})
+	terminal.receive(session.Update{Kind: session.UpdateEvent})
 }
 
 func (terminal *testTerminal) requireScreen(wants ...string) {

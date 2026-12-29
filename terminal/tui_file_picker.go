@@ -153,11 +153,11 @@ func (p *filePicker) height() int {
 
 func (p *filePicker) render(width, height int) []styledLine {
 	if len(p.items) == 0 {
-		return []styledLine{{text: "  " + p.emptyText(), style: lineStyle{foreground: currentTheme.muted}}}
+		return emptyPickerRow(width, p.emptyText())
 	}
 
 	status := p.status()
-	return renderPickerRows(p.pickerList, height, func(match filesearch.Match, index int) styledLine {
+	return renderPickerRows(p.pickerList, width, height, func(match filesearch.Match, index int, style text.Style) styledLine {
 		parent := filePickerParent(match.Display)
 		if index == 0 && status != "" {
 			if parent != "" {
@@ -166,10 +166,8 @@ func (p *filePicker) render(width, height int) []styledLine {
 			parent += status
 		}
 		return styledLine{
-			spans:           filePickerNameSpans(match),
-			rightText:       text.Truncate(parent, max(0, width/2), true),
-			rightForeground: &currentTheme.muted,
-			style:           lineStyle{foreground: currentTheme.text},
+			spans:   filePickerNameSpans(match, style),
+			details: []text.Span{{Text: text.Truncate(parent, max(0, width/2), true)}},
 		}
 	})
 }
@@ -217,7 +215,7 @@ func filePickerParent(display string) string {
 	return trimmed[:index]
 }
 
-func filePickerNameSpans(match filesearch.Match) []text.Span {
+func filePickerNameSpans(match filesearch.Match, style text.Style) []text.Span {
 	name := match.Name
 	if match.IsDir {
 		name += "/"
@@ -233,11 +231,11 @@ func filePickerNameSpans(match filesearch.Match) []text.Span {
 
 	spans := make([]text.Span, 0, len([]rune(name)))
 	for index, character := range []rune(name) {
-		style := text.Style{}
+		characterStyle := style
 		if _, ok := matched[index]; ok {
-			style = text.Style{Bold: true, Foreground: text.ForegroundYou}
+			characterStyle = text.Style{Bold: true, Foreground: text.ForegroundYou}
 		}
-		spans = text.AppendSpan(spans, string(character), style)
+		spans = text.AppendSpan(spans, string(character), characterStyle)
 	}
 	return spans
 }

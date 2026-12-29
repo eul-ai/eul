@@ -5,13 +5,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/text"
 )
-
-const conversationPadding = 1
 
 // conversationRow is a rendered row of the conversation.
 type conversationRow struct {
@@ -64,19 +63,19 @@ func conversationBlocksEqual(left, right session.Entry) bool {
 		left.Tool.Equal(right.Tool)
 }
 
-func styledLines(lines []text.Line, style lineStyle, padding int) []styledLine {
+func styledLines(lines []text.Line, style lineStyle) []styledLine {
 	styled := make([]styledLine, len(lines))
 	for index, line := range lines {
-		styled[index] = styledLine{text: line.Text(), spans: line.Spans, style: style, padding: padding, breakBefore: line.Break}
+		styled[index] = styledLine{text: line.Text(), spans: line.Spans, style: style, breakBefore: line.Break}
 	}
 	return styled
 }
 
-func hardWrappedLines(value string, width int, style lineStyle, padding int) []styledLine {
+func hardWrappedLines(value string, width int, style lineStyle) []styledLine {
 	var lines []styledLine
 	for _, paragraph := range strings.Split(value, "\n") {
 		for index, wrapped := range text.Wrap(paragraph, width) {
-			lines = append(lines, styledLine{text: wrapped, style: style, padding: padding, breakBefore: text.Break{Continuation: index > 0}})
+			lines = append(lines, styledLine{text: wrapped, style: style, breakBefore: text.Break{Continuation: index > 0}})
 		}
 	}
 	return lines
@@ -97,41 +96,35 @@ func contentDisplaySpans(content agent.Content) []text.Span {
 	return spans
 }
 
-func displayContent(content agent.Content) string {
-	return text.Plain(contentDisplaySpans(content))
-}
-
-func conversationContentWidth(width int) int {
-	return max(1, width-conversationPadding*2)
-}
-
 func conversationBlockLines(block session.Entry, width int) []styledLine {
-	style := blockPresentation(block.Kind)
-	padding := conversationPadding
-	contentWidth := conversationContentWidth(width)
+	if isToolBlock(block.Kind) {
+		return toolConversationLines(block, width)
+	}
+
+	label, style := blockPresentation(block.Kind)
+	column := contentColumn(width, label.Text)
+	available := contentWidth(width, column)
 	markdown, isMarkdown := markdownSource(block)
 
 	var lines []styledLine
 	switch {
-	case isToolBlock(block.Kind):
-		lines = append(lines, styledLine{style: style, padding: padding})
-		lines = append(lines, toolConversationLines(block, contentWidth, style, padding)...)
-		lines = append(lines, styledLine{style: style, padding: padding})
-	case block.Kind == session.EntryUser && block.Content.HasImage():
-		lines = append(lines, styledLines(text.WrapSpans(contentDisplaySpans(block.Content), contentWidth), style, padding)...)
+	case block.Kind == entryQueued:
+		details, titleWidth := reserveDetails([]text.Span{{Text: "alt+↑ to restore"}}, available)
+		lines = styledLines(text.WrapSpans(contentDisplaySpans(block.Content), titleWidth), style)
+		lines[0].details = details
 	case isMarkdown:
-		lines = append(lines, markdownConversationLines(markdown, contentWidth, style, padding)...)
+		lines = markdownConversationLines(markdown, available, style)
+	case block.Kind == session.EntryUser:
+		lines = styledLines(text.WrapSpans(contentDisplaySpans(block.Content), available), style)
 	default:
-		for _, line := range text.WrapSpans([]text.Span{{Text: block.Text}}, contentWidth) {
-			lines = append(lines, styledLine{text: line.Text(), style: style, padding: padding, breakBefore: line.Break})
-		}
+		lines = styledLines(text.WrapSpans([]text.Span{{Text: block.Text}}, available), style)
 	}
-	return lines
+	return inColumn(lines, label, column)
 }
 
-func markdownConversationLines(source string, width int, style lineStyle, padding int) []styledLine {
+func markdownConversationLines(source string, width int, style lineStyle) []styledLine {
 	lines := text.WrapMarkdown(source, width)
-	styled := styledLines(lines, style, padding)
+	styled := styledLines(lines, style)
 	for index, line := range lines {
 		switch {
 		case line.FencedCode:
@@ -147,73 +140,83 @@ func markdownConversationLines(source string, width int, style lineStyle, paddin
 	return styled
 }
 
-func toolConversationLines(block session.Entry, width int, style lineStyle, padding int) []styledLine {
-	titleForeground := text.ForegroundStrong
+// toolConversationLines shows what a tool works on, how it went, and its
+// output.
+func toolConversationLines(block session.Entry, width int) []styledLine {
+	outcomeStyle, outcomeColor := text.Style{Foreground: text.ForegroundMuted}, currentTheme.muted
 	if block.Kind == session.EntryToolError {
-		titleForeground = text.ForegroundFailure
+		outcomeStyle, outcomeColor = text.Style{Foreground: text.ForegroundFailure}, currentTheme.failure
 	}
-	heading := []text.Span{{Text: block.ToolName, Style: text.Style{Bold: true, Foreground: titleForeground}}}
-	if block.Tool.Arguments != "" {
-		heading = text.AppendSpan(heading, " "+block.Tool.Arguments, text.Style{})
-	}
-	if block.Tool.Outcome != "" {
-		heading = text.AppendSpan(heading, " — "+block.Tool.Outcome, text.Style{Foreground: titleForeground})
+	label := text.Span{Text: toolLabel(block.ToolName), Style: outcomeStyle}
+	column := contentColumn(width, label.Text)
+	available := contentWidth(width, column)
+
+	outcome := text.AppendSpan(nil, block.Tool.Outcome, outcomeStyle)
+	measures := joinDetails(diffCounts(block.Tool.Diff), elapsedDetail(block.Tool.Elapsed))
+	details, titleWidth := reserveDetails(joinDetails(outcome, measures), available)
+	var outcomeBelow []styledLine
+	if len(outcome) > 0 && (details == nil || spansWidth(outcome) > maximumDetailWidth) {
+		outcomeBelow = styledLines(text.WrapSpans([]text.Span{{Text: block.Tool.Outcome}}, available), lineStyle{foreground: outcomeColor})
+		details, titleWidth = reserveDetails(measures, available)
 	}
 
-	lines := make([]styledLine, 0, len(block.Tool.Lines)+len(block.Tool.Diff)+4)
-	lines = append(lines, styledLines(text.WrapSpans(heading, width), style, padding)...)
-	if len(block.Tool.Lines) == 0 && len(block.Tool.Diff) == 0 && block.Tool.Elapsed == 0 {
-		return lines
-	}
-	lines = append(lines, styledLine{style: style, padding: padding})
+	title := styledLines(text.WrapSpans([]text.Span{{Text: block.Tool.Arguments}}, titleWidth), lineStyle{foreground: currentTheme.text})
+	title[0].details = details
 
-	contentAdded := false
-	if len(block.Tool.Lines) > 0 {
-		var bodyLines []styledLine
-		body := sanitizeAssistantText(strings.Join(block.Tool.Lines, "\n"))
-		if block.Tool.Markdown {
-			bodyLines = append(bodyLines, markdownConversationLines(body, width, style, padding)...)
-		} else {
-			bodyLines = append(bodyLines, hardWrappedLines(body, width, style, padding)...)
+	lines := inColumn(append(title, outcomeBelow...), label, column)
+	lines = append(lines, toolOutputLines(block.Tool, width)...)
+	return append(lines, toolDiffLines(block.Tool.Diff, width)...)
+}
+
+func diffCounts(diff []agent.ToolDiffLine) []text.Span {
+	added, removed := 0, 0
+	for _, line := range diff {
+		switch line.Kind {
+		case agent.ToolDiffLineAdded:
+			added++
+		case agent.ToolDiffLineRemoved:
+			removed++
 		}
-		if block.Tool.LinesTruncated {
-			markerLines := len(text.Wrap(sanitizeAssistantText(block.Tool.Lines[len(block.Tool.Lines)-1]), width))
-			for index := max(0, len(bodyLines)-markerLines); index < len(bodyLines); index++ {
-				bodyLines[index].style.foreground = currentTheme.muted
-			}
-		}
-		if limit := block.Tool.TailLines; limit > 0 && len(bodyLines) > limit {
-			omitted := len(bodyLines) - limit
-			omittedStyle := style
-			omittedStyle.foreground = currentTheme.muted
-			lines = append(lines, styledLine{text: toolOmissionMarker(omitted, width), style: omittedStyle, padding: padding})
-			bodyLines = bodyLines[omitted:]
-		}
-		lines = append(lines, bodyLines...)
-		contentAdded = true
 	}
-	if len(block.Tool.Diff) > 0 {
-		lines = append(lines, toolDiffConversationLines(block.Tool.Diff, width, style, padding)...)
-		contentAdded = true
+
+	var counts []text.Span
+	if added > 0 {
+		counts = append(counts, text.Span{Text: "+" + strconv.Itoa(added), Style: text.Style{Foreground: text.ForegroundAdded}})
 	}
-	if block.Tool.Elapsed > 0 {
-		if contentAdded {
-			lines = append(lines, styledLine{style: style, padding: padding})
+	if removed > 0 {
+		if added > 0 {
+			counts = append(counts, text.Span{Text: " "})
 		}
-		elapsedStyle := style
-		elapsedStyle.foreground = currentTheme.muted
-		label := "Took"
-		if block.Kind == session.EntryToolPending {
-			label = "Elapsed"
-		}
-		elapsed := fmt.Sprintf("%s %.1fs", label, block.Tool.Elapsed.Seconds())
-		if block.Tool.Timeout > 0 {
-			limit := strconv.FormatFloat(block.Tool.Timeout.Seconds(), 'f', -1, 64)
-			elapsed += fmt.Sprintf(" (%ss limit)", limit)
-		}
-		lines = append(lines, styledLine{text: elapsed, style: elapsedStyle, padding: padding})
+		counts = append(counts, text.Span{Text: "-" + strconv.Itoa(removed), Style: text.Style{Foreground: text.ForegroundRemoved}})
 	}
-	return lines
+	return counts
+}
+
+func elapsedDetail(elapsed time.Duration) []text.Span {
+	switch {
+	case elapsed <= 0:
+		return nil
+	case elapsed < time.Minute:
+		return []text.Span{{Text: fmt.Sprintf("%.1fs", elapsed.Seconds())}}
+	default:
+		return []text.Span{{Text: elapsed.Truncate(time.Second).String()}}
+	}
+}
+
+func toolOutputLines(tool agent.ToolPresentation, width int) []styledLine {
+	if len(tool.Lines) == 0 {
+		return nil
+	}
+
+	column := contentColumn(width, "")
+	available := contentWidth(width, column)
+	style := lineStyle{foreground: currentTheme.muted}
+	lines := hardWrappedLines(sanitizeAssistantText(strings.Join(tool.Lines, "\n")), available, style)
+	if omitted := len(lines) - tool.TailLines; tool.TailLines > 0 && omitted > 0 {
+		marker := styledLine{text: toolOmissionMarker(omitted, available), style: style}
+		lines = append([]styledLine{marker}, lines[omitted:]...)
+	}
+	return inColumn(lines, text.Span{}, column)
 }
 
 func toolOmissionMarker(omitted, width int) string {
@@ -224,37 +227,43 @@ func toolOmissionMarker(omitted, width int) string {
 	return text.Truncate(fmt.Sprintf("... (+%d)", omitted), width, false)
 }
 
-func toolDiffConversationLines(diff []agent.ToolDiffLine, width int, style lineStyle, padding int) []styledLine {
-	lineNumberWidth := 1
-	for _, line := range diff {
-		lineNumberWidth = max(lineNumberWidth, len(strconv.Itoa(max(line.OldLine, line.NewLine))))
+func toolDiffLines(diff []agent.ToolDiffLine, width int) []styledLine {
+	labels := make([]text.Span, len(diff))
+	widest := ""
+	for index, line := range diff {
+		labels[index] = diffLabel(line)
+		if text.Width(labels[index].Text) > text.Width(widest) {
+			widest = labels[index].Text
+		}
 	}
 
-	lines := make([]styledLine, 0, len(diff))
-	for _, line := range diff {
-		prefix := " "
-		lineNumber := line.OldLine
-		lineStyle := style
-		lineStyle.foreground = currentTheme.muted
+	column := contentColumn(width, widest)
+	var lines []styledLine
+	for index, line := range diff {
+		style := lineStyle{foreground: currentTheme.muted}
 		switch line.Kind {
 		case agent.ToolDiffLineAdded:
-			prefix = "+"
-			lineNumber = line.NewLine
-			lineStyle.foreground = currentTheme.added
+			style.foreground = currentTheme.added
 		case agent.ToolDiffLineRemoved:
-			prefix = "-"
-			lineStyle.foreground = currentTheme.removed
+			style.foreground = currentTheme.removed
 		}
-
-		lineNumberText := strings.Repeat(" ", lineNumberWidth)
-		if lineNumber > 0 {
-			lineNumberText = fmt.Sprintf("%*d", lineNumberWidth, lineNumber)
-		}
-		for _, wrapped := range text.Wrap(prefix+lineNumberText+" "+sanitizeAssistantText(line.Text), width) {
-			lines = append(lines, styledLine{text: wrapped, style: lineStyle, padding: padding})
-		}
+		wrapped := hardWrappedLines(sanitizeAssistantText(line.Text), contentWidth(width, column), style)
+		lines = append(lines, inColumn(wrapped, labels[index], column)...)
 	}
 	return lines
+}
+
+func diffLabel(line agent.ToolDiffLine) text.Span {
+	switch line.Kind {
+	case agent.ToolDiffLineAdded:
+		return text.Span{Text: "+ " + strconv.Itoa(line.NewLine), Style: text.Style{Foreground: text.ForegroundAdded}}
+	case agent.ToolDiffLineRemoved:
+		return text.Span{Text: "- " + strconv.Itoa(line.OldLine), Style: text.Style{Foreground: text.ForegroundRemoved}}
+	case agent.ToolDiffLineContext:
+		return mutedSpan(strconv.Itoa(line.OldLine))
+	default:
+		return text.Span{}
+	}
 }
 
 func isToolBlock(kind session.EntryKind) bool {
@@ -281,27 +290,23 @@ func markdownSource(block session.Entry) (string, bool) {
 	}
 }
 
-func blockPresentation(kind session.EntryKind) lineStyle {
+func blockPresentation(kind session.EntryKind) (text.Span, lineStyle) {
 	switch kind {
 	case session.EntryUser:
-		return lineStyle{foreground: currentTheme.strong}
+		return youLabel(), lineStyle{foreground: currentTheme.strong, bold: true}
+	case entryQueued:
+		return mutedSpan("queued"), lineStyle{foreground: currentTheme.text}
 	case session.EntryAssistant:
-		return lineStyle{foreground: currentTheme.text}
+		return text.Span{}, lineStyle{foreground: currentTheme.text}
 	case session.EntryReasoning:
-		return lineStyle{foreground: currentTheme.muted, italic: true}
-	case session.EntryContext:
-		return lineStyle{foreground: currentTheme.muted}
-	case session.EntryToolPending:
-		return lineStyle{foreground: currentTheme.text, background: currentTheme.toolPendingBackground, paintBackground: true}
-	case session.EntryTool:
-		return lineStyle{foreground: currentTheme.text, background: currentTheme.toolSuccessBackground, paintBackground: true}
-	case session.EntryToolError:
-		return lineStyle{foreground: currentTheme.text, background: currentTheme.toolErrorBackground, paintBackground: true}
+		return text.Span{}, lineStyle{foreground: currentTheme.muted, italic: true}
 	case session.EntryError:
-		return lineStyle{foreground: currentTheme.failure}
-	case session.EntryInfo, session.EntryNotice:
-		return lineStyle{foreground: currentTheme.muted}
+		return text.Span{Text: "error", Style: text.Style{Bold: true, Foreground: text.ForegroundFailure}}, lineStyle{foreground: currentTheme.failure}
 	default:
-		return lineStyle{foreground: currentTheme.text}
+		return text.Span{}, lineStyle{foreground: currentTheme.muted}
 	}
+}
+
+func youLabel() text.Span {
+	return text.Span{Text: "you", Style: text.Style{Bold: true, Foreground: text.ForegroundYou}}
 }

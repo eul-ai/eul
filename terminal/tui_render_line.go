@@ -7,23 +7,21 @@ import (
 )
 
 type lineStyle struct {
-	foreground      terminalColor
-	background      terminalColor
-	paintBackground bool
-	bold            bool
-	italic          bool
+	foreground terminalColor
+	bold       bool
+	italic     bool
 }
 
+// styledLine is a line of content that starts at column, with a label in the
+// gutter before it and details at the right edge.
 type styledLine struct {
-	prefixText       string
-	prefixForeground *terminalColor
-	text             string
-	rightText        string
-	rightForeground  *terminalColor
-	spans            []text.Span
-	style            lineStyle
-	padding          int
-	breakBefore      text.Break
+	label       text.Span
+	column      int
+	text        string
+	spans       []text.Span
+	details     []text.Span
+	style       lineStyle
+	breakBefore text.Break
 }
 
 func (line styledLine) baseStyle() lineStyle {
@@ -33,18 +31,35 @@ func (line styledLine) baseStyle() lineStyle {
 	return line.style
 }
 
+// inColumn starts all lines at column and puts label before the first one.
+func inColumn(lines []styledLine, label text.Span, column int) []styledLine {
+	for index := range lines {
+		lines[index].column = column
+	}
+	if len(lines) > 0 {
+		lines[0].label = label
+	}
+	return lines
+}
+
 // fit lays the line out over the whole width.
 func (line styledLine) fit(width int) screenRow {
-	leftPadding := min(line.padding, width)
-	rightPadding := min(line.padding, width-leftPadding)
-	contentWidth := width - leftPadding - rightPadding
-	right := text.Truncate(line.rightText, contentWidth, false)
-	remaining := contentWidth - text.Width(right)
-	prefix := text.Truncate(line.prefixText, remaining, false)
-	remaining -= text.Width(prefix)
+	gap, _ := gutterSpacing(width)
+	column := min(line.column, width)
+	labelWidth := max(0, column-gap)
+	label := text.Truncate(line.label.Text, labelWidth, false)
+	remaining := min(contentWidth(width, column), width-column)
+	margin := width - column - remaining
+	details := text.TruncateSpans(line.details, remaining)
+	remaining -= spansWidth(details)
+	limit := remaining
+	if len(details) > 0 {
+		limit = max(0, remaining-len(detailSeparator))
+	}
 
 	style := line.baseStyle()
 	base := textStyle{foreground: style.foreground, bold: style.bold, italic: style.italic}
+	muted := textStyle{foreground: currentTheme.muted}
 	var value strings.Builder
 	var runs []textRun
 	write := func(part string, style textStyle) {
@@ -52,19 +67,23 @@ func (line styledLine) fit(width int) screenRow {
 		runs = appendRun(runs, value.Len(), style)
 	}
 
-	write(strings.Repeat(" ", leftPadding), base)
-	write(prefix, base.colored(line.prefixForeground))
+	write(strings.Repeat(" ", labelWidth-text.Width(label)), base)
+	write(label, muted.withSpan(line.label.Style))
+	write(strings.Repeat(" ", column-labelWidth), base)
+	content := cellRange{start: column, end: column}
 	if len(line.spans) == 0 {
-		plain := text.Truncate(line.text, remaining, false)
-		remaining -= text.Width(plain)
+		plain := text.Truncate(line.text, limit, true)
+		content.end += text.Width(plain)
 		write(plain, base)
 	}
-	for _, span := range text.TruncateSpans(line.spans, remaining) {
-		remaining -= text.Width(span.Text)
+	for _, span := range text.TruncateSpans(line.spans, limit) {
+		content.end += text.Width(span.Text)
 		write(span.Text, base.withSpan(span.Style))
 	}
-	write(strings.Repeat(" ", remaining), base)
-	write(right, base.colored(line.rightForeground))
-	write(strings.Repeat(" ", rightPadding), base)
-	return screenRow{text: value.String(), runs: runs, style: style}
+	write(strings.Repeat(" ", remaining-(content.end-content.start)), base)
+	for _, span := range details {
+		write(span.Text, muted.withSpan(span.Style))
+	}
+	write(strings.Repeat(" ", margin), base)
+	return screenRow{text: value.String(), runs: runs, style: style, content: content}
 }
