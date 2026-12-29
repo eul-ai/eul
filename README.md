@@ -3,9 +3,8 @@
 Eul is a focused coding agent for the terminal. It can explore a codebase, edit
 files, run commands, and work through multi-step tasks in a conversation.
 
-Eul is heavily inspired by [Pi](https://pi.dev/), with *some* batteries included
-while remaining deliberately minimal. It is implemented using only the Go
-standard library, with zero external dependencies.
+Eul is deliberately minimal, with *some* batteries included. It is implemented
+using only the Go standard library, with zero external dependencies.
 
 Eul is intended for trusted local use on macOS and Linux. Conversations are
 persisted locally, and tools run directly on your machine with your permissions.
