@@ -144,10 +144,10 @@ func NewInbox(manager *background.Manager) agent.Inbox {
 }
 
 func (inbox backgroundInbox) Snapshot() agent.InboxBatch {
-	status := inbox.manager.Snapshot()
-	batch := agent.InboxBatch{Instructions: activeSubagentInstructions(status.Active)}
-	for count := 1; count <= len(status.PendingCompletions); count++ {
-		completions := status.PendingCompletions[:count]
+	pending := inbox.manager.Snapshot().PendingCompletions
+	var batch agent.InboxBatch
+	for count := 1; count <= len(pending); count++ {
+		completions := pending[:count]
 		encoded, _ := json.Marshal(completions)
 		text := notificationNotice + "\n<background_notifications>\n" + string(encoded) + "\n</background_notifications>"
 		if len(text) > maxNotificationBytes {
@@ -161,19 +161,4 @@ func (inbox backgroundInbox) Snapshot() agent.InboxBatch {
 
 func (inbox backgroundInbox) Acknowledge(batch agent.InboxBatch) error {
 	return inbox.manager.AcknowledgeCompletions(batch.MessageIDs)
-}
-
-// activeSubagentInstructions leaves out commands: they start and end more
-// often, and every change to the instructions can invalidate the prompt cache.
-func activeSubagentInstructions(active []background.JobStatus) string {
-	var builder strings.Builder
-	for _, job := range active {
-		if job.Kind == background.KindSubagent {
-			fmt.Fprintf(&builder, "- %s: %s (%s)\n", job.ID, job.Description, job.State)
-		}
-	}
-	if builder.Len() == 0 {
-		return ""
-	}
-	return fmt.Sprintf("Active subagents:\n%sDo not finish while required delegated work is still active. Continue independent work, or call %s when the next step depends on these results.", builder.String(), waitToolName)
 }

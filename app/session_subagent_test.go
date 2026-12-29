@@ -77,8 +77,15 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 	subagentsStarted := make(chan struct{})
 	releaseSubagents := make(chan struct{})
 	mainCalls := 0
+	mainInstructions := ""
 	mainProvider := providerFunction(func(_ context.Context, request agent.Request, sink agent.TextSink) (agent.Response, error) {
 		mainCalls++
+		if mainCalls == 1 {
+			mainInstructions = request.Instructions
+		}
+		if request.Instructions != mainInstructions {
+			t.Fatalf("active subagents changed the instructions:\n%s", request.Instructions)
+		}
 		switch mainCalls {
 		case 1:
 			if request.ThinkingLevel != agent.ThinkingHigh {

@@ -112,6 +112,7 @@ func (launcher subagentLauncher) launch(_ context.Context, args launchArguments,
 	for _, job := range started {
 		fmt.Fprintf(&output, "\n- %s (%s): %s", job.ID, job.Details, job.Description)
 	}
+	fmt.Fprintf(&output, "\n\nDo not finish while results you need are pending. Continue independent work, or call %s when the next step depends on them.", waitToolName)
 	return presentedResult(output.String(), launchPresentation(len(started), fmt.Sprintf("Started %d subagent(s).", len(started)))), nil
 }
 

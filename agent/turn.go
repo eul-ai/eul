@@ -66,9 +66,6 @@ func (t *turn) decorate(request Request) Request {
 	if strings.TrimSpace(t.inbox.Text) != "" {
 		request.Inputs = append(request.Inputs, NewInboxInput(t.inbox.Text))
 	}
-	if instructions := strings.TrimSpace(t.inbox.Instructions); instructions != "" {
-		request.Instructions = strings.TrimSpace(request.Instructions) + "\n\n" + instructions
-	}
 	return request
 }
 

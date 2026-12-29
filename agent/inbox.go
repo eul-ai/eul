@@ -1,9 +1,8 @@
 package agent
 
 type InboxBatch struct {
-	MessageIDs   []string
-	Text         string
-	Instructions string
+	MessageIDs []string
+	Text       string
 }
 
 type Inbox interface {

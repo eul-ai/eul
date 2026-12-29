@@ -14,7 +14,6 @@ type fakeInbox struct {
 	mu             sync.Mutex
 	messages       []InboxBatch
 	acknowledged   [][]string
-	instructions   string
 	beforeSnapshot func(*fakeInbox)
 }
 
@@ -25,11 +24,10 @@ func (inbox *fakeInbox) Snapshot() InboxBatch {
 		inbox.beforeSnapshot(inbox)
 	}
 	if len(inbox.messages) == 0 {
-		return InboxBatch{Instructions: inbox.instructions}
+		return InboxBatch{}
 	}
 	batch := inbox.messages[0]
 	batch.MessageIDs = append([]string(nil), batch.MessageIDs...)
-	batch.Instructions = inbox.instructions
 	return batch
 }
 
@@ -44,14 +42,8 @@ func (inbox *fakeInbox) Acknowledge(batch InboxBatch) error {
 }
 
 func TestEngineDeliversAndAcknowledgesInbox(t *testing.T) {
-	inbox := &fakeInbox{
-		messages:     []InboxBatch{{MessageIDs: []string{"subagent-7"}, Text: "<background_notifications>result</background_notifications>"}},
-		instructions: "Active subagents:\n- subagent-2: inspect (running)",
-	}
+	inbox := &fakeInbox{messages: []InboxBatch{{MessageIDs: []string{"subagent-7"}, Text: "<background_notifications>result</background_notifications>"}}}
 	provider := providerFunc(func(_ context.Context, request Request, _ StreamObserver) (Response, error) {
-		if strings.Count(request.Instructions, "subagent-2: inspect") != 1 {
-			t.Fatalf("instructions = %q", request.Instructions)
-		}
 		if len(request.Inputs) != 2 || request.Inputs[1].Kind != InputInbox || !strings.Contains(request.Inputs[1].PlainText(), "result") {
 			t.Fatalf("inputs = %+v", request.Inputs)
 		}
@@ -98,10 +90,7 @@ func TestEngineLeavesInboxPendingAfterGenerationFailure(t *testing.T) {
 }
 
 func TestEngineAutomaticallyCompactsOrdinaryStateBeforeDeliveringInbox(t *testing.T) {
-	inbox := &fakeInbox{
-		messages:     []InboxBatch{{MessageIDs: []string{"subagent-3"}, Text: "completion"}},
-		instructions: "Active subagents:\n- subagent-4: inspect (running)",
-	}
+	inbox := &fakeInbox{messages: []InboxBatch{{MessageIDs: []string{"subagent-3"}, Text: "completion"}}}
 	generateCalls := 0
 	provider := &compactingProvider{
 		Provider: providerFunc(func(_ context.Context, request Request, _ StreamObserver) (Response, error) {
@@ -109,18 +98,12 @@ func TestEngineAutomaticallyCompactsOrdinaryStateBeforeDeliveringInbox(t *testin
 			if string(request.State) != "compacted" || len(request.Inputs) != 1 || request.Inputs[0].Kind != InputInbox || request.Inputs[0].PlainText() != "completion" {
 				t.Fatalf("generation request = %+v", request)
 			}
-			if strings.Count(request.Instructions, "subagent-4: inspect") != 1 {
-				t.Fatalf("active context count in %q", request.Instructions)
-			}
 			return Response{Text: "synthesized", State: []byte("delivered")}, nil
 		}),
 
 		compact: func(_ context.Context, request Request) (CompactResponse, error) {
 			if len(request.Inputs) != 1 || request.Inputs[0].Kind != InputUser || request.Inputs[0].PlainText() != "start" {
 				t.Fatalf("compaction request included inbox: %+v", request)
-			}
-			if strings.Contains(request.Instructions, "subagent-4: inspect") {
-				t.Fatalf("compaction request included dynamic context: %q", request.Instructions)
 			}
 			return CompactResponse{State: []byte("compacted")}, nil
 		},
@@ -138,17 +121,11 @@ func TestEngineAutomaticallyCompactsOrdinaryStateBeforeDeliveringInbox(t *testin
 
 func TestEngineReattachesInboxAfterErrorCompaction(t *testing.T) {
 	contextLimit := fmt.Errorf("prompt is too long: %w", ErrContextLimit)
-	inbox := &fakeInbox{
-		messages:     []InboxBatch{{MessageIDs: []string{"subagent-5"}, Text: "completion"}},
-		instructions: "Active subagents:\n- subagent-6: inspect (running)",
-	}
+	inbox := &fakeInbox{messages: []InboxBatch{{MessageIDs: []string{"subagent-5"}, Text: "completion"}}}
 	generateCalls := 0
 	provider := &compactingProvider{
 		Provider: providerFunc(func(_ context.Context, request Request, _ StreamObserver) (Response, error) {
 			generateCalls++
-			if strings.Count(request.Instructions, "subagent-6: inspect") != 1 {
-				t.Fatalf("active context count in %q", request.Instructions)
-			}
 			if generateCalls == 1 {
 				if len(request.Inputs) != 2 || request.Inputs[1].Kind != InputInbox || request.Inputs[1].PlainText() != "completion" {
 					t.Fatalf("initial generation request = %+v", request)

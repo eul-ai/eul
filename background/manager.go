@@ -49,7 +49,6 @@ type job struct {
 
 func (job *job) status() JobStatus {
 	return JobStatus{
-		Kind:        job.Kind,
 		ID:          job.id,
 		Description: job.Description,
 		Details:     job.Details,

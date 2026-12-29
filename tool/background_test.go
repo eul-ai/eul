@@ -112,9 +112,6 @@ func TestInboxBatchesAndAcknowledgesCompletions(t *testing.T) {
 
 	inbox := NewInbox(manager)
 	batch := inbox.Snapshot()
-	if batch.Instructions != "" {
-		t.Fatalf("instructions without active subagents = %q", batch.Instructions)
-	}
 	if len(batch.MessageIDs) != 1 || len(batch.Text) > maxNotificationBytes {
 		t.Fatalf("batch IDs = %v, bytes = %d", batch.MessageIDs, len(batch.Text))
 	}
@@ -133,22 +130,6 @@ func TestInboxBatchesAndAcknowledgesCompletions(t *testing.T) {
 	}
 	if empty := inbox.Snapshot(); len(empty.MessageIDs) != 0 || empty.Text != "" {
 		t.Fatalf("acknowledged completions remain pending: %+v", empty)
-	}
-}
-
-func TestInboxInstructionsListActiveSubagents(t *testing.T) {
-	manager := background.NewManager(background.Checkpoint{})
-	defer manager.Close()
-	startSubagent(t, manager, "inspect scheduler", func(ctx context.Context, _ func(agent.Usage)) (string, error) {
-		<-ctx.Done()
-		return "", ctx.Err()
-	})
-
-	instructions := NewInbox(manager).Snapshot().Instructions
-	for _, expected := range []string{"subagent-1", "inspect scheduler", waitToolName} {
-		if !strings.Contains(instructions, expected) {
-			t.Fatalf("instructions omit %q:\n%s", expected, instructions)
-		}
 	}
 }
 
@@ -177,10 +158,6 @@ func TestWaitListsActiveWorkWithLatestOutput(t *testing.T) {
 	}
 	if strings.Contains(result.Output, "old") {
 		t.Fatalf("wait result includes earlier output:\n%s", result.Output)
-	}
-
-	if instructions := NewInbox(manager).Snapshot().Instructions; strings.Contains(instructions, "command-2") {
-		t.Fatalf("instructions list a command:\n%s", instructions)
 	}
 }
 

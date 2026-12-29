@@ -133,7 +133,7 @@ func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 	}
 }
 
-func TestNewAgentSessionWiresSubagentInstructionsExplicitly(t *testing.T) {
+func TestWaitFindsActiveSubagentsInLaterTurn(t *testing.T) {
 	subagentStarted := make(chan struct{})
 	releaseSubagent := make(chan struct{})
 	caller := &toolCaller{subagent: func(context.Context, agent.Request, agent.TextSink) (agent.Response, error) {
@@ -160,11 +160,9 @@ func TestNewAgentSessionWiresSubagentInstructionsExplicitly(t *testing.T) {
 		t.Fatal("timed out waiting for subagent request")
 	}
 	status := opened.waitJobs(t, func(status background.Status) bool { return len(status.Active) == 1 })
-	if err := opened.run("inspect parent"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(caller.request.Instructions, status.Active[0].ID) || !strings.Contains(caller.request.Instructions, status.Active[0].Description) {
-		t.Fatalf("instructions omit active subagent data: %q", caller.request.Instructions)
+	result, err = caller.call(opened, "wait", `{"timeout_ms":1}`)
+	if err != nil || result.IsError || !strings.Contains(result.PlainText(), status.Active[0].ID) || !strings.Contains(result.PlainText(), status.Active[0].Description) {
+		t.Fatalf("wait result = %+v, error = %v", result, err)
 	}
 }
 

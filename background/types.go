@@ -60,7 +60,6 @@ const (
 )
 
 type JobStatus struct {
-	Kind        Kind
 	ID          string
 	Description string
 	Details     string
