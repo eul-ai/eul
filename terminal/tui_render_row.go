@@ -37,8 +37,13 @@ type screenRow struct {
 	text  string
 	runs  []textRun
 	style lineStyle
-	// content are the cells between the gutter and the details.
-	content cellRange
+}
+
+func (style textStyle) colored(foreground *terminalColor) textStyle {
+	if foreground != nil {
+		style.foreground = *foreground
+	}
+	return style
 }
 
 func (style textStyle) withSpan(span text.Style) textStyle {
@@ -117,7 +122,7 @@ func cellOffset(line string, column int) int {
 }
 
 func (row screenRow) write(output *strings.Builder) {
-	output.WriteString(ansiForeground(row.style.foreground))
+	output.WriteString(ansiColors(row.style.foreground, row.style.background, row.style.paintBackground))
 	start := 0
 	current := textStyle{foreground: row.style.foreground}
 	for _, run := range row.runs {

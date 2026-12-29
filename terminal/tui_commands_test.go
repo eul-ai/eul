@@ -61,7 +61,7 @@ func TestCommandPickerFiltersCommandsAndSkills(t *testing.T) {
 	}}})
 	terminal.typeText("/skill:rev")
 	picker := terminal.pickerRows()
-	if len(picker) != 1 || !strings.HasPrefix(picker[0], "› /skill:review") || !strings.HasSuffix(picker[0], "Review code") {
+	if len(picker) != 1 || !strings.HasPrefix(picker[0], "> /skill:review") || !strings.HasSuffix(picker[0], "Review code") {
 		t.Fatalf("picker = %q", picker)
 	}
 
@@ -176,7 +176,7 @@ func TestFilePickerCanOpenInCommandArguments(t *testing.T) {
 func TestCommandPickerHidesDescriptionsOnNarrowScreens(t *testing.T) {
 	terminal := newTestTerminal(t, 29, 12, nil)
 	terminal.typeText("/he")
-	if picker := terminal.pickerRows(); !slices.Equal(picker, []string{"› /help"}) {
+	if picker := terminal.pickerRows(); !slices.Equal(picker, []string{"> /help"}) {
 		t.Fatalf("picker = %q", picker)
 	}
 }

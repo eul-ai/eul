@@ -10,6 +10,15 @@ import (
 	"github.com/eul-ai/eul/session"
 )
 
+func TestStatusTruncatesSessionID(t *testing.T) {
+	terminal := newTestTerminal(t, 120, 12, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "opaque-model-value"}}, info: session.Info{ID: "0123456789abcdef0123456789abcdef"}})
+
+	status := terminal.status()
+	if !strings.Contains(status, "opaque-model-value") || !strings.Contains(status, string(agent.ThinkingMedium)) || !strings.Contains(status, "01234567") || strings.Contains(status, "0123456789abcdef") {
+		t.Fatalf("status = %q", status)
+	}
+}
+
 func TestStatusShowsProviderUsageWindows(t *testing.T) {
 	now := time.Now()
 	terminal := newTestTerminal(t, 180, 12, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "opaque-model-value"}}})

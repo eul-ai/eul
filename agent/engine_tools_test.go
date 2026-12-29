@@ -126,6 +126,11 @@ func TestToolPresentationEqual(t *testing.T) {
 	if presentation.Equal(changed) {
 		t.Fatal("presentations with different elapsed times compare equal")
 	}
+	changed = presentation
+	changed.LinesTruncated = !changed.LinesTruncated
+	if presentation.Equal(changed) {
+		t.Fatal("presentations with different truncation states compare equal")
+	}
 }
 
 func TestEngineUsesResultPresentationOnlyOnToolEnd(t *testing.T) {

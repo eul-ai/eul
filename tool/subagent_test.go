@@ -89,6 +89,19 @@ func TestSubagentLaunchSchemaUsesProfileThinkingLevels(t *testing.T) {
 	}
 }
 
+func TestSubagentLaunchFinalizesFailedPresentation(t *testing.T) {
+	launch := NewLaunchSubagents(nil, nil, uniformThinkingLevels(agent.ThinkingMedium), nil)
+
+	result, err := launch.Execute(context.Background(), testRun(`{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"minimal"}]}`))
+	if err != nil || !result.IsError || result.Presentation == nil {
+		t.Fatalf("launch result = %+v, error = %v", result, err)
+	}
+	initial := launch.Presentation(`{"tasks":[{}]}`)
+	if result.Presentation.Equal(initial) {
+		t.Fatal("failed launch retained its pending presentation")
+	}
+}
+
 func uniformThinkingLevels(levels ...agent.ThinkingLevel) map[subagent.Profile][]agent.ThinkingLevel {
 	return map[subagent.Profile][]agent.ThinkingLevel{
 		subagent.ProfileFast:     levels,

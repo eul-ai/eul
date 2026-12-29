@@ -1,8 +1,10 @@
 package tool
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -34,17 +36,34 @@ func TestWriteCreatesParentsOverwritesAndPreservesMode(t *testing.T) {
 	}
 }
 
-func TestWritePresentationCountsStreamedLinesWithoutWriting(t *testing.T) {
+func TestWritePresentationStreamsBoundedPreviewWithoutWriting(t *testing.T) {
 	cwd := t.TempDir()
-	write := NewWrite(cwd)
-	for content, want := range map[string]string{``: "0 lines", `one`: "1 line", `one\ntwo`: "2 lines", `one\ntwo\n`: "2 lines"} {
-		presentation := write.Presentation(`{"path":"streamed.txt","content":"` + content)
-		if presentation.Arguments != "streamed.txt" || presentation.Outcome != want {
-			t.Fatalf("presentation of %q = %+v, want %q", content, presentation, want)
-		}
+	writeTool := NewWrite(cwd)
+	content := strings.Join([]string{
+		"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+	}, "\n")
+	raw := `{"path":"preview.txt","content":"` + strings.ReplaceAll(content, "\n", `\n`)
+	presentation := writeTool.Presentation(raw)
+	if presentation.Arguments != "preview.txt" || !presentation.LinesTruncated || len(presentation.Lines) != 11 || presentation.Lines[0] != "one" || presentation.Lines[9] != "ten" {
+		t.Fatalf("presentation = %+v", presentation)
 	}
-	if _, err := os.Stat(filepath.Join(cwd, "streamed.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cwd, "preview.txt")); !os.IsNotExist(err) {
 		t.Fatalf("presentation changed filesystem: %v", err)
+	}
+
+	huge := strings.Repeat("界", writePresentationMaxBytes)
+	hugeArguments, err := json.Marshal(map[string]any{"path": "huge.txt", "content": huge})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hugePresentation := writeTool.Presentation(string(hugeArguments))
+	if len(strings.Join(hugePresentation.Lines, "\n")) > writePresentationMaxBytes || !hugePresentation.LinesTruncated {
+		t.Fatalf("huge presentation bytes=%d lines=%+v", len(strings.Join(hugePresentation.Lines, "\n")), hugePresentation.Lines)
+	}
+
+	result := executeJSON(t, writeTool, map[string]any{"path": "preview.txt", "content": content})
+	if result.IsError || mustReadFile(t, filepath.Join(cwd, "preview.txt")) != content {
+		t.Fatalf("write result=%+v", result)
 	}
 }
 

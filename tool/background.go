@@ -75,10 +75,12 @@ func NewWait(manager *background.Manager) agent.Tool {
 }
 
 func waitPresentation(args waitArguments, message string) agent.ToolPresentation {
+	arguments := ""
 	if args.TimeoutMS != nil && *args.TimeoutMS > 0 {
-		message += fmt.Sprintf(" (%s timeout)", time.Duration(*args.TimeoutMS)*time.Millisecond)
+		arguments = fmt.Sprintf("(%s timeout)", time.Duration(*args.TimeoutMS)*time.Millisecond)
 	}
-	return agent.ToolPresentation{Arguments: message}
+
+	return agent.ToolPresentation{Arguments: arguments, Markdown: true, Lines: []string{message}}
 }
 
 func waitResultMessage(outcome background.WaitOutcome) string {
@@ -121,7 +123,7 @@ func NewCancel(manager *background.Manager) agent.Tool {
 	return spec[cancelArguments]{
 		definition: cancelDefinition,
 		present: func(args cancelArguments) agent.ToolPresentation {
-			return agent.ToolPresentation{Arguments: strings.Join(args.IDs, ", ")}
+			return agent.ToolPresentation{Markdown: true, Lines: args.IDs}
 		},
 		run: func(_ context.Context, args cancelArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 			canceled, err := manager.Cancel(args.IDs)

@@ -10,9 +10,7 @@ import (
 )
 
 const (
-	// entryQueued shows a prompt that the session has not taken yet.
-	entryQueued session.EntryKind = "queued"
-
+	conversationVerticalPadding = 1
 	// resizeHistoryRows is how much of the conversation above the screen is
 	// rendered again when the width changes.
 	resizeHistoryRows = 200
@@ -117,10 +115,7 @@ func (v *conversationView) prependBlocks(minimumRows int, complete bool) int {
 		v.firstBlock--
 		block := renderConversationBlock(v.entries[v.firstBlock], v.width)
 		blocks = append(blocks, block)
-		added += len(block.rows)
-		if v.firstBlock+1 < len(v.entries) {
-			added += rowsBetween(v.entries[v.firstBlock], v.entries[v.firstBlock+1])
-		}
+		added += len(block.rows) + 1
 	}
 
 	if len(v.blocks) == 0 {
@@ -131,43 +126,33 @@ func (v *conversationView) prependBlocks(minimumRows int, complete bool) int {
 	return added
 }
 
-// blockRows counts the rows of the blocks, and the blank ones between and above
-// them.
+// blockRows counts the rows of the blocks, the blank rows between them and the
+// padding around them.
 func (v *conversationView) blockRows() int {
-	rows := 1
-	for index, block := range v.blocks {
-		rows += len(block.rows)
-		if index > 0 {
-			rows += rowsBetween(v.blocks[index-1].block, block.block)
-		}
+	rows := 2*conversationVerticalPadding - 1
+	for _, block := range v.blocks {
+		rows += len(block.rows) + 1
 	}
 	return rows
-}
-
-// rowsBetween returns the number of blank rows between two entries. Tools that
-// follow each other form a list.
-func rowsBetween(previous, next session.Entry) int {
-	if isToolBlock(previous.Kind) && isToolBlock(next.Kind) {
-		return 0
-	}
-	return 1
 }
 
 func (v *conversationView) joinBlocks() {
 	blocks := v.blocks
 	for _, content := range v.queued {
-		blocks = append(blocks, renderConversationBlock(session.Entry{Kind: entryQueued, Content: content}, v.width))
+		queued := session.Entry{Kind: session.EntryInfo, Text: "Queued: " + displayContent(content) + " (alt+↑ to restore)"}
+		blocks = append(blocks, renderConversationBlock(queued, v.width))
 	}
 
 	blank := newConversationRow(styledLine{}, v.width)
-	rows := append(v.rows[:0], blank)
+	padding := slices.Repeat([]conversationRow{blank}, conversationVerticalPadding)
+	rows := append(v.rows[:0], padding...)
 	for index, block := range blocks {
-		if index > 0 && rowsBetween(blocks[index-1].block, block.block) > 0 {
+		if index > 0 {
 			rows = append(rows, blank)
 		}
 		rows = append(rows, block.rows...)
 	}
-	v.rows = rows
+	v.rows = append(rows, padding...)
 }
 
 func (v *conversationView) bottom() int {
@@ -213,18 +198,18 @@ func (v *conversationView) selectedText(bounds selectionBounds) string {
 			selected.WriteString(current.breakBefore.SourceSeparator())
 		}
 		if current.markdown == nil {
-			selected.WriteString(selectedLineText(current.screen.text, row, bounds, current.screen.content))
+			selected.WriteString(selectedLineText(current.screen.text, row, bounds, conversationPadding))
 			continue
 		}
 
 		firstRow := row - current.markdownRow
 		selected.WriteString(text.MarkdownSelection(
 			current.markdown.source,
-			contentWidth(v.width, current.screen.content.start),
+			conversationContentWidth(v.width),
 			bounds.start.row-firstRow,
-			bounds.start.column-current.screen.content.start,
+			bounds.start.column-conversationPadding,
 			bounds.end.row-firstRow,
-			bounds.end.column-current.screen.content.start,
+			bounds.end.column-conversationPadding,
 		))
 		row = firstRow + current.markdown.rows - 1
 	}

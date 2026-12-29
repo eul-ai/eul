@@ -71,11 +71,17 @@ func (b bashTool) sandboxed() bool {
 }
 
 func presentBash(args bashArguments) agent.ToolPresentation {
-	return bashPresentation(args.Command)
+	wait := defaultBashWait
+	if args.Wait != nil {
+		if seconds, err := args.Wait.Int64(); err == nil {
+			wait = time.Duration(seconds) * time.Second
+		}
+	}
+	return bashPresentation(args.Command, wait)
 }
 
-func bashPresentation(command string) agent.ToolPresentation {
-	return agent.ToolPresentation{Arguments: strings.ReplaceAll(strings.TrimSpace(command), "\n", " ↵ ")}
+func bashPresentation(command string, wait time.Duration) agent.ToolPresentation {
+	return agent.ToolPresentation{Arguments: displayToolArgument(command), Timeout: wait}
 }
 
 func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun) (agent.ToolResult, error) {
@@ -98,7 +104,7 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 
 	started := time.Now()
 	present := func(output, outcome string) *agent.ToolPresentation {
-		presentation := bashOutputPresentation(args.Command, output, outcome, time.Since(started))
+		presentation := bashOutputPresentation(args.Command, output, outcome, time.Since(started), wait)
 		return &presentation
 	}
 	process, err := b.start(args.Command, network, capture)
@@ -109,7 +115,7 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 	}
 
 	stop := streamBashOutput(capture, process.started, func(output string, elapsed time.Duration) {
-		run.Update(bashOutputPresentation(args.Command, output, "", elapsed))
+		run.Update(bashOutputPresentation(args.Command, output, "", elapsed, wait))
 	})
 	id, killed := b.await(ctx, process, args.Command, wait, run.Steered)
 	stop()
@@ -121,11 +127,7 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 	}
 	status, failed := process.status(killed)
 	output, text := capture.withStatus(status)
-	outcome := ""
-	if failed {
-		outcome = status
-	}
-	return agent.ToolResult{Output: text, IsError: failed, Presentation: present(output, outcome)}, ctx.Err()
+	return agent.ToolResult{Output: text, IsError: failed, Presentation: present(output, status)}, ctx.Err()
 }
 
 func (b bashTool) runInBackground(command string, network bool, capture *tailCapture) (agent.ToolResult, error) {
@@ -144,7 +146,7 @@ func (b bashTool) runInBackground(command string, network bool, capture *tailCap
 	}
 
 	status := "running in the background as " + jobs[0].ID
-	presentation := bashPresentation(command)
+	presentation := bashPresentation(command, 0)
 	presentation.Outcome = backgroundOutcome(jobs[0].ID)
 	return presentedResult("["+status+"]", presentation), nil
 }

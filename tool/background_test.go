@@ -24,7 +24,7 @@ func TestWaitPresentationShowsProvidedTimeout(t *testing.T) {
 	wait := NewWait(nil)
 
 	defaultPresentation := wait.Presentation(`{"timeout_ms":null}`)
-	if strings.Contains(defaultPresentation.Arguments, "timeout") {
+	if defaultPresentation.Arguments != "" {
 		t.Fatalf("default presentation = %+v", defaultPresentation)
 	}
 

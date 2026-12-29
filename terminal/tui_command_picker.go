@@ -110,19 +110,12 @@ func (p *commandPicker) height() int {
 }
 
 func (p *commandPicker) render(width, height int) []styledLine {
-	widest := 0
-	for _, completion := range p.items {
-		widest = max(widest, text.Width(completion.text))
-	}
-	const gap = 3
-	available := contentWidth(width, contentColumn(width, pickerMarker)) - widest - gap
-	return renderPickerRows(p.pickerList, width, height, func(completion commandCompletion, _ int, style text.Style) styledLine {
-		spans := []text.Span{{Text: completion.text, Style: style}}
+	return renderPickerRows(p.pickerList, height, func(match commandCompletion, _ int) styledLine {
+		description := ""
 		if width >= 30 {
-			description := strings.Repeat(" ", widest-text.Width(completion.text)+gap) + text.Truncate(completion.description, available, true)
-			spans = append(spans, text.Span{Text: description, Style: text.Style{Foreground: style.Foreground}})
+			description = text.Truncate(match.description, width/2, true)
 		}
-		return styledLine{spans: spans}
+		return styledLine{text: match.text, rightText: description, style: lineStyle{foreground: currentTheme.muted}}
 	})
 }
 

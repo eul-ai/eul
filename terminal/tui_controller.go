@@ -157,7 +157,7 @@ func (c *tuiController) handleSettled(ctx context.Context, runErr error) (bool, 
 	}
 
 	c.restoreQueued(c.model.session.TakeQueued())
-	c.model.finishTurn()
+	c.model.finishTurn(runErr)
 	c.requestUsage(ctx)
 	c.dirty = true
 	return false, nil

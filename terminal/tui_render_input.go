@@ -11,9 +11,10 @@ type tuiLayout struct {
 	conversationHeight int
 	jobRow             int
 	jobHeight          int
-	messageRow         int
+	topRuleRow         int
 	inputRow           int
 	inputHeight        int
+	bottomRuleRow      int
 	pickerRow          int
 	pickerHeight       int
 	statusRow          int
@@ -25,8 +26,6 @@ type renderedInput struct {
 	cursorColumn int
 }
 
-// calculateLayout keeps one row above the input for messages, and leaves one
-// blank above the status.
 func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout {
 	if height <= 0 {
 		return tuiLayout{}
@@ -51,19 +50,20 @@ func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout
 	if jobHeight > 0 {
 		jobRow = conversationHeight + 1
 	}
-	messageRow := conversationHeight + jobHeight + 1
-	inputRow := messageRow + 1
+	topRuleRow := conversationHeight + jobHeight + 1
+	bottomRuleRow := topRuleRow + inputHeight + 1
 	pickerRow := 0
 	if pickerHeight > 0 {
-		pickerRow = inputRow + inputHeight
+		pickerRow = bottomRuleRow + 1
 	}
 	return tuiLayout{
 		conversationHeight: conversationHeight,
 		jobRow:             jobRow,
 		jobHeight:          jobHeight,
-		messageRow:         messageRow,
-		inputRow:           inputRow,
+		topRuleRow:         topRuleRow,
+		inputRow:           topRuleRow + 1,
 		inputHeight:        inputHeight,
+		bottomRuleRow:      bottomRuleRow,
 		pickerRow:          pickerRow,
 		pickerHeight:       pickerHeight,
 		statusRow:          height,
@@ -85,12 +85,8 @@ func maximumPickerHeight(height int) int {
 	return max(0, height-5)
 }
 
-// jobHeight includes a blank row below the conversation.
 func (m *tuiModel) jobHeight() int {
-	if len(m.jobs) == 0 {
-		return 0
-	}
-	return min(len(m.jobs)+1, maxJobRows+1, m.height/3)
+	return min(len(m.jobs), maxJobRows, m.height/3)
 }
 
 func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
@@ -106,30 +102,35 @@ func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
 		input.lines = model.permission.render(model.width, permissionHeight(availableHeight))
 	} else {
 		maximumHeight := min(maximumInputHeight(availableHeight, pickerHeight), model.height/2)
-		input = renderInput(&model.editor, inputLabel(model), model.width, maximumHeight)
+		input = renderInput(&model.editor, model.width, maximumHeight)
 	}
 	return input, calculateLayout(model.height, len(input.lines), pickerHeight, jobHeight)
 }
 
-func renderInput(editor *editor, label text.Span, width, maximumHeight int) renderedInput {
+func renderInput(editor *editor, width, maximumHeight int) renderedInput {
 	if width < 1 || maximumHeight < 1 {
 		return renderedInput{}
 	}
 
-	column := contentColumn(width, youLabel().Text)
-	wrapped := wrapInput(editor.items, editor.cursor, contentWidth(width, column))
+	const firstPrefix, continuationPrefix = "> ", "  "
+	prefixWidth := min(len(firstPrefix), width-1)
+	wrapped := wrapInput(editor.items, editor.cursor, width-prefixWidth)
+	style := lineStyle{foreground: currentTheme.text}
 	lines := make([]styledLine, len(wrapped.lines))
 	for index, content := range wrapped.lines {
-		lines[index] = styledLine{text: content}
+		prefix := continuationPrefix
+		if index == 0 {
+			prefix = firstPrefix
+		}
+		lines[index] = styledLine{text: text.Truncate(prefix[:prefixWidth]+content, width, false), style: style}
 	}
-	lines = inColumn(lines, label, column)
 
 	height := min(maximumHeight, len(lines))
 	start := max(0, wrapped.cursorRow-height+1)
 	return renderedInput{
 		lines:        lines[start : start+height],
 		cursorRow:    wrapped.cursorRow - start,
-		cursorColumn: column + wrapped.cursorOffset + 1,
+		cursorColumn: prefixWidth + wrapped.cursorOffset + 1,
 	}
 }
 

@@ -55,25 +55,6 @@ func TestFinishedJobDoesNotSplitStreamedAnswer(t *testing.T) {
 	}
 }
 
-func TestToolOutcomes(t *testing.T) {
-	described := &agent.ToolPresentation{Outcome: "exit status: 1"}
-	for _, test := range []struct {
-		name         string
-		result       agent.ToolResult
-		presentation agent.ToolPresentation
-		want         string
-	}{
-		{name: "success", result: agent.ToolResult{Output: "output"}},
-		{name: "described success", presentation: agent.ToolPresentation{Outcome: "2 lines"}, want: "2 lines"},
-		{name: "error", result: agent.ToolResult{IsError: true, Output: "no such file\ndetails"}, presentation: agent.ToolPresentation{Outcome: "2 lines"}, want: "no such file"},
-		{name: "described error", result: agent.ToolResult{IsError: true, Output: "output", Presentation: described}, presentation: *described, want: "exit status: 1"},
-	} {
-		if got := toolResultOutcome(test.result, test.presentation); got != test.want {
-			t.Errorf("%s: outcome = %q, want %q", test.name, got, test.want)
-		}
-	}
-}
-
 func TestDescriptionUsesFirstPromptLine(t *testing.T) {
 	var transcript Transcript
 	transcript.Append(EntryInfo, "notice")

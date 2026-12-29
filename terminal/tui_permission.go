@@ -9,7 +9,10 @@ import (
 	"github.com/eul-ai/eul/terminal/text"
 )
 
-const maximumPermissionHeight = 12
+const (
+	maximumPermissionHeight = 12
+	permissionCommandPrefix = "$ "
+)
 
 type permissionButton struct {
 	key        string
@@ -85,7 +88,7 @@ func (p *permissionPrompt) scrollBy(rows, width, height int) {
 
 func (p *permissionPrompt) commandLines(width int) []string {
 	command := sanitizeAssistantText(p.requests[0].Command)
-	return text.Wrap(command, contentWidth(width, contentColumn(width, "")))
+	return text.Wrap(command, max(1, width-4-text.Width(permissionCommandPrefix)))
 }
 
 // permissionHeight returns the height of the prompt when available rows are
@@ -103,7 +106,7 @@ func permissionHeight(available int) int {
 
 // permissionPanel arranges a prompt of the given height around the command,
 // which gets the rows that remain: at least one unless only the buttons fit.
-func permissionPanel(height int, description, notice, buttons styledLine) (above, below []styledLine) {
+func permissionPanel(height int, description, notice, buttons, blank styledLine) (above, below []styledLine) {
 	switch {
 	case height <= 2:
 		return nil, []styledLine{buttons}
@@ -111,51 +114,67 @@ func permissionPanel(height int, description, notice, buttons styledLine) (above
 		return []styledLine{description}, []styledLine{buttons}
 	case height == 4:
 		return []styledLine{description}, []styledLine{notice, buttons}
+	case height == 5:
+		return []styledLine{description}, []styledLine{notice, blank, buttons}
+	case height == 6:
+		return []styledLine{description}, []styledLine{blank, notice, blank, buttons}
+	case height <= 8:
+		return []styledLine{description}, []styledLine{blank, notice, blank, buttons, blank}
 	default:
-		return []styledLine{description}, []styledLine{notice, {}, buttons}
+		return []styledLine{blank, description, blank}, []styledLine{blank, notice, blank, buttons, blank}
 	}
 }
 
 func permissionCommandHeight(height int) int {
-	above, below := permissionPanel(height, styledLine{}, styledLine{}, styledLine{})
+	above, below := permissionPanel(height, styledLine{}, styledLine{}, styledLine{}, styledLine{})
 	return max(0, height-len(above)-len(below))
 }
 
+func (p *permissionPrompt) rule(width int) string {
+	title := "── Network access requested "
+	if len(p.requests) > 1 {
+		title += fmt.Sprintf("(1 of %d) ", len(p.requests))
+	}
+	title = text.Truncate(title, width, true)
+	return title + strings.Repeat("─", max(0, width-text.Width(title)))
+}
+
 func (p *permissionPrompt) render(width, height int) []styledLine {
-	muted := lineStyle{foreground: currentTheme.muted}
+	style := lineStyle{foreground: currentTheme.text, background: currentTheme.editorLine, paintBackground: true}
+	mutedStyle, commandStyle := style, style
+	mutedStyle.foreground = currentTheme.muted
+	commandStyle.foreground = currentTheme.strong
+
 	command := p.commandLines(width)
 	visible := permissionCommandHeight(height)
 	start := min(p.scroll, max(0, len(command)-visible))
 	end := min(len(command), start+visible)
 
-	label := text.Span{Text: "allow?", Style: text.Style{Bold: true, Foreground: text.ForegroundWarning}}
-	column := contentColumn(width, "")
-	description := styledLine{label: label, column: contentColumn(width, label.Text), text: "This needs network access:"}
-	if len(p.requests) > 1 {
-		description.details = []text.Span{{Text: fmt.Sprintf("1 of %d", len(p.requests))}}
-	}
-	notice := styledLine{column: column, text: "Everything it starts will have network access too.", style: muted}
+	description := styledLine{style: style, padding: 2, spans: []text.Span{
+		{Text: "bash", Style: text.Style{Bold: true, Foreground: text.ForegroundStrong}},
+		{Text: " needs access to the network"},
+	}}
+	notice := styledLine{text: "This command and its descendants will have network access.", style: mutedStyle, padding: 2}
 	if len(command) > visible {
-		notice.details = []text.Span{{Text: fmt.Sprintf("lines %d–%d of %d", start+1, end, len(command))}}
+		notice.rightText = fmt.Sprintf("lines %d–%d of %d", start+1, end, len(command))
 	}
 
-	lines, below := permissionPanel(height, description, notice, p.buttons(width))
-	for _, line := range command[start:end] {
-		lines = append(lines, styledLine{column: column, text: line, style: lineStyle{foreground: currentTheme.strong, bold: true}})
+	lines, below := permissionPanel(height, description, notice, p.buttons(mutedStyle), styledLine{style: style})
+	for index := start; index < end; index++ {
+		prefix := permissionCommandPrefix
+		if index > 0 {
+			prefix = strings.Repeat(" ", text.Width(permissionCommandPrefix))
+		}
+		lines = append(lines, styledLine{
+			prefixText: prefix, prefixForeground: &currentTheme.you,
+			text: command[index], style: commandStyle, padding: 2,
+		})
 	}
 	return append(lines, below...)
 }
 
-func (p *permissionPrompt) buttons(width int) styledLine {
-	column := contentColumn(width, "")
-	spans := p.buttonSpans("   ")
-	if spansWidth(spans) > contentWidth(width, column) {
-		spans = p.buttonSpans("")
-	}
-	return styledLine{column: column, spans: spans, style: lineStyle{foreground: currentTheme.muted}}
-}
-
-func (p *permissionPrompt) buttonSpans(separator string) []text.Span {
+func (p *permissionPrompt) buttons(style lineStyle) styledLine {
+	const separator = "   "
 	spans := make([]text.Span, len(permissionButtons))
 	for index, button := range permissionButtons {
 		span := text.Span{Text: "  " + button.label}
@@ -167,5 +186,5 @@ func (p *permissionPrompt) buttonSpans(separator string) []text.Span {
 		}
 		spans[index] = span
 	}
-	return spans
+	return styledLine{spans: spans, style: style}
 }

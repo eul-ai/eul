@@ -17,8 +17,7 @@ func (terminal *testTerminal) runJobs(status background.Status) {
 }
 
 func (terminal *testTerminal) jobRows() []string {
-	layout := terminal.frame().layout
-	return terminal.labeledRowsAt(layout.jobRow+1, max(0, layout.jobHeight-1))
+	return terminal.rowsAt(terminal.frame().layout.jobRow, terminal.frame().layout.jobHeight)
 }
 
 func TestRunningSubagentsShowAboveInput(t *testing.T) {
@@ -36,7 +35,7 @@ func TestRunningSubagentsShowAboveInput(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("rows = %q", rows)
 	}
-	for _, want := range []string{"subagent-1", "inspect layout", "balanced, low thinking", "1m5s", "1.2k", "34"} {
+	for _, want := range []string{"subagent-1", "inspect layout", string(background.StateRunning), "balanced, low thinking", "1m5s", "1.2k", "34"} {
 		if !strings.Contains(rows[0], want) {
 			t.Fatalf("running row %q omits %q", rows[0], want)
 		}
@@ -46,22 +45,11 @@ func TestRunningSubagentsShowAboveInput(t *testing.T) {
 			t.Fatalf("canceling row %q omits %q", rows[1], want)
 		}
 	}
-	if layout := terminal.frame().layout; layout.jobRow != layout.conversationHeight+1 || layout.messageRow != layout.jobRow+layout.jobHeight {
+	if layout := terminal.frame().layout; layout.jobRow != layout.conversationHeight+1 || layout.topRuleRow != layout.jobRow+layout.jobHeight {
 		t.Fatalf("layout = %+v", layout)
 	}
 	if strings.Contains(terminal.status(), "subagent-1") {
 		t.Fatalf("status = %q", terminal.status())
-	}
-}
-
-func TestNarrowJobRowKeepsElapsedTime(t *testing.T) {
-	terminal := newTestTerminal(t, 50, 12, nil)
-	terminal.runJobs(background.Status{Active: []background.JobStatus{{
-		ID: "subagent-1", Description: strings.Repeat("inspect ", 10), Details: "balanced, low thinking",
-		State: background.StateRunning, Started: time.Now().Add(-65 * time.Second),
-	}}})
-	if rows := terminal.jobRows(); !strings.HasPrefix(rows[0], "subagent-1 inspect") || !strings.HasSuffix(rows[0], "…  1m5s") {
-		t.Fatalf("rows = %q", rows)
 	}
 }
 
@@ -89,7 +77,7 @@ func TestSubagentPanelIsCappedOnSmallTerminals(t *testing.T) {
 	if layout := terminal.frame().layout; layout.jobHeight != 3 || layout.conversationHeight != 2 || layout.inputHeight != 1 || layout.statusRow != 9 {
 		t.Fatalf("layout = %+v", layout)
 	}
-	if rows := terminal.jobRows(); !strings.Contains(rows[0], "subagent-1") || !strings.Contains(rows[1], "3 more") {
+	if rows := terminal.jobRows(); !strings.Contains(rows[1], "subagent-2") || !strings.Contains(rows[2], "2 more") {
 		t.Fatalf("rows = %q", rows)
 	}
 }
