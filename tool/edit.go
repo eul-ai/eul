@@ -43,7 +43,7 @@ func editPresentation(path string) agent.ToolPresentation {
 	return agent.ToolPresentation{Arguments: displayToolArgument(path)}
 }
 
-func (w workspace) edit(ctx context.Context, args editArguments, _ agent.ToolUpdateSink) (agent.ToolResult, error) {
+func (w workspace) edit(ctx context.Context, args editArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 	if args.OldText == nil || *args.OldText == "" {
 		return agent.ToolResult{}, errors.New("old_text is required and must be nonempty")
 	}

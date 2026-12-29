@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/protocol"
 )
 
 type fragmentedReader struct {
@@ -73,7 +73,7 @@ func TestReadMessagesSSEStreamsAndPreservesBlocks(t *testing.T) {
 	if len(result.ToolCalls) != 1 || result.ToolCalls[0].ID != "call_1" || result.ToolCalls[0].Name != "read" || string(result.ToolCalls[0].Arguments) != `{"path":"a"}` {
 		t.Fatalf("calls = %+v", result.ToolCalls)
 	}
-	if len(snapshots) != 3 || !snapshots[len(snapshots)-1].Complete {
+	if len(snapshots) != 2 || snapshots[1].RawArguments != `{"path":"a"}` {
 		t.Fatalf("snapshots = %+v", snapshots)
 	}
 	if !strings.Contains(string(result.Output[0]), `"signature":"signed"`) || !strings.Contains(string(result.Output[0]), `"tool_use"`) {
@@ -107,7 +107,7 @@ func TestReadMessagesSSEClassifiesContextWindowStop(t *testing.T) {
 		sseMessageStop(),
 	)
 	_, err := readMessagesSSE(strings.NewReader(stream), agent.StreamObserver{})
-	if !backendhttp.IsContextLimit(err) {
+	if !errors.Is(err, agent.ErrContextLimit) {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -155,10 +155,10 @@ func TestReadMessagesSSERetriesAfterDelivery(t *testing.T) {
 		sseContentBlockDelta(0, streamDelta{Type: "text_delta", Text: "partial"}),
 	)
 	_, err := readMessagesSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(string) error { return nil }})
-	if !errors.Is(err, backendhttp.ErrIncompleteStream) {
+	if !errors.Is(err, protocol.ErrIncompleteStream) {
 		t.Fatalf("error = %v", err)
 	}
-	if _, retry := backendhttp.RetryGeneration(err, 1); !retry {
+	if _, retry := errors.AsType[*agent.RetryableError](err); !retry {
 		t.Fatal("partial stream is not retryable")
 	}
 }

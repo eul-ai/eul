@@ -1,7 +1,6 @@
 package terminal
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -10,50 +9,39 @@ import (
 	"github.com/eul-ai/eul/terminal/keys"
 )
 
-func TestResumePickerUsesNewestSessionAndReturnsSelection(t *testing.T) {
+func TestResumePickerReturnsSelection(t *testing.T) {
 	const (
 		oldID = "0123456789abcdef0123456789abcdef"
 		newID = "fedcba9876543210fedcba9876543210"
 	)
 	now := time.Now()
-	model := newTestModel(80, 24, nil)
-	model.openResumePicker([]session.Summary{
-		{ID: oldID, Description: "old prompt", UpdatedAt: now.Add(-time.Hour)},
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{summaries: []session.Summary{
 		{ID: newID, Description: "new prompt", UpdatedAt: now, Active: true},
-	})
+		{ID: oldID, Description: "old prompt", UpdatedAt: now.Add(-time.Hour)},
+	}})
+	terminal.submit("/resume")
+	picker := terminal.pickerRows()
+	if len(picker) != 2 || !strings.HasPrefix(picker[0], "> new prompt") || !strings.Contains(picker[0], newID) || !strings.Contains(picker[1], oldID) {
+		t.Fatalf("picker = %q", picker)
+	}
 
-	if selected, ok := model.resumePicker.current(); !ok || selected.ID != newID {
-		t.Fatalf("selected=%q exists=%v", selected.ID, ok)
-	}
-	frame := renderFrame(model)
-	if !strings.Contains(frame, "new prompt") || !strings.Contains(frame, newID) || !strings.Contains(frame, oldID) {
-		t.Fatalf("frame = %q", frame)
-	}
-	action, handled := reduceResumePickerKey(model, keys.Event{Code: keys.Down})
-	if !handled || action.kind != tuiActionNone {
-		t.Fatalf("down action=%+v handled=%v", action, handled)
-	}
-	action, handled = reduceResumePickerKey(model, keys.Event{Code: keys.Enter})
-	if !handled || action.kind != tuiActionResume || action.text != oldID {
-		t.Fatalf("enter action=%+v handled=%v", action, handled)
+	terminal.typeText("ignored")
+	terminal.requireInput("")
+	terminal.press(keys.Down)
+	exit, err := terminal.key(keys.Event{Code: keys.Enter})
+	if err != nil || !exit || terminal.controller.outcome != (RunOutcome{Action: RunResumeSession, SessionID: oldID}) {
+		t.Fatalf("exit=%t outcome=%+v error=%v", exit, terminal.controller.outcome, err)
 	}
 }
 
-func TestResumeCommandListsSessionsWithoutStoreDependency(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{summaries: []session.Summary{{ID: "session", Description: "prompt"}}})
-	if err := model.insertInput("/resume"); err != nil {
-		t.Fatal(err)
+func TestResumePickerWithoutSessions(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.submit("/resume")
+	if picker := terminal.pickerRows(); len(picker) != 1 {
+		t.Fatalf("picker = %q", picker)
 	}
-	controller := newTestController(model)
-
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-		t.Fatal(err)
-	}
-	if !model.resumePicker.active {
-		t.Fatal("resume picker did not open")
-	}
-	exit, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}})
-	if err != nil || !exit || controller.outcome != (RunOutcome{Action: RunResumeSession, SessionID: "session"}) {
-		t.Fatalf("resume exit=%v outcome=%+v error=%v", exit, controller.outcome, err)
+	terminal.press(keys.Up, keys.Enter, keys.Escape)
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
 	}
 }

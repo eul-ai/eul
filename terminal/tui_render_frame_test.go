@@ -7,234 +7,177 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/session"
+	"github.com/eul-ai/eul/terminal/keys"
 	"github.com/eul-ai/eul/terminal/text"
 )
 
-func TestRendererOnlyWritesChangedRows(t *testing.T) {
-	model := newTestModel(40, 8, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "model"}}})
-	setRunning(model)
-	model.activity = activity{kind: activityThinking}
-	var renderer tuiRenderer
+func paintsRow(drawn string, row int) bool {
+	return strings.Contains(drawn, "\x1b["+strconv.Itoa(row)+";1H")
+}
 
-	first := renderModel(&renderer, model)
-	for row := 1; row <= model.height; row++ {
-		position := "\x1b[" + strconv.Itoa(row) + ";1H"
-		if !strings.Contains(first, position) {
-			t.Fatalf("initial frame omits row %d: %q", row, first)
+func TestRendererOnlyWritesChangedRows(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 8, nil)
+	for row := 1; row <= 8; row++ {
+		if !paintsRow(terminal.output.String(), row) {
+			t.Fatalf("initial frame omits row %d: %q", row, terminal.output.String())
 		}
 	}
-	if unchanged := renderModel(&renderer, model); unchanged != "" {
+	if unchanged := terminal.drawn(terminal.redraw); unchanged != "" {
 		t.Fatalf("unchanged frame = %q", unchanged)
 	}
 
-	model.spinner++
-	update := renderModel(&renderer, model)
-	statusPosition := "\x1b[8;1H"
-	if !strings.Contains(update, statusPosition) || strings.Count(update, "\x1b[8;") != 1 {
-		t.Fatalf("spinner update does not paint the status row once: %q", update)
-	}
-	for row := 1; row < model.height; row++ {
-		position := "\x1b[" + strconv.Itoa(row) + ";1H"
-		if strings.Contains(update, position) {
-			t.Fatalf("spinner update repaints row %d: %q", row, update)
+	terminal.startTurn()
+	update := terminal.drawn(func() {
+		terminal.tickSpinner()
+		terminal.render()
+	})
+	for row := 1; row <= 8; row++ {
+		if paintsRow(update, row) != (row == 8) {
+			t.Fatalf("spinner update painted the wrong rows: %q", update)
 		}
 	}
 }
 
 func TestRendererUsesScrollRegionForSingleConversationRow(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	model.appendEntry(session.EntryAssistant, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten")
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-
-	height := renderer.frame.layout.conversationHeight
+	terminal := newScrollTerminal(t)
+	height := terminal.frame().layout.conversationHeight
 	region := "\x1b[1;" + strconv.Itoa(height) + "r"
-	scrollConversationBy(model, -1, renderer.frame)
-	up := renderModel(&renderer, model)
-	if !strings.Contains(up, region+ansiScrollDown+ansiResetScrollRegion) {
-		t.Fatalf("scroll up did not shift the terminal region: %q", up)
-	}
-	if !strings.Contains(up, "\x1b[1;1H") {
-		t.Fatalf("scroll up did not paint the exposed top row: %q", up)
-	}
-	for row := 2; row <= height; row++ {
-		position := "\x1b[" + strconv.Itoa(row) + ";1H"
-		if strings.Contains(up, position) {
-			t.Fatalf("scroll up repainted retained row %d: %q", row, up)
-		}
-	}
 
-	scrollConversationBy(model, 1, renderer.frame)
-	down := renderModel(&renderer, model)
-	if !strings.Contains(down, region+ansiScrollUp+ansiResetScrollRegion) {
-		t.Fatalf("scroll down did not shift the terminal region: %q", down)
-	}
-	bottomPosition := "\x1b[" + strconv.Itoa(height) + ";1H"
-	if !strings.Contains(down, bottomPosition) {
-		t.Fatalf("scroll down did not paint the exposed bottom row: %q", down)
-	}
-	for row := 1; row < height; row++ {
-		position := "\x1b[" + strconv.Itoa(row) + ";1H"
-		if strings.Contains(down, position) {
-			t.Fatalf("scroll down repainted retained row %d: %q", row, down)
+	for _, test := range []struct {
+		wheel   keys.MouseKind
+		scroll  string
+		exposed int
+	}{
+		{wheel: keys.MouseWheelUp, scroll: ansiScrollDown, exposed: 1},
+		{wheel: keys.MouseWheelDown, scroll: ansiScrollUp, exposed: height},
+	} {
+		drawn := terminal.drawn(func() { terminal.mouse(test.wheel, 0, 0) })
+		if !strings.Contains(drawn, region+test.scroll+ansiResetScrollRegion) {
+			t.Fatalf("scroll did not shift the terminal region: %q", drawn)
+		}
+		for row := 1; row <= height; row++ {
+			if paintsRow(drawn, row) != (row == test.exposed) {
+				t.Fatalf("scroll painted the wrong rows: %q", drawn)
+			}
 		}
 	}
 }
 
 func TestRendererDoesNotScrollRegionWhenConversationChanges(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	model.appendEntry(session.EntryAssistant, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten")
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-
-	scrollConversationBy(model, -1, renderer.frame)
-	model.appendEntry(session.EntryInfo, "dynamic output")
-	update := renderModel(&renderer, model)
-	if strings.Contains(update, ansiScrollUp) || strings.Contains(update, ansiScrollDown) {
-		t.Fatalf("dynamic conversation update used terminal scrolling: %q", update)
+	terminal := newScrollTerminal(t)
+	drawn := terminal.drawn(func() {
+		terminal.append(session.EntryInfo, "dynamic output")
+		terminal.mouse(keys.MouseWheelUp, 0, 0)
+	})
+	if strings.Contains(drawn, ansiScrollUp) || strings.Contains(drawn, ansiScrollDown) {
+		t.Fatalf("dynamic conversation update used terminal scrolling: %q", drawn)
 	}
 }
 
-func TestRendererForcesFullRedrawAfterResizeOrCtrlL(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-
-	model.width++
-	resized := renderModel(&renderer, model)
-	if !strings.Contains(resized, ansiClearScreen) {
-		t.Fatalf("resize did not clear the screen: %q", resized)
+func TestRendererClearsScreenAfterResize(t *testing.T) {
+	terminal := newTestTerminal(t, 20, 8, nil)
+	if drawn := terminal.drawn(func() { terminal.resize(21, 8) }); !strings.Contains(drawn, ansiClearScreen) {
+		t.Fatalf("resize did not clear the screen: %q", drawn)
 	}
+}
 
-	forced, next := renderer.renderPending(model, true)
-	renderer.commit(next)
-	if !strings.Contains(forced, ansiClearScreen) {
-		t.Fatalf("forced redraw = %q", forced)
+// newHistoryTerminal shows a conversation long enough that a width change
+// leaves the oldest entries out until they are needed.
+func newHistoryTerminal(t *testing.T, entries int) *testTerminal {
+	t.Helper()
+	terminal := newTestTerminal(t, 40, 8, nil)
+	for index := range entries {
+		terminal.append(session.EntryInfo, fmt.Sprintf("history %03d", index))
 	}
+	terminal.render()
+	if terminal.conversation().firstBlock > 0 {
+		t.Fatal("initial conversation is incomplete")
+	}
+	return terminal
+}
+
+func (terminal *testTerminal) conversationRows() []string {
+	return terminal.rowsAt(1, terminal.frame().layout.conversationHeight)
 }
 
 func TestRendererLimitsHistoryAfterWidthResize(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	for index := range 300 {
-		model.appendEntry(session.EntryInfo, fmt.Sprintf("history %03d", index))
+	terminal := newHistoryTerminal(t, 300)
+	full := terminal.conversationRows()
+	terminal.resize(30, 8)
+	view := terminal.conversation()
+	if view.firstBlock == 0 || len(view.rows) < view.height+resizeHistoryRows {
+		t.Fatalf("first block=%d rows=%d", view.firstBlock, len(view.rows))
 	}
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-	if renderer.conversationBlockStart != 0 {
-		t.Fatalf("initial conversation starts at block %d", renderer.conversationBlockStart)
+	if rows := terminal.conversationRows(); !slices.Equal(rows, full) {
+		t.Fatalf("resized viewport = %q, want %q", rows, full)
 	}
-
-	model.width = 30
-	_ = renderModel(&renderer, model)
-	if renderer.conversationBlockStart == 0 || !renderer.frame.conversationTruncated {
-		t.Fatalf("resized conversation starts at block %d, truncated=%t", renderer.conversationBlockStart, renderer.frame.conversationTruncated)
-	}
-	conversationHeight := renderer.frame.layout.conversationHeight
-	if len(renderer.conversationLines) < conversationHeight+resizeHistoryRows {
-		t.Fatalf("resized conversation has %d cached rows", len(renderer.conversationLines))
-	}
-	full := modelConversationLines(model, model.width)
-	fullTop := max(0, len(full)-conversationHeight)
-	wantViewport := conversationViewport(full, fullTop, conversationHeight)
-	wantPlain := make([]string, len(wantViewport))
-	for index, line := range wantViewport {
-		wantPlain[index] = renderedLineText(line, model.width)
-	}
-	if !slices.Equal(renderer.frame.plainRows[:conversationHeight], wantPlain) {
-		t.Fatalf("resized viewport differs from full render:\ngot:  %q\nwant: %q", renderer.frame.plainRows[:conversationHeight], wantPlain)
-	}
-	conversation := strings.Join(renderer.frame.conversationLines, "\n")
-	if strings.Contains(conversation, "history 000") || !strings.Contains(conversation, "history 299") {
-		t.Fatalf("resized conversation cached the wrong history: %q", conversation)
+	first, last := view.rows[1].plain, view.rows[len(view.rows)-2].plain
+	if strings.Contains(first, "history 000") || !strings.Contains(last, "history 299") {
+		t.Fatalf("resized conversation cached the wrong history: %q to %q", first, last)
 	}
 }
 
-func TestRendererLoadsTruncatedResizeHistoryWhenScrollingPastTop(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	for index := range 300 {
-		model.appendEntry(session.EntryInfo, fmt.Sprintf("history %03d", index))
+func TestRendererLoadsTruncatedHistoryWhenScrollingPastTop(t *testing.T) {
+	terminal := newHistoryTerminal(t, 300)
+	terminal.resize(30, 8)
+	for terminal.frame().conversationTop > 1 {
+		terminal.mouse(keys.MouseWheelUp, 0, 0)
 	}
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-	model.width = 30
-	_ = renderModel(&renderer, model)
+	top := slices.Clone(terminal.conversationRows())
+	if terminal.conversation().firstBlock == 0 {
+		t.Fatal("history was loaded before it was needed")
+	}
 
-	partialTop := slices.Clone(renderer.conversationPlain[:renderer.frame.layout.conversationHeight])
-	scrollConversationBy(model, -model.scrollTop, renderer.frame)
-	if !model.historyExpansionRequested {
-		t.Fatal("scrolling past cached history did not request expansion")
+	terminal.mouse(keys.MouseWheelUp, 0, 0)
+	if terminal.conversation().firstBlock > 0 {
+		t.Fatal("scrolling past the top did not load the history")
 	}
-	_ = renderModel(&renderer, model)
+	if rows := terminal.conversationRows(); !slices.Equal(rows[1:], top[:len(top)-1]) {
+		t.Fatalf("viewport moved while loading history: %q, want %q shifted by one row", rows, top)
+	}
+	terminal.requireFreshConversation()
+}
 
-	if renderer.conversationBlockStart != 0 || renderer.frame.conversationTruncated || model.historyExpansionRequested {
-		t.Fatalf("expanded conversation starts at block %d, truncated=%t requested=%t", renderer.conversationBlockStart, renderer.frame.conversationTruncated, model.historyExpansionRequested)
+func TestRendererPreservesViewportWhenHeightExtendsHistory(t *testing.T) {
+	terminal := newHistoryTerminal(t, 400)
+	terminal.resize(30, 8)
+	for range 100 {
+		terminal.mouse(keys.MouseWheelUp, 0, 0)
 	}
-	if !slices.Equal(renderer.frame.plainRows[:renderer.frame.layout.conversationHeight], partialTop) {
-		t.Fatalf("viewport moved while expanding history:\ngot:  %q\nwant: %q", renderer.frame.plainRows[:renderer.frame.layout.conversationHeight], partialTop)
+	top, rows := terminal.conversationRows()[0], len(terminal.conversation().rows)
+	terminal.resize(30, 100)
+	if extended := len(terminal.conversation().rows); extended <= rows {
+		t.Fatalf("height resize kept %d of %d rows", extended, rows)
 	}
-	if !strings.Contains(strings.Join(renderer.frame.conversationLines, "\n"), "history 000") {
-		t.Fatal("expanded conversation does not contain oldest history")
+	if got := terminal.conversationRows()[0]; got != top {
+		t.Fatalf("height resize moved viewport from %q to %q", top, got)
 	}
 }
 
-func TestRendererPreservesViewportWhenHeightExtendsResizeHistory(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	for index := range 400 {
-		model.appendEntry(session.EntryInfo, fmt.Sprintf("history %03d", index))
+func TestRendererReflowsFullHistoryWhenScrolled(t *testing.T) {
+	terminal := newHistoryTerminal(t, 300)
+	terminal.resize(35, 8)
+	for range 20 {
+		terminal.mouse(keys.MouseWheelUp, 0, 0)
 	}
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-	model.width = 30
-	_ = renderModel(&renderer, model)
-
-	scrollConversationBy(model, -100, renderer.frame)
-	_ = renderModel(&renderer, model)
-	oldTop := renderer.frame.plainRows[0]
-	oldBlockStart := renderer.conversationBlockStart
-	model.height = 100
-	_ = renderModel(&renderer, model)
-	if renderer.conversationBlockStart >= oldBlockStart {
-		t.Fatalf("height resize did not extend cached history: start=%d, old=%d", renderer.conversationBlockStart, oldBlockStart)
+	rows := slices.Clone(terminal.conversationRows())
+	terminal.resize(30, 8)
+	if terminal.conversation().firstBlock > 0 {
+		t.Fatal("scrolled conversation was truncated")
 	}
-	if renderer.frame.plainRows[0] != oldTop {
-		t.Fatalf("height resize moved viewport from %q to %q", oldTop, renderer.frame.plainRows[0])
+	if got := terminal.conversationRows(); !slices.Equal(got, rows) {
+		t.Fatalf("viewport moved from %q to %q", rows, got)
 	}
 }
 
-func TestRendererReflowsFullHistoryWhenResizeHistoryIsScrolled(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	for index := range 300 {
-		model.appendEntry(session.EntryInfo, fmt.Sprintf("history %03d", index))
-	}
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-	model.width = 35
-	_ = renderModel(&renderer, model)
-
-	scrollConversationBy(model, -20, renderer.frame)
-	_ = renderModel(&renderer, model)
-	oldBottom := len(renderer.frame.conversationLines) - renderer.frame.layout.conversationHeight
-	oldDistanceFromBottom := oldBottom - renderer.frame.conversationTop
-	model.width = 30
-	_ = renderModel(&renderer, model)
-	if renderer.conversationBlockStart != 0 || renderer.frame.conversationTruncated {
-		t.Fatalf("scrolled conversation starts at block %d, truncated=%t", renderer.conversationBlockStart, renderer.frame.conversationTruncated)
-	}
-	newBottom := len(renderer.frame.conversationLines) - renderer.frame.layout.conversationHeight
-	if distance := newBottom - renderer.frame.conversationTop; distance != oldDistanceFromBottom {
-		t.Fatalf("distance from bottom = %d, want %d", distance, oldDistanceFromBottom)
-	}
-}
-
-func TestRenderFrameHandlesTinyDimensions(t *testing.T) {
-	for _, size := range [][2]int{{1, 1}, {2, 2}, {3, 3}, {4, 4}} {
-		model := newTestModel(size[0], size[1], &fakeSession{settings: session.Settings{Models: backend.Models{Main: "model"}, ThinkingLevel: agent.ThinkingHigh}})
-		model.appendEntry(session.EntryAssistant, "界")
-		if frame := renderFrame(model); frame == "" {
-			t.Fatalf("renderFrame(%dx%d) returned empty frame", size[0], size[1])
+func TestScreenHandlesTinyDimensions(t *testing.T) {
+	for size := 1; size <= 4; size++ {
+		terminal := newTestTerminal(t, size, size, nil)
+		terminal.append(session.EntryAssistant, "界")
+		terminal.render()
+		if rows := len(terminal.frame().plainRows); rows != size || terminal.output.Len() == 0 {
+			t.Fatalf("%dx%d drew %d rows", size, size, rows)
 		}
 	}
 }

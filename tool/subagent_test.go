@@ -2,7 +2,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ func TestSubagentLaunchUsesPerTaskPolicyDefaultsAndValidation(t *testing.T) {
 	defer manager.Close()
 	launch := NewLaunchSubagents(manager, uniformThinkingLevels(agent.ThinkingMedium), agent.NewSettings(agent.ThinkingHigh, false))
 
-	result, err := launch.Execute(context.Background(), json.RawMessage(`{"tasks":[{"description":"default","prompt":"default"},{"description":"custom","prompt":"custom","model_profile":"fast","thinking_level":"medium"}]}`), discardUpdates)
+	result, err := launch.Execute(context.Background(), testRun(`{"tasks":[{"description":"default","prompt":"default"},{"description":"custom","prompt":"custom","model_profile":"fast","thinking_level":"medium"}]}`))
 	if err != nil || result.IsError {
 		t.Fatalf("launch result = %+v, error = %v", result, err)
 	}
@@ -42,7 +41,7 @@ func TestSubagentLaunchUsesPerTaskPolicyDefaultsAndValidation(t *testing.T) {
 		`{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"invalid"}]}`,
 		`{"tasks":[{"description":"inspect","prompt":"inspect"}],"model_profile":"fast"}`,
 	} {
-		result, err := launch.Execute(context.Background(), json.RawMessage(arguments), discardUpdates)
+		result, err := launch.Execute(context.Background(), testRun(arguments))
 		if err != nil || !result.IsError {
 			t.Fatalf("arguments = %s, result = %+v, error = %v", arguments, result, err)
 		}
@@ -89,7 +88,7 @@ func TestSubagentLaunchSchemaUsesProfileThinkingLevels(t *testing.T) {
 func TestSubagentLaunchFinalizesFailedPresentation(t *testing.T) {
 	launch := NewLaunchSubagents(nil, uniformThinkingLevels(agent.ThinkingMedium), nil)
 
-	result, err := launch.Execute(context.Background(), json.RawMessage(`{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"minimal"}]}`), discardUpdates)
+	result, err := launch.Execute(context.Background(), testRun(`{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"minimal"}]}`))
 	if err != nil || !result.IsError || result.Presentation == nil {
 		t.Fatalf("launch result = %+v, error = %v", result, err)
 	}
@@ -130,10 +129,10 @@ func TestSubagentWaitIsSynchronizationOnly(t *testing.T) {
 	launch := NewLaunchSubagents(manager, uniformThinkingLevels(agent.ThinkingMedium), agent.NewSettings(agent.ThinkingMedium, false))
 	wait := NewWaitForSubagent(manager)
 
-	if _, err := launch.Execute(context.Background(), json.RawMessage(`{"tasks":[{"description":"inspect","prompt":"inspect"}]}`), discardUpdates); err != nil {
+	if _, err := launch.Execute(context.Background(), testRun(`{"tasks":[{"description":"inspect","prompt":"inspect"}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	result, err := wait.Execute(context.Background(), json.RawMessage(`{}`), discardUpdates)
+	result, err := wait.Execute(context.Background(), testRun(`{}`))
 	if err != nil || result.IsError {
 		t.Fatalf("wait result = %+v, error = %v", result, err)
 	}
@@ -160,7 +159,7 @@ func TestSubagentWaitTimesOutWithoutCancelingChild(t *testing.T) {
 	}
 	wait := NewWaitForSubagent(manager)
 
-	result, err := wait.Execute(context.Background(), json.RawMessage(`{"timeout_ms":1}`), discardUpdates)
+	result, err := wait.Execute(context.Background(), testRun(`{"timeout_ms":1}`))
 	if err != nil || result.IsError || result.Presentation == nil || !strings.Contains(result.Presentation.Arguments, time.Millisecond.String()) {
 		t.Fatalf("wait result = %+v, error = %v", result, err)
 	}
@@ -171,7 +170,7 @@ func TestSubagentWaitTimesOutWithoutCancelingChild(t *testing.T) {
 	}
 
 	close(release)
-	result, err = wait.Execute(context.Background(), json.RawMessage(`{"timeout_ms":1000}`), discardUpdates)
+	result, err = wait.Execute(context.Background(), testRun(`{"timeout_ms":1000}`))
 	if err != nil || result.IsError {
 		t.Fatalf("completion wait result = %+v, error = %v", result, err)
 	}
@@ -186,7 +185,7 @@ func TestSubagentWaitValidatesTimeout(t *testing.T) {
 		`{"timeout_ms":3600001}`,
 		`{"other":1}`,
 	} {
-		result, err := wait.Execute(context.Background(), json.RawMessage(arguments), discardUpdates)
+		result, err := wait.Execute(context.Background(), testRun(arguments))
 		if err != nil || !result.IsError {
 			t.Fatalf("arguments = %s, result = %+v, error = %v", arguments, result, err)
 		}

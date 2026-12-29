@@ -3,8 +3,6 @@ package terminal
 import (
 	"strconv"
 	"strings"
-
-	"github.com/eul-ai/eul/session"
 )
 
 const (
@@ -18,44 +16,16 @@ const (
 	ansiResetScrollRegion       = "\x1b[r"
 )
 
-type renderedConversationBlock struct {
-	block      session.Entry
-	lines      []styledLine
-	plain      []string
-	separators []string
-	markdown   string
-}
-
-// conversationMarkdown locates the rows rendered from a markdown source within the conversation.
-type conversationMarkdown struct {
-	row    int
-	rows   int
-	source string
-}
-
 type tuiRenderer struct {
-	frame                  terminalFrame
-	conversationBlocks     []renderedConversationBlock
-	conversationBlockStart int
-	conversationLines      []styledLine
-	conversationPlain      []string
-	conversationSeparators []string
-	conversationMarkdown   []conversationMarkdown
-	conversationWidth      int
-	conversationVersion    uint64
-	conversationPrepared   bool
+	frame terminalFrame
 }
 
 func (r *tuiRenderer) renderPending(model *tuiModel, forceRedraw bool) (string, terminalFrame) {
-	prepared := r.prepare(model)
-	model.scrollTop = viewportTop(model, prepared)
-	prepared.scrollTop = model.scrollTop
-	next := projectTerminalFrame(model, prepared)
-	if next.width < 1 || next.height < 1 {
-		return "", next
+	if model.width < 1 || model.height < 1 {
+		return "", terminalFrame{}
 	}
 
-	previous := r.frame
+	previous, next := r.frame, newTerminalFrame(model)
 	resized := previous.width != 0 && (previous.width != next.width || previous.height != next.height)
 	full := previous.width == 0 || resized || forceRedraw || len(previous.rows) != len(next.rows)
 	scroll, scrolling := conversationScrollUpdate(previous, next, full)

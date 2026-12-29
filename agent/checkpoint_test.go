@@ -15,7 +15,7 @@ func TestEngineCheckpointRoundTrip(t *testing.T) {
 	engine.conversation.state = []byte("provider-state")
 	engine.conversation.usage = Usage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12}
 	engine.conversation.inputs = []Input{
-		{Kind: InputUser, Content: []ContentPart{
+		{Kind: InputUser, Content: Content{
 			{Kind: ContentPartText, Text: "pending user"},
 			{Kind: ContentPartImage, Image: &Image{MediaType: "image/png", Data: []byte("png")}},
 		}},
@@ -48,7 +48,7 @@ func TestEngineCheckpointRoundTrip(t *testing.T) {
 		t.Fatalf("state = %q", restored.conversation.state)
 	}
 	wantInputs := []Input{
-		{Kind: InputUser, Content: []ContentPart{
+		{Kind: InputUser, Content: Content{
 			{Kind: ContentPartText, Text: "pending user"},
 			{Kind: ContentPartImage, Image: &Image{MediaType: "image/png", Data: []byte("png")}},
 		}},
@@ -63,7 +63,7 @@ func TestEngineCheckpointRoundTrip(t *testing.T) {
 	}
 }
 
-func TestEngineCheckpointEventsMarkResumableBoundaries(t *testing.T) {
+func TestEngineSavesAtResumableBoundaries(t *testing.T) {
 	provider := &scriptedProvider{t: t, steps: []providerStep{
 		func(_ context.Context, request Request, _ TextSink) (Response, error) {
 			assertUserInput(t, request, "start")
@@ -80,33 +80,37 @@ func TestEngineCheckpointEventsMarkResumableBoundaries(t *testing.T) {
 			return Response{Text: "done", State: []byte("done"), Usage: Usage{TotalTokens: 12}}, nil
 		},
 	}}
+	const saved EventKind = "saved"
+	var steps []EventKind
+	var states []string
 	engine := newTestEngine(t, provider, &fakeToolbox{definitions: toolDefinitions("read"), execute: func(context.Context, ToolCall) (ToolResult, error) {
 		return ToolResult{Output: "contents"}, nil
-	}}, Options{Checkpointing: true})
+	}}, Options{Save: func(checkpoint Checkpoint) error {
+		steps = append(steps, saved)
+		states = append(states, string(checkpoint.State))
+		return nil
+	}})
 
-	var events []Event
-	if _, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
-		events = append(events, event)
+	if _, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+		steps = append(steps, event.Kind)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	wantKinds := []EventKind{
+	want := []EventKind{
 		EventContextUsage,
 		EventToolStart,
 		EventToolExecute,
 		EventToolEnd,
-		EventCheckpoint,
+		saved,
 		EventContextUsage,
-		EventCheckpoint,
+		saved,
 	}
-	if got := eventKinds(events); !slices.Equal(got, wantKinds) {
-		t.Fatalf("events = %v, want %v", got, wantKinds)
+	if !slices.Equal(steps, want) {
+		t.Fatalf("steps = %v, want %v", steps, want)
 	}
-	for _, event := range events {
-		if event.Kind == EventCheckpoint && event.Checkpoint == nil {
-			t.Fatal("checkpoint event has no checkpoint")
-		}
+	if !slices.Equal(states, []string{"tools", "done"}) {
+		t.Fatalf("saved states = %q", states)
 	}
 }
 
@@ -118,18 +122,13 @@ func TestCheckpointFailureStopsGoalContinuation(t *testing.T) {
 		},
 	}}
 	goal := &Goal{}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Checkpointing: true, Goal: goal})
+	persistErr := errors.New("persist failed")
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal, Save: func(Checkpoint) error { return persistErr }})
 	if err := goal.Set("continue"); err != nil {
 		t.Fatal(err)
 	}
-	persistErr := errors.New("persist failed")
 
-	_, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
-		if event.Kind == EventCheckpoint {
-			return persistErr
-		}
-		return nil
-	})
+	_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
 	if !errors.Is(err, persistErr) || provider.calls != 1 {
 		t.Fatalf("error=%v provider calls=%d", err, provider.calls)
 	}

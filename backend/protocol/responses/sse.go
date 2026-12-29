@@ -9,7 +9,7 @@ import (
 	"sort"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/protocol"
 )
 
 type responseStreamResult struct {
@@ -18,15 +18,15 @@ type responseStreamResult struct {
 }
 
 type responseStreamEvent struct {
-	Type        string                   `json:"type"`
-	OutputIndex int                      `json:"output_index"`
-	Response    json.RawMessage          `json:"response"`
-	Item        json.RawMessage          `json:"item"`
-	Delta       string                   `json:"delta"`
-	Arguments   string                   `json:"arguments"`
-	Error       *backendhttp.APIError    `json:"error"`
-	Code        backendhttp.APIErrorCode `json:"code"`
-	Message     string                   `json:"message"`
+	Type        string                `json:"type"`
+	OutputIndex int                   `json:"output_index"`
+	Response    json.RawMessage       `json:"response"`
+	Item        json.RawMessage       `json:"item"`
+	Delta       string                `json:"delta"`
+	Arguments   string                `json:"arguments"`
+	Error       *protocol.APIError    `json:"error"`
+	Code        protocol.APIErrorCode `json:"code"`
+	Message     string                `json:"message"`
 }
 
 type streamedOutputItem struct {
@@ -35,7 +35,7 @@ type streamedOutputItem struct {
 }
 
 type responseStreamDecoder struct {
-	observer     backendhttp.Observer
+	observer     protocol.Observer
 	sawText      bool
 	sawReasoning bool
 	response     createResponseEnvelope
@@ -44,13 +44,13 @@ type responseStreamDecoder struct {
 }
 
 func readResponsesSSE(reader io.Reader, observer agent.StreamObserver) (responseStreamResult, error) {
-	decoder := responseStreamDecoder{observer: backendhttp.NewObserver(observer), toolCalls: newToolCallAccumulator()}
-	done, err := backendhttp.ReadSSE(reader, decoder.handleData)
+	decoder := responseStreamDecoder{observer: protocol.NewObserver(observer), toolCalls: newToolCallAccumulator()}
+	done, err := protocol.ReadSSE(reader, decoder.handleData)
 	if err != nil {
 		return responseStreamResult{}, fmt.Errorf("read Responses SSE: %w", err)
 	}
 	if !done {
-		return responseStreamResult{}, backendhttp.ErrIncompleteStream
+		return responseStreamResult{}, protocol.ErrIncompleteStream
 	}
 	return responseStreamResult{response: decoder.response, sawTextDelta: decoder.sawText}, nil
 }
@@ -87,13 +87,13 @@ func (decoder *responseStreamDecoder) handleEvent(data []byte) (createResponseEn
 		}
 		return createResponseEnvelope{}, false, decoder.observer.Reasoning("\n\n")
 	case "response.output_item.added":
-		return createResponseEnvelope{}, false, decoder.startToolCall(event)
+		return createResponseEnvelope{}, false, decoder.deliverToolCall(decoder.toolCalls.start(event.OutputIndex, event.Item))
 	case "response.function_call_arguments.delta":
-		return createResponseEnvelope{}, false, decoder.updateToolCall(event, false)
+		return createResponseEnvelope{}, false, decoder.deliverToolCall(decoder.toolCalls.extend(event.OutputIndex, event.Delta))
 	case "response.function_call_arguments.done":
-		return createResponseEnvelope{}, false, decoder.updateToolCall(event, true)
+		return createResponseEnvelope{}, false, decoder.deliverToolCall(decoder.toolCalls.replace(event.OutputIndex, event.Arguments))
 	case "response.output_item.done":
-		if err := decoder.finishToolCall(event); err != nil {
+		if err := decoder.deliverToolCall(decoder.toolCalls.finish(event.OutputIndex, event.Item)); err != nil {
 			return createResponseEnvelope{}, false, err
 		}
 		decoder.output = append(decoder.output, streamedOutputItem{index: event.OutputIndex, item: event.Item})
@@ -106,28 +106,11 @@ func (decoder *responseStreamDecoder) handleEvent(data []byte) (createResponseEn
 	}
 }
 
-func (decoder *responseStreamDecoder) startToolCall(event responseStreamEvent) error {
-	streamed, deliver := decoder.toolCalls.start(event.OutputIndex, event.Item)
-	if !deliver {
+func (decoder *responseStreamDecoder) deliverToolCall(call streamedToolCall, changed bool) error {
+	if !changed {
 		return nil
 	}
-	return decoder.observer.ToolCall(streamed.id, streamed.name, streamed.arguments, false)
-}
-
-func (decoder *responseStreamDecoder) updateToolCall(event responseStreamEvent, complete bool) error {
-	streamed, deliver := decoder.toolCalls.update(event.OutputIndex, event.Delta, event.Arguments, complete)
-	if !deliver {
-		return nil
-	}
-	return decoder.observer.ToolCall(streamed.id, streamed.name, streamed.arguments, complete)
-}
-
-func (decoder *responseStreamDecoder) finishToolCall(event responseStreamEvent) error {
-	streamed, deliver := decoder.toolCalls.finish(event.OutputIndex, event.Item)
-	if !deliver {
-		return nil
-	}
-	return decoder.observer.ToolCall(streamed.id, streamed.name, streamed.arguments, true)
+	return decoder.observer.ToolCall(call.id, call.name, call.arguments)
 }
 
 func (decoder *responseStreamDecoder) terminal(event responseStreamEvent) (createResponseEnvelope, error) {
@@ -166,9 +149,9 @@ func (decoder *responseStreamDecoder) terminal(event responseStreamEvent) (creat
 }
 
 func streamError(event responseStreamEvent) error {
-	detail := backendhttp.APIError{Code: event.Code, Message: event.Message}
-	if event.Error != nil && backendhttp.FormatAPIError(*event.Error) != "" {
+	detail := protocol.APIError{Code: event.Code, Message: event.Message}
+	if event.Error != nil && event.Error.String() != "" {
 		detail = *event.Error
 	}
-	return backendhttp.NewFailureError("responses SSE error", detail)
+	return protocol.StreamError("responses SSE error", detail)
 }

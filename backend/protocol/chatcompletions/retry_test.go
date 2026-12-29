@@ -2,13 +2,13 @@ package chatcompletions
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 )
 
 func TestHTTPErrorRetryAndContextClassification(t *testing.T) {
@@ -50,11 +50,11 @@ func TestHTTPErrorRetryAndContextClassification(t *testing.T) {
 			if err == nil {
 				t.Fatal("Generate() succeeded")
 			}
-			if _, retry := client.RetryGeneration(err, 1); retry != test.wantRetry {
-				t.Fatalf("RetryGeneration() = %v, want %v", retry, test.wantRetry)
+			if _, retry := errors.AsType[*agent.RetryableError](err); retry != test.wantRetry {
+				t.Fatalf("retry = %v, want %v", retry, test.wantRetry)
 			}
-			if got := backendhttp.IsContextLimit(err); got != test.wantContext {
-				t.Fatalf("IsContextLimit() = %v, want %v", got, test.wantContext)
+			if got := errors.Is(err, agent.ErrContextLimit); got != test.wantContext {
+				t.Fatalf("context limit = %v, want %v", got, test.wantContext)
 			}
 		})
 	}

@@ -23,15 +23,15 @@ func TestBuildModelsUsesLiveCatalogIntersectionAndRichMetadata(t *testing.T) {
 	}
 
 	grok := models["grok-4.5"]
-	if grok.protocol != protocolResponses || grok.contextWindow != 500_000 || grok.maxOutputTokens != 500_000 || !slices.Equal(grok.thinking.levels, []agent.ThinkingLevel{agent.ThinkingLow, agent.ThinkingMedium, agent.ThinkingHigh}) {
+	if grok.protocol != protocolResponses || grok.ContextWindow != 500_000 || grok.maxOutputTokens != 500_000 || !slices.Equal(grok.ThinkingLevels.SupportedLevels(), []agent.ThinkingLevel{agent.ThinkingLow, agent.ThinkingMedium, agent.ThinkingHigh}) {
 		t.Fatalf("Grok = %+v", grok)
 	}
 	gpt := models["gpt-5.6-luna"]
-	if gpt.protocol != protocolResponses || !gpt.lowTextVerbosity || gpt.thinking.efforts[agent.ThinkingOff] != "none" || !slices.Contains(gpt.thinking.levels, agent.ThinkingMax) {
+	if gpt.protocol != protocolResponses || !gpt.lowTextVerbosity || gpt.ThinkingLevels[agent.ThinkingOff] != "none" || !slices.Contains(gpt.ThinkingLevels.SupportedLevels(), agent.ThinkingMax) {
 		t.Fatalf("GPT = %+v", gpt)
 	}
 	hy := models["hy3"]
-	if hy.protocol != protocolChatCompletions || hy.thinking.mode != thinkingEffort || hy.thinking.efforts[agent.ThinkingOff] != "none" {
+	if hy.protocol != protocolChatCompletions || hy.thinkingMode != thinkingEffort || hy.ThinkingLevels[agent.ThinkingOff] != "none" {
 		t.Fatalf("Hy = %+v", hy)
 	}
 	deepseek := models["deepseek-v4-pro"]
@@ -39,19 +39,19 @@ func TestBuildModelsUsesLiveCatalogIntersectionAndRichMetadata(t *testing.T) {
 		t.Fatalf("DeepSeek = %+v", deepseek)
 	}
 	kimi := models["kimi-k3"]
-	if kimi.thinking.mode != thinkingEffort || !slices.Equal(kimi.thinking.levels, []agent.ThinkingLevel{agent.ThinkingMax}) || kimi.thinking.efforts[agent.ThinkingMax] != "max" {
+	if kimi.thinkingMode != thinkingEffort || !slices.Equal(kimi.ThinkingLevels.SupportedLevels(), []agent.ThinkingLevel{agent.ThinkingMax}) || kimi.ThinkingLevels[agent.ThinkingMax] != "max" {
 		t.Fatalf("Kimi K3 = %+v", kimi)
 	}
 	fixedKimi := models["kimi-k2.6"]
-	if fixedKimi.thinking.mode != thinkingFixed || !slices.Equal(fixedKimi.thinking.levels, []agent.ThinkingLevel{agent.ThinkingHigh}) {
+	if fixedKimi.thinkingMode != thinkingFixed || !slices.Equal(fixedKimi.ThinkingLevels.SupportedLevels(), []agent.ThinkingLevel{agent.ThinkingHigh}) {
 		t.Fatalf("Kimi K2.6 = %+v", fixedKimi)
 	}
 	minimax := models["minimax-m3"]
-	if minimax.protocol != protocolAnthropicMessages || minimax.thinking.mode != thinkingAdaptive || !slices.Equal(minimax.thinking.levels, []agent.ThinkingLevel{agent.ThinkingOff, agent.ThinkingHigh}) {
+	if minimax.protocol != protocolAnthropicMessages || minimax.thinkingMode != thinkingAdaptive || !slices.Equal(minimax.ThinkingLevels.SupportedLevels(), []agent.ThinkingLevel{agent.ThinkingOff, agent.ThinkingHigh}) {
 		t.Fatalf("MiniMax = %+v", minimax)
 	}
 	qwen := models["qwen3.8-max"]
-	if qwen.protocol != protocolAnthropicMessages || qwen.thinking.mode != thinkingBudget || qwen.thinking.maxBudgetTokens != qwen.maxOutputTokens-maxThinkingOutputHeadroom || !slices.Equal(qwen.thinking.levels, []agent.ThinkingLevel{agent.ThinkingHigh, agent.ThinkingMax}) {
+	if qwen.protocol != protocolAnthropicMessages || qwen.thinkingMode != thinkingBudget || qwen.maxBudgetTokens != qwen.maxOutputTokens-maxThinkingOutputHeadroom || !slices.Equal(qwen.ThinkingLevels.SupportedLevels(), []agent.ThinkingLevel{agent.ThinkingHigh, agent.ThinkingMax}) {
 		t.Fatalf("Qwen = %+v", qwen)
 	}
 }
@@ -64,7 +64,7 @@ func TestBuildModelInfoHonorsThinkingBudgetMaximum(t *testing.T) {
 		ReasoningOptions: &options,
 		Limit:            catalogLimit{Context: 100_000, Output: 64_000},
 	})
-	if !ok || info.thinking.maxBudgetTokens != 24_000 {
+	if !ok || info.maxBudgetTokens != 24_000 {
 		t.Fatalf("model info = %+v, ok = %t", info, ok)
 	}
 }

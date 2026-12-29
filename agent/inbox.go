@@ -1,7 +1,7 @@
 package agent
 
 type InboxBatch struct {
-	MessageIDs   []uint64
+	MessageIDs   []string
 	Text         string
 	Instructions string
 }

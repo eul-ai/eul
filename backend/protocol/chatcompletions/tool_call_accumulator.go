@@ -15,9 +15,8 @@ type streamedToolCall struct {
 }
 
 type finalizedToolCall struct {
-	streamed streamedToolCall
-	call     agent.ToolCall
-	wire     toolCall
+	call agent.ToolCall
+	wire toolCall
 }
 
 type toolCallAccumulator struct {
@@ -60,7 +59,6 @@ func (calls *toolCallAccumulator) finalize() ([]finalizedToolCall, error) {
 			arguments = "{}"
 		}
 		finalized = append(finalized, finalizedToolCall{
-			streamed: streamed,
 			call: agent.ToolCall{
 				ID:        streamed.id,
 				Name:      streamed.name,

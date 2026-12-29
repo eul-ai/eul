@@ -3,8 +3,6 @@ package keys
 import (
 	"bytes"
 	"errors"
-	"strconv"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -77,6 +75,42 @@ type decoder struct {
 	pasteTooLong bool
 }
 
+// match describes what the start of the buffer decodes to. Without a size the
+// buffer needs more input, or holds nothing the matcher knows.
+type match struct {
+	size    int
+	partial bool
+	typed   bool
+	event   *Event
+}
+
+func matched(size int, event Event) match {
+	return match{size: size, event: &event}
+}
+
+func ignored(size int) match {
+	return match{size: size}
+}
+
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+)
+
+var controlCodes = map[byte]Code{
+	'\r': Enter,
+	'\n': Newline,
+	'\t': Tab,
+	0x01: Home,
+	0x03: CtrlC,
+	0x04: CtrlD,
+	0x05: End,
+	0x08: Backspace,
+	0x0c: CtrlL,
+	0x16: CtrlV,
+	0x7f: Backspace,
+}
+
 var sequences = []struct {
 	sequence string
 	code     Code
@@ -87,7 +121,6 @@ var sequences = []struct {
 	{sequence: "\x1bOM", code: Enter},
 	{sequence: "\x1b[Z", code: ShiftTab},
 	{sequence: "\x1b[27;2;9~", code: ShiftTab},
-	{sequence: "\x1b[200~", code: Text},
 	{sequence: "\x1b[1~", code: Home},
 	{sequence: "\x1b[4~", code: End},
 	{sequence: "\x1b[7~", code: Home},
@@ -111,158 +144,73 @@ var sequences = []struct {
 	{sequence: "\x1bOF", code: End},
 }
 
-const (
-	kittyKeypadEnter = 57414
-	pasteStart       = "\x1b[200~"
-	pasteEnd         = "\x1b[201~"
-)
-
 func (d *decoder) feed(data []byte, final bool) []Event {
 	d.buffer = append(d.buffer, data...)
+
 	var events []Event
-
 	for len(d.buffer) > 0 {
-		if d.inPaste {
-			end := bytes.Index(d.buffer, []byte(pasteEnd))
-			if end < 0 {
-				if final {
-					d.appendPaste(d.buffer)
-					d.buffer = nil
-					events = append(events, d.finishPaste()...)
-					continue
-				}
-
-				keep := len(pasteEnd) - 1
-				if len(d.buffer) <= keep {
-					break
-				}
-				d.appendPaste(d.buffer[:len(d.buffer)-keep])
-				d.buffer = append(d.buffer[:0], d.buffer[len(d.buffer)-keep:]...)
-				break
-			}
-
-			d.appendPaste(d.buffer[:end])
-			d.buffer = d.buffer[end+len(pasteEnd):]
-			events = append(events, d.finishPaste()...)
-			continue
+		next := d.next(final)
+		if next.size == 0 {
+			break
 		}
+		d.buffer = d.buffer[next.size:]
 
-		if d.buffer[0] == '\x1b' {
-			consumed, mousePartial, event, emit := matchMouseSequence(d.buffer)
-			if consumed > 0 {
-				d.buffer = d.buffer[consumed:]
-				if emit {
-					events = append(events, event)
-				}
-				continue
-			}
+		last := len(events) - 1
+		switch {
+		case next.event == nil:
+		case next.typed && last >= 0 && events[last].Code == Text:
+			events[last].Text += next.event.Text
+		default:
+			events = append(events, *next.event)
+		}
+	}
+	return events
+}
 
-			matched, partial, event := matchSequence(d.buffer)
-			if matched {
-				d.buffer = d.buffer[len(event.Text):]
-				if event.Text == pasteStart {
-					d.inPaste = true
-					d.paste = nil
-					d.pasteTooLong = false
-					continue
-				}
-				event.Text = ""
-				events = append(events, event)
-				continue
-			}
-			consumed, kittyPartial, event, emit := matchKittySequence(d.buffer)
-			if consumed > 0 {
-				d.buffer = d.buffer[consumed:]
-				if emit {
-					events = append(events, event)
-				}
-				continue
-			}
-			if (mousePartial || partial || kittyPartial) && !final {
-				break
-			}
-			if consumed, complete := consumeUnknownEscape(d.buffer); complete {
-				d.buffer = d.buffer[consumed:]
-				continue
-			}
-			if !final {
-				break
-			}
-			d.buffer = d.buffer[1:]
-			continue
-		}
+func (d *decoder) next(final bool) match {
+	first := d.buffer[0]
+	switch code, control := controlCodes[first]; {
+	case d.inPaste:
+		return d.matchPaste(final)
+	case first == '\x1b':
+		return d.matchEscape(final)
+	case control:
+		return matched(1, Event{Code: code})
+	default:
+		return matchCharacter(d.buffer, final)
+	}
+}
 
-		character := d.buffer[0]
-		switch character {
-		case 0:
-			events = append(events, Event{Code: Failure, Err: ErrInvalidInput})
-			d.buffer = d.buffer[1:]
-			continue
-		case '\r':
-			events = append(events, Event{Code: Enter})
-			d.buffer = d.buffer[1:]
-			continue
-		case '\n':
-			events = append(events, Event{Code: Newline})
-			d.buffer = d.buffer[1:]
-			continue
-		case '\t':
-			events = append(events, Event{Code: Tab})
-			d.buffer = d.buffer[1:]
-			continue
-		case 0x01:
-			events = append(events, Event{Code: Home})
-			d.buffer = d.buffer[1:]
-			continue
-		case 0x05:
-			events = append(events, Event{Code: End})
-			d.buffer = d.buffer[1:]
-			continue
-		case 0x7f, 0x08:
-			events = append(events, Event{Code: Backspace})
-			d.buffer = d.buffer[1:]
-			continue
-		case 0x03:
-			events = append(events, Event{Code: CtrlC})
-			d.buffer = d.buffer[1:]
-			continue
-		case 0x04:
-			events = append(events, Event{Code: CtrlD})
-			d.buffer = d.buffer[1:]
-			continue
-		case 0x0c:
-			events = append(events, Event{Code: CtrlL})
-			d.buffer = d.buffer[1:]
-			continue
-		case 0x16:
-			events = append(events, Event{Code: CtrlV})
-			d.buffer = d.buffer[1:]
-			continue
-		}
-
-		if !utf8.FullRune(d.buffer) {
-			if !final {
-				break
-			}
-			events = append(events, Event{Code: Failure, Err: ErrInvalidInput})
-			d.buffer = d.buffer[1:]
-			continue
-		}
-
-		r, size := utf8.DecodeRune(d.buffer)
-		if r == utf8.RuneError && size == 1 {
-			events = append(events, Event{Code: Failure, Err: ErrInvalidInput})
-			d.buffer = d.buffer[1:]
-			continue
-		}
-		d.buffer = d.buffer[size:]
-		if unicode.IsControl(r) {
-			continue
-		}
-		events = appendTextEvent(events, string(r))
+func matchCharacter(buffer []byte, final bool) match {
+	if !final && !utf8.FullRune(buffer) {
+		return match{}
 	}
 
-	return events
+	character, size := utf8.DecodeRune(buffer)
+	switch {
+	case character == 0, character == utf8.RuneError && size == 1:
+		return matched(1, Event{Code: Failure, Err: ErrInvalidInput})
+	case unicode.IsControl(character):
+		return ignored(size)
+	default:
+		return match{size: size, typed: true, event: &Event{Code: Text, Text: string(character)}}
+	}
+}
+
+func (d *decoder) matchPaste(final bool) match {
+	end := bytes.Index(d.buffer, []byte(pasteEnd))
+	switch {
+	case end >= 0:
+		d.appendPaste(d.buffer[:end])
+		return match{size: end + len(pasteEnd), event: d.finishPaste()}
+	case final:
+		d.appendPaste(d.buffer)
+		return match{size: len(d.buffer), event: d.finishPaste()}
+	default:
+		size := max(0, len(d.buffer)-len(pasteEnd)+1)
+		d.appendPaste(d.buffer[:size])
+		return ignored(size)
+	}
 }
 
 func (d *decoder) appendPaste(content []byte) {
@@ -277,285 +225,76 @@ func (d *decoder) appendPaste(content []byte) {
 	d.paste = append(d.paste, content...)
 }
 
-func (d *decoder) finishPaste() []Event {
-	d.inPaste = false
-	if d.pasteTooLong {
-		d.pasteTooLong = false
-		return []Event{{Code: Failure, Err: ErrInputTooLong}}
-	}
+func (d *decoder) finishPaste() *Event {
+	content, tooLong := d.paste, d.pasteTooLong
+	d.inPaste, d.paste, d.pasteTooLong = false, nil, false
 
-	content := string(d.paste)
-	d.paste = nil
-	if !utf8.ValidString(content) || bytes.IndexByte([]byte(content), 0) >= 0 {
-		return []Event{{Code: Failure, Err: ErrInvalidInput}}
-	}
-	if content == "" {
+	switch {
+	case tooLong:
+		return &Event{Code: Failure, Err: ErrInputTooLong}
+	case !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0:
+		return &Event{Code: Failure, Err: ErrInvalidInput}
+	case len(content) == 0:
 		return nil
+	default:
+		return &Event{Code: Text, Text: string(content)}
 	}
-	return []Event{{Code: Text, Text: content}}
 }
 
-func matchSequence(buffer []byte) (bool, bool, Event) {
+func (d *decoder) matchEscape(final bool) match {
+	if bytes.HasPrefix(d.buffer, []byte(pasteStart)) {
+		d.inPaste = true
+		return ignored(len(pasteStart))
+	}
+
+	partial := bytes.HasPrefix([]byte(pasteStart), d.buffer)
+	for _, matchSequence := range []func([]byte) match{matchSGRMouse, matchX10Mouse, matchKnownSequence, matchKittyKey} {
+		next := matchSequence(d.buffer)
+		if next.size > 0 {
+			return next
+		}
+		partial = partial || next.partial
+	}
+	if partial && !final {
+		return match{}
+	}
+
+	size := unknownSequenceSize(d.buffer)
+	if size == 0 && final {
+		size = 1
+	}
+	return ignored(size)
+}
+
+func matchKnownSequence(buffer []byte) match {
 	partial := false
 	for _, key := range sequences {
-		sequence := []byte(key.sequence)
-		if bytes.HasPrefix(buffer, sequence) {
-			return true, false, Event{Code: key.code, Text: key.sequence}
+		if bytes.HasPrefix(buffer, []byte(key.sequence)) {
+			return matched(len(key.sequence), Event{Code: key.code})
 		}
-		if bytes.HasPrefix(sequence, buffer) {
-			partial = true
-		}
+		partial = partial || bytes.HasPrefix([]byte(key.sequence), buffer)
 	}
-	return false, partial, Event{}
+	return match{partial: partial}
 }
 
-func matchMouseSequence(buffer []byte) (int, bool, Event, bool) {
-	consumed, sgrPartial, event, emit := matchSGRMouseSequence(buffer)
-	if consumed > 0 {
-		return consumed, false, event, emit
-	}
-	consumed, x10Partial, event, emit := matchX10MouseSequence(buffer)
-	if consumed > 0 {
-		return consumed, false, event, emit
-	}
-	return 0, sgrPartial || x10Partial, Event{}, false
-}
-
-func matchSGRMouseSequence(buffer []byte) (int, bool, Event, bool) {
-	prefix := []byte("\x1b[<")
-	if bytes.HasPrefix(prefix, buffer) {
-		return 0, true, Event{}, false
-	}
-	if !bytes.HasPrefix(buffer, prefix) {
-		return 0, false, Event{}, false
-	}
-
-	final := -1
-	for index := len(prefix); index < len(buffer); index++ {
-		if buffer[index] < 0x40 || buffer[index] > 0x7e {
-			continue
-		}
-		if buffer[index] != 'M' && buffer[index] != 'm' {
-			return index + 1, false, Event{}, false
-		}
-		final = index
-		break
-	}
-	if final < 0 {
-		return 0, true, Event{}, false
-	}
-
-	consumed := final + 1
-	parameters := strings.Split(string(buffer[len(prefix):final]), ";")
-	if len(parameters) != 3 {
-		return consumed, false, Event{}, false
-	}
-	button, buttonErr := strconv.Atoi(parameters[0])
-	column, columnErr := strconv.Atoi(parameters[1])
-	row, rowErr := strconv.Atoi(parameters[2])
-	if buttonErr != nil || columnErr != nil || rowErr != nil || column < 1 || row < 1 {
-		return consumed, false, Event{}, false
-	}
-
-	mouse := Mouse{Column: column - 1, Row: row - 1}
-	switch {
-	case button&64 != 0 && button&3 == 0:
-		mouse.Kind = MouseWheelUp
-	case button&64 != 0 && button&3 == 1:
-		mouse.Kind = MouseWheelDown
-	case buffer[final] == 'm' && button&3 == 0:
-		mouse.Kind = MouseRelease
-	case button&3 != 0 || buffer[final] == 'm':
-		return consumed, false, Event{}, false
-	case button&32 != 0:
-		mouse.Kind = MouseDrag
-	default:
-		mouse.Kind = MousePress
-	}
-	return consumed, false, Event{Code: MouseInput, Mouse: mouse}, true
-}
-
-func matchX10MouseSequence(buffer []byte) (int, bool, Event, bool) {
-	prefix := []byte("\x1b[M")
-	if bytes.HasPrefix(prefix, buffer) {
-		return 0, true, Event{}, false
-	}
-	if !bytes.HasPrefix(buffer, prefix) {
-		return 0, false, Event{}, false
-	}
-	if len(buffer) < 6 {
-		return 0, true, Event{}, false
-	}
-
-	button := int(buffer[3]) - 32
-	column := int(buffer[4]) - 33
-	row := int(buffer[5]) - 33
-	if button < 0 || column < 0 || row < 0 {
-		return 6, false, Event{}, false
-	}
-	mouse := Mouse{Column: column, Row: row}
-	switch {
-	case button&64 != 0 && button&3 == 0:
-		mouse.Kind = MouseWheelUp
-	case button&64 != 0 && button&3 == 1:
-		mouse.Kind = MouseWheelDown
-	case button&3 == 3:
-		mouse.Kind = MouseRelease
-	case button&3 != 0:
-		return 6, false, Event{}, false
-	case button&32 != 0:
-		mouse.Kind = MouseDrag
-	default:
-		mouse.Kind = MousePress
-	}
-	return 6, false, Event{Code: MouseInput, Mouse: mouse}, true
-}
-
-func matchKittySequence(buffer []byte) (int, bool, Event, bool) {
-	if len(buffer) < 2 || buffer[0] != '\x1b' || buffer[1] != '[' {
-		return 0, false, Event{}, false
-	}
-
-	final := -1
-	for index := 2; index < len(buffer); index++ {
-		if buffer[index] >= 0x40 && buffer[index] <= 0x7e {
-			final = index
-			break
-		}
-	}
-	if final < 0 {
-		return 0, true, Event{}, false
-	}
-	finalByte := buffer[final]
-	if finalByte != 'u' && finalByte != '~' && !strings.ContainsRune("ABCDFHZ", rune(finalByte)) {
-		return 0, false, Event{}, false
-	}
-
-	consumed := final + 1
-	parameters := strings.Split(string(buffer[2:final]), ";")
-	codepoints := strings.Split(parameters[0], ":")
-	codepoint, err := strconv.Atoi(codepoints[0])
-	if err != nil {
-		return consumed, false, Event{}, false
-	}
-
-	modifier := 1
-	eventType := 1
-	if len(parameters) > 1 {
-		modifiers := strings.Split(parameters[1], ":")
-		modifier, err = strconv.Atoi(modifiers[0])
-		if err != nil || modifier < 1 {
-			return consumed, false, Event{}, false
-		}
-		if len(modifiers) > 1 {
-			eventType, err = strconv.Atoi(modifiers[1])
-			if err != nil {
-				return consumed, false, Event{}, false
-			}
-		}
-	}
-	if eventType == 3 {
-		return consumed, false, Event{}, false
-	}
-
-	modifier--
-	shift := modifier&1 != 0
-	alt := modifier&2 != 0
-	control := modifier&4 != 0
-	super := modifier&8 != 0
-	if finalByte != 'u' {
-		switch finalByte {
-		case 'A':
-			if alt {
-				return consumed, false, Event{Code: AltUp}, true
-			}
-			return consumed, false, Event{Code: Up}, true
-		case 'B':
-			if alt {
-				return consumed, false, Event{Code: AltDown}, true
-			}
-			return consumed, false, Event{Code: Down}, true
-		case 'C':
-			return consumed, false, Event{Code: Right}, true
-		case 'D':
-			return consumed, false, Event{Code: Left}, true
-		case 'H':
-			return consumed, false, Event{Code: Home}, true
-		case 'F':
-			return consumed, false, Event{Code: End}, true
-		case 'Z':
-			if shift {
-				return consumed, false, Event{Code: ShiftTab}, true
-			}
-		case '~':
-			switch codepoint {
-			case 3:
-				return consumed, false, Event{Code: Delete}, true
-			case 5:
-				return consumed, false, Event{Code: PageUp}, true
-			case 6:
-				return consumed, false, Event{Code: PageDown}, true
-			case 7:
-				return consumed, false, Event{Code: Home}, true
-			case 8:
-				return consumed, false, Event{Code: End}, true
-			}
-		}
-		return consumed, false, Event{}, false
-	}
-
-	switch {
-	case codepoint == 32 && shift:
-		return consumed, false, Event{Code: Text, Text: " "}, true
-	case (codepoint == 13 || codepoint == kittyKeypadEnter) && shift:
-		return consumed, false, Event{Code: Newline}, true
-	case codepoint == 13 || codepoint == kittyKeypadEnter:
-		return consumed, false, Event{Code: Enter}, true
-	case codepoint == 9 && shift:
-		return consumed, false, Event{Code: ShiftTab}, true
-	case codepoint == 9:
-		return consumed, false, Event{Code: Tab}, true
-	case codepoint == 27:
-		return consumed, false, Event{Code: Escape}, true
-	case (control && codepoint == 97) || codepoint == 1:
-		return consumed, false, Event{Code: Home}, true
-	case (control && codepoint == 99) || codepoint == 3:
-		return consumed, false, Event{Code: CtrlC}, true
-	case (control && codepoint == 100) || codepoint == 4:
-		return consumed, false, Event{Code: CtrlD}, true
-	case (control && codepoint == 101) || codepoint == 5:
-		return consumed, false, Event{Code: End}, true
-	case (control && codepoint == 108) || codepoint == 12:
-		return consumed, false, Event{Code: CtrlL}, true
-	case ((control || super) && codepoint == 118) || codepoint == 22:
-		return consumed, false, Event{Code: CtrlV}, true
-	case codepoint == 127:
-		return consumed, false, Event{Code: Backspace}, true
-	default:
-		return consumed, false, Event{}, false
-	}
-}
-
-func consumeUnknownEscape(buffer []byte) (int, bool) {
+// unknownSequenceSize returns the size of an escape sequence that no matcher
+// knows, or zero when its end has not been read.
+func unknownSequenceSize(buffer []byte) int {
 	if len(buffer) < 2 {
-		return 0, false
+		return 0
 	}
 	if buffer[1] != '[' && buffer[1] != 'O' {
-		return 1, true
+		return 1
 	}
-
-	for index := 2; index < len(buffer); index++ {
-		if buffer[index] >= 0x40 && buffer[index] <= 0x7e {
-			return index + 1, true
-		}
-	}
-	return 0, false
+	return finalByteIndex(buffer, 2) + 1
 }
 
-func appendTextEvent(events []Event, text string) []Event {
-	if len(events) > 0 && events[len(events)-1].Code == Text {
-		events[len(events)-1].Text += text
-		return events
+// finalByteIndex finds the byte that ends a control sequence, or returns -1.
+func finalByteIndex(buffer []byte, start int) int {
+	for index := start; index < len(buffer); index++ {
+		if buffer[index] >= 0x40 && buffer[index] <= 0x7e {
+			return index
+		}
 	}
-	return append(events, Event{Code: Text, Text: text})
+	return -1
 }

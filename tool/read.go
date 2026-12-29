@@ -54,7 +54,7 @@ func presentRead(args readArguments) agent.ToolPresentation {
 	return agent.ToolPresentation{Arguments: arguments}
 }
 
-func (w workspace) read(ctx context.Context, args readArguments, _ agent.ToolUpdateSink) (agent.ToolResult, error) {
+func (w workspace) read(ctx context.Context, args readArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 	offset, err := optionalPositive(args.Offset, 1, math.MaxInt, "offset")
 	if err != nil {
 		return agent.ToolResult{}, err

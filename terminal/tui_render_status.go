@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/clip"
 	"github.com/eul-ai/eul/terminal/text"
 )
 
@@ -15,7 +16,7 @@ func renderStatus(model *tuiModel, width int) (string, string, string) {
 	spinner, activity := activityText(model)
 	left := spinner + activity
 	settings := model.session.Settings()
-	modelText := model.model + " (" + singleLine(string(settings.ThinkingLevel), 40) + ")"
+	modelText := model.model + " (" + clip.SingleLine(string(settings.ThinkingLevel), 40) + ")"
 	if settings.FastMode {
 		modelText += " fast"
 	}

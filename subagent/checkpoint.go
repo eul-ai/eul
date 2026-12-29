@@ -17,11 +17,8 @@ func (m *Manager) Checkpoint() Checkpoint {
 	defer m.mu.Unlock()
 
 	completions := slices.Clone(m.inbox)
-	messageID := m.nextMessageID
 	for _, job := range m.active {
-		messageID++
 		completions = append(completions, Completion{
-			MessageID:   messageID,
 			SubagentID:  job.id,
 			Description: job.task.Description,
 			Status:      StateInterrupted,

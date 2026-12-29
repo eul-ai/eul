@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/httpclient"
 )
 
 type boundedResponse struct {
@@ -47,7 +47,7 @@ func (m *Manager) do(request *http.Request) (boundedResponse, error) {
 
 	defer response.Body.Close()
 
-	body, truncated, err := backendhttp.ReadBounded(response.Body, maxAuthResponseBytes)
+	body, truncated, err := httpclient.ReadBounded(response.Body, maxAuthResponseBytes)
 	if err != nil {
 		return boundedResponse{}, errors.New("oauth: read authentication response")
 	}

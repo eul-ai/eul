@@ -186,7 +186,7 @@ func TestWaitBlocksUntilCompletionAndDoesNotDrainInbox(t *testing.T) {
 	}
 	waitDone := make(chan waitResult, 1)
 	go func() {
-		outcome, err := manager.Wait(context.Background())
+		outcome, err := manager.Wait(context.Background(), nil)
 		waitDone <- waitResult{outcome: outcome, err: err}
 	}()
 	select {
@@ -222,7 +222,7 @@ func TestWaitCancellationDoesNotCancelChild(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := manager.Wait(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := manager.Wait(ctx, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("wait error = %v", err)
 	}
 	select {
@@ -232,7 +232,7 @@ func TestWaitCancellationDoesNotCancelChild(t *testing.T) {
 	}
 
 	close(release)
-	if outcome, err := manager.Wait(context.Background()); err != nil || outcome != WaitCompletion {
+	if outcome, err := manager.Wait(context.Background(), nil); err != nil || outcome != WaitCompletion {
 		t.Fatalf("wait outcome = %v, error = %v", outcome, err)
 	}
 	<-childDone
@@ -269,16 +269,15 @@ func TestInboxAcknowledgesOnlyExactPrefix(t *testing.T) {
 	waitForStatus(t, manager, func(status Status) bool { return len(status.PendingCompletions) == 2 })
 
 	completions := manager.Snapshot().PendingCompletions
-	messageIDs := make([]uint64, len(completions))
+	ids := make([]string, len(completions))
 	for index, completion := range completions {
-		messageIDs[index] = completion.MessageID
+		ids[index] = completion.SubagentID
 	}
-	bad := append([]uint64(nil), messageIDs...)
-	bad[0]++
+	bad := []string{ids[1], ids[0]}
 	if err := manager.AcknowledgeCompletions(bad); err == nil {
 		t.Fatal("mismatched acknowledgement succeeded")
 	}
-	if err := manager.AcknowledgeCompletions(messageIDs); err != nil {
+	if err := manager.AcknowledgeCompletions(ids); err != nil {
 		t.Fatal(err)
 	}
 	if next := manager.Snapshot().PendingCompletions; len(next) != 0 {
@@ -296,7 +295,7 @@ func TestAcknowledgeCompletionsAfterClose(t *testing.T) {
 	status := waitForStatus(t, manager, func(status Status) bool { return len(status.PendingCompletions) == 1 })
 	manager.Close()
 
-	if err := manager.AcknowledgeCompletions([]uint64{status.PendingCompletions[0].MessageID}); err != nil {
+	if err := manager.AcknowledgeCompletions([]string{status.PendingCompletions[0].SubagentID}); err != nil {
 		t.Fatal(err)
 	}
 }

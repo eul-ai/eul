@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/clip"
 )
 
 const (
@@ -99,39 +99,15 @@ func bound(text, notice string, keepTail bool) string {
 	marker := "[" + notice + "]\n"
 	if keepTail {
 		lines = lines[max(0, len(lines)-defaultMaxLines+1):]
-		return marker + suffixBytes(strings.Join(lines, ""), defaultMaxBytes-len(marker))
+		return marker + clip.Suffix(strings.Join(lines, ""), defaultMaxBytes-len(marker))
 	}
 
 	lines = lines[:min(len(lines), defaultMaxLines-1)]
-	body := prefixBytes(strings.Join(lines, ""), defaultMaxBytes-len(marker)-1)
+	body := clip.Prefix(strings.Join(lines, ""), defaultMaxBytes-len(marker)-1)
 	if body != "" && !strings.HasSuffix(body, "\n") {
 		body += "\n"
 	}
 	return body + marker
-}
-
-func prefixBytes(text string, maxBytes int) string {
-	if len(text) <= maxBytes {
-		return text
-	}
-
-	end := maxBytes
-	for end > 0 && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	return text[:end]
-}
-
-func suffixBytes(text string, maxBytes int) string {
-	if len(text) <= maxBytes {
-		return text
-	}
-
-	start := len(text) - maxBytes
-	for start < len(text) && !utf8.RuneStart(text[start]) {
-		start++
-	}
-	return text[start:]
 }
 
 func escapeOutputName(name string) string {

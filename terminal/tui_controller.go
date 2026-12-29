@@ -2,83 +2,28 @@ package terminal
 
 import (
 	"context"
-	"fmt"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/clip"
 	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/terminal/clipboard"
-	"github.com/eul-ai/eul/terminal/keys"
 )
-
-type tuiEventKind uint8
-
-const (
-	tuiEventParentCanceled tuiEventKind = iota
-	tuiEventInterrupt
-	tuiEventResize
-	tuiEventKey
-	tuiEventSession
-	tuiEventProviderUsage
-	tuiEventClipboardImage
-	tuiEventFileSearch
-	tuiEventSpinner
-	tuiEventUsageClock
-	tuiEventRender
-)
-
-type tuiEvent struct {
-	kind          tuiEventKind
-	key           keys.Event
-	update        session.Update
-	providerUsage providerUsageMessage
-	image         agent.Image
-	requestID     uint64
-	fileSearch    filesearch.Result
-	err           error
-}
-
-type controllerOptions struct {
-	model           *tuiModel
-	output          io.Writer
-	outputFD        int
-	stopped         <-chan struct{}
-	fileSearch      *filesearch.Searcher
-	usageResults    chan<- providerUsageMessage
-	clipboardImages chan<- tuiEvent
-}
-
-func newTUIController(config controllerOptions) *tuiController {
-	return &tuiController{
-		model:              config.model,
-		renderer:           &tuiRenderer{},
-		output:             config.output,
-		outputFD:           config.outputFD,
-		stopped:            config.stopped,
-		fileSearch:         config.fileSearch,
-		usageResults:       config.usageResults,
-		readClipboardImage: clipboard.ReadImage,
-		clipboardImages:    config.clipboardImages,
-		clipboardRequests:  make(map[uint64]context.CancelFunc),
-		dirty:              true,
-	}
-}
 
 type tuiController struct {
 	model              *tuiModel
 	renderer           *tuiRenderer
 	output             io.Writer
-	outputFD           int
-	stopped            <-chan struct{}
-	fileSearch         *filesearch.Searcher
-	usageResults       chan<- providerUsageMessage
+	usageResults       chan providerUsageMessage
 	usageLoading       bool
 	usageLoads         sync.WaitGroup
 	readClipboardImage func(context.Context) (agent.Image, error)
-	clipboardImages    chan<- tuiEvent
+	clipboardImages    chan clipboardImage
 	clipboardRequests  map[uint64]context.CancelFunc
 	nextClipboardID    uint64
 	exitAfterTurn      bool
@@ -88,47 +33,22 @@ type tuiController struct {
 	forceRedraw        bool
 }
 
-func (c *tuiController) transition(ctx context.Context, event tuiEvent) (bool, error) {
-	done, err := c.dispatch(ctx, event)
-	switch event.kind {
-	case tuiEventKey, tuiEventInterrupt, tuiEventParentCanceled, tuiEventSession:
-		c.model.session.SetDraft(c.model.draft())
+func newTUIController(model *tuiModel, output io.Writer) *tuiController {
+	c := &tuiController{
+		model:              model,
+		renderer:           &tuiRenderer{},
+		output:             output,
+		usageResults:       make(chan providerUsageMessage, 1),
+		readClipboardImage: clipboard.ReadImage,
+		clipboardImages:    make(chan clipboardImage, maxAttachedImages),
+		clipboardRequests:  make(map[uint64]context.CancelFunc),
+		dirty:              true,
 	}
-	return done, err
-}
-
-func (c *tuiController) dispatch(ctx context.Context, event tuiEvent) (bool, error) {
-	switch event.kind {
-	case tuiEventParentCanceled:
-		return c.handleParentCanceled(event.err)
-	case tuiEventInterrupt:
-		return c.handleInterrupt()
-	case tuiEventResize:
-		return c.handleResize()
-	case tuiEventKey:
-		return c.handleKey(ctx, event.key)
-	case tuiEventSession:
-		return c.handleUpdate(ctx, event.update)
-	case tuiEventProviderUsage:
-		return c.handleProviderUsage(event.providerUsage)
-	case tuiEventClipboardImage:
-		return c.handleClipboardImage(event.requestID, event.image, event.err)
-	case tuiEventFileSearch:
-		return c.handleFileSearch(event.fileSearch)
-	case tuiEventSpinner:
-		return c.handleSpinner()
-	case tuiEventUsageClock:
-		return c.handleUsageClock(ctx)
-	case tuiEventRender:
-		return c.handleRender()
-	}
-
-	c.dirty = true
-	return false, nil
+	c.shareDraft()
+	return c
 }
 
 func (c *tuiController) handleParentCanceled(parentErr error) (bool, error) {
-	c.cancelClipboardRequests()
 	if !c.model.running {
 		if err := c.saveDraft(); err != nil {
 			return false, err
@@ -139,92 +59,66 @@ func (c *tuiController) handleParentCanceled(parentErr error) (bool, error) {
 	c.exitAfterTurn = true
 	c.exitAfterTurnErr = parentErr
 	c.cancelTurn()
-	c.dirty = true
 	return false, nil
 }
 
-func (c *tuiController) handleInterrupt() (bool, error) {
-	action, err := reduceInterrupt(c.model)
-	if err != nil {
-		if saveErr := c.saveDraft(); saveErr != nil {
-			return false, saveErr
+// interrupt cancels the running turn, or ends the program between turns.
+func (c *tuiController) interrupt() error {
+	switch {
+	case !c.model.running:
+		if err := c.saveDraft(); err != nil {
+			return err
 		}
-		return false, err
+		return ErrInterrupted
+	case !c.model.interrupted:
+		c.model.interrupted = true
+		c.cancelTurn()
 	}
-	if action.kind == tuiActionCancel {
-		c.interruptTurn()
-	}
-
-	c.dirty = true
-	return false, nil
+	return nil
 }
 
-func (c *tuiController) handleResize() (bool, error) {
-	width, height, err := terminalSize(c.outputFD)
-	if err != nil {
-		return false, fmt.Errorf("terminal: get size: %w", err)
+func (c *tuiController) cancelTurn() {
+	c.restoreQueued(c.model.session.Interrupt())
+	c.model.permission.follow(c.model.session.Permissions())
+	c.model.activity = activity{kind: activityCanceling}
+	c.dirty = true
+}
+
+func (c *tuiController) startTurn(content agent.Content) error {
+	if err := c.model.session.Send(content); err != nil {
+		return err
 	}
+	c.model.beginTurn(activityThinking)
+	return nil
+}
+
+func (c *tuiController) restoreQueued(messages []agent.Content) {
+	c.model.restoreQueued(messages)
+	c.shareDraft()
+}
+
+// shareDraft gives the session the input to include when it saves.
+func (c *tuiController) shareDraft() {
+	c.model.session.SetDraft(c.model.editor.draft())
+}
+
+func (c *tuiController) saveDraft() error {
+	return c.model.session.SaveDraft(c.model.editor.draft())
+}
+
+// saveWhenIdle leaves saving to the turn while one is running.
+func (c *tuiController) saveWhenIdle() error {
+	if c.model.running {
+		return nil
+	}
+	return c.saveDraft()
+}
+
+func (c *tuiController) resize(width, height int) {
 	c.model.width = width
 	c.model.height = height
 	c.model.selection = textSelection{}
 	c.dirty = true
-	return false, nil
-}
-
-func (c *tuiController) handleKey(ctx context.Context, key keys.Event) (bool, error) {
-	pendingBefore := c.model.pendingImageRequests()
-	action, err := handleKeyInput(c.model, key, c.renderer.frame)
-	if err != nil {
-		if !c.model.running {
-			if saveErr := c.saveDraft(); saveErr != nil {
-				return false, saveErr
-			}
-		}
-		return false, err
-	}
-	c.cancelRemovedClipboardRequests(pendingBefore)
-
-	exit, err := c.applyAction(ctx, action)
-	if err != nil {
-		return false, err
-	}
-	if err := c.flushMessageHistory(); err != nil {
-		return false, err
-	}
-	command := c.model.takeFileSearchCommand()
-	switch {
-	case command.request != nil:
-		c.fileSearch.Search(ctx, *command.request)
-	case command.cancel:
-		c.fileSearch.Cancel()
-	}
-	if exit {
-		if !c.model.running {
-			if err := ctx.Err(); err != nil {
-				return true, err
-			}
-			return true, nil
-		}
-		if !c.exitAfterTurn {
-			c.exitAfterTurn = true
-			c.cancelTurn()
-		}
-	}
-
-	c.dirty = true
-	return false, nil
-}
-
-func (c *tuiController) flushMessageHistory() error {
-	for len(c.model.pendingHistory) > 0 {
-		prompt := c.model.pendingHistory[0]
-		if err := c.model.session.Remember(prompt); err != nil {
-			return fmt.Errorf("save message history: %w", err)
-		}
-		c.model.pendingHistory[0] = ""
-		c.model.pendingHistory = c.model.pendingHistory[1:]
-	}
-	return nil
 }
 
 func (c *tuiController) handleUpdate(ctx context.Context, update session.Update) (bool, error) {
@@ -234,7 +128,7 @@ func (c *tuiController) handleUpdate(ctx context.Context, update session.Update)
 	case session.UpdateSubagents:
 		c.model.subagentStatus = sanitizeSubagentStatus(update.Subagents)
 	case session.UpdatePermissions:
-		c.model.syncPermissions()
+		c.model.permission.follow(c.model.session.Permissions())
 	case session.UpdateSettled:
 		return c.handleSettled(ctx, update.Err)
 	}
@@ -251,7 +145,7 @@ func (c *tuiController) handleSettled(ctx context.Context, runErr error) (bool, 
 		return true, c.exitAfterTurnErr
 	}
 
-	c.model.restoreQueued(c.model.session.TakeQueued())
+	c.restoreQueued(c.model.session.TakeQueued())
 	c.model.finishTurn(runErr)
 	c.requestUsage(ctx)
 	c.dirty = true
@@ -273,14 +167,12 @@ func (c *tuiController) requestUsage(ctx context.Context) {
 	})
 }
 
-func (c *tuiController) handleProviderUsage(message providerUsageMessage) (bool, error) {
+func (c *tuiController) handleProviderUsage(message providerUsageMessage) {
 	c.usageLoading = false
 	if message.err == nil {
 		c.model.providerUsage = message.usage
 	}
-
 	c.dirty = true
-	return false, nil
 }
 
 func sanitizeSubagentStatus(status subagent.Status) subagent.Status {
@@ -289,55 +181,54 @@ func sanitizeSubagentStatus(status subagent.Status) subagent.Status {
 		PendingCompletions: make([]subagent.Completion, 0, len(status.PendingCompletions)),
 	}
 	for _, job := range status.Active {
-		job.ID = singleLine(job.ID, 120)
-		job.Description = singleLine(job.Description, 120)
+		job.ID = clip.SingleLine(job.ID, 120)
+		job.Description = clip.SingleLine(job.Description, 120)
 		sanitized.Active = append(sanitized.Active, job)
 	}
 	for _, completion := range status.PendingCompletions {
-		completion.SubagentID = singleLine(completion.SubagentID, 120)
-		completion.Description = singleLine(completion.Description, 120)
+		completion.SubagentID = clip.SingleLine(completion.SubagentID, 120)
+		completion.Description = clip.SingleLine(completion.Description, 120)
 		sanitized.PendingCompletions = append(sanitized.PendingCompletions, completion)
 	}
 	return sanitized
 }
 
-func (c *tuiController) handleFileSearch(result filesearch.Result) (bool, error) {
-	if !c.model.applyFileSearchResult(result) {
-		return false, nil
+func (c *tuiController) handleFileSearch(result filesearch.Result) {
+	if c.model.filePicker.show(result) {
+		c.dirty = true
 	}
-
-	c.dirty = true
-	return false, nil
 }
 
-func (c *tuiController) handleSpinner() (bool, error) {
+func (c *tuiController) handleSpinner() {
 	if (!c.model.activity.animated() || c.model.permission.active()) && len(c.model.subagentStatus.Active) == 0 {
-		return false, nil
+		return
 	}
-
 	c.model.spinner++
 	c.dirty = true
-	return false, nil
 }
 
-func (c *tuiController) handleUsageClock(ctx context.Context) (bool, error) {
+func (c *tuiController) handleUsageClock(ctx context.Context) {
 	if c.model.running {
 		c.requestUsage(ctx)
 	}
-
-	for _, window := range c.model.providerUsage.Windows {
-		if !window.ResetsAt.IsZero() {
-			c.dirty = true
-			return false, nil
-		}
+	if slices.ContainsFunc(c.model.providerUsage.Windows, func(window backend.UsageWindow) bool { return !window.ResetsAt.IsZero() }) {
+		c.dirty = true
 	}
-	return false, nil
 }
 
-func (c *tuiController) handleRender() (bool, error) {
-	if err := renderIfDirty(c.renderer, c.model, c.output, &c.dirty, c.forceRedraw); err != nil {
-		return false, err
+func (c *tuiController) render() error {
+	if !c.dirty {
+		return nil
 	}
+
+	output, frame := c.renderer.renderPending(c.model, c.forceRedraw)
+	if output != "" {
+		if err := writeOutput(c.output, "%s", output); err != nil {
+			return err
+		}
+	}
+	c.renderer.commit(frame)
+	c.dirty = false
 	c.forceRedraw = false
-	return false, nil
+	return nil
 }

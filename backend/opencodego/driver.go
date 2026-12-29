@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/backend"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/httpclient"
 )
 
 const (
@@ -42,7 +42,7 @@ func (driver driver) open(ctx context.Context, home string) (*backend.Runtime, e
 		return nil, errors.New("opencode go: OPENCODE_API_KEY is required")
 	}
 
-	credentialClient := backendhttp.CloneNoRedirects(driver.httpClient, credentialHTTPTimeout)
+	credentialClient := httpclient.CloneNoRedirects(driver.httpClient, credentialHTTPTimeout)
 	account := account{apiKey: apiKey, baseURL: driver.baseURL, client: credentialClient}
 	if _, err := account.loadUsage(ctx); err != nil {
 		return nil, fmt.Errorf("opencode go: validate API key and subscription: %w", err)

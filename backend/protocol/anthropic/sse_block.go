@@ -100,12 +100,12 @@ func (block *blockAccumulator) apply(delta streamDelta) (blockUpdate, error) {
 	}
 }
 
-func (block *blockAccumulator) stop() (blockUpdate, error) {
+func (block *blockAccumulator) stop() error {
 	if block.complete {
-		return blockUpdate{}, fmt.Errorf("anthropic content block %d stopped more than once", block.index)
+		return fmt.Errorf("anthropic content block %d stopped more than once", block.index)
 	}
 	block.complete = true
-	return blockUpdate{tool: block.kind == "tool_use"}, nil
+	return nil
 }
 
 func (block *blockAccumulator) toolArguments() string {

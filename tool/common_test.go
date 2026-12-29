@@ -47,24 +47,6 @@ func TestBoundTruncatesBytesOnRuneBoundaries(t *testing.T) {
 	}
 }
 
-func TestByteLimitsPreserveUTF8(t *testing.T) {
-	for _, test := range []struct {
-		got  string
-		want string
-	}{
-		{got: prefixBytes("éabc", 4), want: "éab"},
-		{got: prefixBytes("éabc", 1), want: ""},
-		{got: prefixBytes("short", 10), want: "short"},
-		{got: suffixBytes("abcé", 3), want: "cé"},
-		{got: suffixBytes("abcé", 1), want: ""},
-		{got: suffixBytes("short", 10), want: "short"},
-	} {
-		if test.got != test.want {
-			t.Fatalf("got %q, want %q", test.got, test.want)
-		}
-	}
-}
-
 func countLines(text string) int {
 	if text == "" {
 		return 0

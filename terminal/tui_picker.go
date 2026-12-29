@@ -2,6 +2,12 @@ package terminal
 
 const pickerMaxVisible = 5
 
+// picker is a list to choose from, shown below the input.
+type picker interface {
+	height() int
+	render(width, height int) []styledLine
+}
+
 type pickerList[T any] struct {
 	items    []T
 	selected int

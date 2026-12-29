@@ -1,9 +1,7 @@
 package terminal
 
 import (
-	"bytes"
-	"context"
-	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +9,13 @@ import (
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/keys"
 )
+
+func (terminal *testTerminal) requireCopied(wants ...string) {
+	terminal.t.Helper()
+	if copied := terminal.copied(); !slices.Equal(copied, wants) {
+		terminal.t.Fatalf("copied %q, want %q", copied, wants)
+	}
+}
 
 func TestHighlightCellsIgnoresClickableLinkEscapes(t *testing.T) {
 	open := "\x1b]8;;https://example.com\x1b\\"
@@ -21,221 +26,110 @@ func TestHighlightCellsIgnoresClickableLinkEscapes(t *testing.T) {
 	}
 }
 
-func TestMouseWheelScrollsConversationWithoutNavigatingHistory(t *testing.T) {
-	model := newTestModel(24, 10, nil)
-	model.appendEntry(session.EntryAssistant, strings.Join([]string{
-		"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-	}, "\n"))
-	model.history = []string{"old prompt"}
-	if err := model.insertInput("draft"); err != nil {
-		t.Fatal(err)
-	}
-	frame := buildTerminalFrame(model)
-	setRunning(model)
-	bottom := frame.conversationTop
-	model.scrollTop = bottom
-	if bottom == 0 {
-		t.Fatal("conversation did not overflow the viewport")
-	}
+func TestDragHighlightsAndCopiesText(t *testing.T) {
+	terminal := newTestTerminal(t, 20, 10, nil)
+	terminal.append(session.EntryAssistant, "alpha beta")
+	terminal.typeText("draft")
 
-	if action := reduceMouse(model, keys.Mouse{Kind: keys.MouseWheelUp, Column: 1, Row: 1}, frame); action.kind != tuiActionNone {
-		t.Fatalf("wheel action = %+v", action)
+	terminal.mouse(keys.MousePress, 1, 1)
+	terminal.mouse(keys.MouseDrag, 5, 1)
+	if row := terminal.frame().rows[1]; !strings.Contains(row, ansiReverse+"alpha"+ansiNotReverse) {
+		t.Fatalf("selected row = %q", row)
 	}
-	if model.scrollTop != max(0, bottom-mouseWheelScrollLines) || model.following {
-		t.Fatalf("scrolled conversation: top=%d bottom=%d following=%t", model.scrollTop, bottom, model.following)
-	}
-	if got := model.inputText(); got != "draft" || model.historyIndex != -1 {
-		t.Fatalf("mouse wheel navigated input history: input=%q historyIndex=%d", got, model.historyIndex)
-	}
+	terminal.requireCopied()
 
-	if action := reduceMouse(model, keys.Mouse{Kind: keys.MouseWheelDown}, frame); action.kind != tuiActionNone {
-		t.Fatalf("wheel action = %+v", action)
+	terminal.mouse(keys.MouseRelease, 5, 1)
+	terminal.requireCopied("alpha")
+	if row := terminal.frame().rows[1]; strings.Contains(row, ansiReverse) {
+		t.Fatalf("selection remains after copy: %q", row)
 	}
-	if model.scrollTop != bottom || !model.following {
-		t.Fatalf("conversation did not return to bottom: top=%d bottom=%d following=%t", model.scrollTop, bottom, model.following)
-	}
+	terminal.requireInput("draft")
 }
 
-func TestMouseDragSelectsAndCopiesRenderedText(t *testing.T) {
-	model := newTestModel(20, 10, nil)
-	model.appendEntry(session.EntryAssistant, "alpha beta")
-	if err := model.insertInput("draft"); err != nil {
-		t.Fatal(err)
+func TestDragDoesNotHighlightConversationPadding(t *testing.T) {
+	terminal := newTestTerminal(t, 20, 10, nil)
+	terminal.append(session.EntryAssistant, "alpha")
+	terminal.render()
+	terminal.mouse(keys.MousePress, 0, 1)
+	terminal.mouse(keys.MouseDrag, 15, 1)
+	if row := terminal.frame().rows[1]; !strings.Contains(row, ansiReverse+"alpha"+ansiNotReverse) {
+		t.Fatalf("selected row highlights padding: %q", row)
 	}
-	committed := buildTerminalFrame(model)
+	terminal.mouse(keys.MouseRelease, 15, 1)
+	terminal.requireCopied("alpha")
+}
 
-	var output bytes.Buffer
-	for _, event := range []keys.Mouse{
-		{Kind: keys.MousePress, Column: 1, Row: 1},
-		{Kind: keys.MouseDrag, Column: 5, Row: 1},
+func TestDragCopiesConversationSource(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		width int
+		text  string
+		drag  [4]int
+		want  string
+	}{
+		{name: "markdown", width: 40, text: "Here is **some** text.\n\n- first **item**\n- second item", drag: [4]int{9, 1, 7, 3}, want: "**some** text.\n\n- first"},
+		{name: "backwards", width: 40, text: "alpha beta", drag: [4]int{5, 1, 1, 1}, want: "alpha"},
+		{name: "wrapped word", width: 8, text: "abcdefghij", drag: [4]int{0, 1, 7, 2}, want: "abcdefghij"},
+		{name: "wrapped spaces", width: 8, text: "abc  def", drag: [4]int{0, 1, 7, 2}, want: "abc  def"},
+		{name: "newline", width: 8, text: "abc\ndef", drag: [4]int{0, 1, 7, 2}, want: "abc\ndef"},
+		{name: "past the end", width: 20, text: "alpha", drag: [4]int{1, 1, 19, 1}, want: "alpha"},
 	} {
-		if exit, err := handleModelMouse(model, &output, committed, event); err != nil || exit {
-			t.Fatalf("handle mouse %+v: exit=%t err=%v", event, exit, err)
-		}
-	}
-	if row := buildTerminalFrame(model).rows[1]; !strings.Contains(row, ansiReverse+"alpha") {
-		t.Fatalf("selected row does not highlight text: %q", row)
-	}
-
-	if exit, err := handleModelMouse(model, &output, committed, keys.Mouse{Kind: keys.MouseRelease, Column: 5, Row: 1}); err != nil || exit {
-		t.Fatalf("release selection: exit=%t err=%v", exit, err)
-	}
-	if got, want := output.String(), "\x1b]52;c;YWxwaGE=\x07"; got != want {
-		t.Fatalf("clipboard output = %q, want %q", got, want)
-	}
-	if model.selection.set {
-		t.Fatalf("selection remains after copy: %+v", model.selection)
-	}
-	if got := model.inputText(); got != "draft" || model.cursor != len([]rune("draft")) {
-		t.Fatalf("selection changed input: input=%q cursor=%d", got, model.cursor)
+		t.Run(test.name, func(t *testing.T) {
+			terminal := newTestTerminal(t, test.width, 10, nil)
+			terminal.append(session.EntryAssistant, test.text)
+			terminal.render()
+			terminal.drag(test.drag[0], test.drag[1], test.drag[2], test.drag[3])
+			terminal.requireCopied(test.want)
+		})
 	}
 }
 
-func TestMouseDragCopiesMarkdownSource(t *testing.T) {
-	model := newTestModel(40, 10, nil)
-	model.appendEntry(session.EntryAssistant, "Here is **some** text.\n\n- first **item**\n- second item")
-	committed := buildTerminalFrame(model)
-
-	var output bytes.Buffer
-	for _, event := range []keys.Mouse{
-		{Kind: keys.MousePress, Column: 9, Row: 1},
-		{Kind: keys.MouseRelease, Column: 7, Row: 3},
-	} {
-		if exit, err := handleModelMouse(model, &output, committed, event); err != nil || exit {
-			t.Fatalf("handle mouse %+v: exit=%t err=%v", event, exit, err)
-		}
-	}
-
-	encoded := base64.StdEncoding.EncodeToString([]byte("**some** text.\n\n- first"))
-	if got, want := output.String(), "\x1b]52;c;"+encoded+"\x07"; got != want {
-		t.Fatalf("clipboard output = %q, want %q", got, want)
-	}
+func TestDragCopiesAcrossBlocks(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 16, nil)
+	terminal.append(session.EntryAssistant, "the **first** answer")
+	terminal.append(session.EntryInfo, "plain notice")
+	terminal.append(session.EntryAssistant, "the **last** answer")
+	terminal.render()
+	terminal.drag(5, 1, 8, 5)
+	terminal.requireCopied("**first** answer\n\nplain notice\n\nthe **last**")
 }
 
-func TestMouseDragCopiesRenderedTextForImageMessages(t *testing.T) {
-	model := newTestModel(40, 10, nil)
-	appendUser(model, []agent.ContentPart{
-		{Kind: agent.ContentPartText, Text: "see **this** "},
-		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}},
-	})
-	committed := buildTerminalFrame(model)
-
-	var output bytes.Buffer
-	for _, event := range []keys.Mouse{
-		{Kind: keys.MousePress, Column: 0, Row: 1},
-		{Kind: keys.MouseRelease, Column: 39, Row: 1},
-	} {
-		if exit, err := handleModelMouse(model, &output, committed, event); err != nil || exit {
-			t.Fatalf("handle mouse %+v: exit=%t err=%v", event, exit, err)
-		}
-	}
-
-	encoded := base64.StdEncoding.EncodeToString([]byte("see this " + imageAttachmentLabel))
-	if got, want := output.String(), "\x1b]52;c;"+encoded+"\x07"; got != want {
-		t.Fatalf("clipboard output = %q, want %q", got, want)
-	}
+func TestDragCopiesShownTextForImageMessages(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 10, nil)
+	terminal.typeText("see **this** ")
+	terminal.pasteImage([]byte("png"))
+	terminal.press(keys.Enter)
+	terminal.drag(0, 1, 39, 1)
+	terminal.requireCopied("see this " + imageAttachmentLabel)
 }
 
-func TestMouseSelectionDoesNotHighlightConversationPadding(t *testing.T) {
-	model := newTestModel(20, 10, nil)
-	model.appendEntry(session.EntryAssistant, "alpha")
-	committed := buildTerminalFrame(model)
-
-	var output bytes.Buffer
-	for _, event := range []keys.Mouse{
-		{Kind: keys.MousePress, Column: 0, Row: 1},
-		{Kind: keys.MouseDrag, Column: 15, Row: 1},
-	} {
-		if exit, err := handleModelMouse(model, &output, committed, event); err != nil || exit {
-			t.Fatalf("handle mouse %+v: exit=%t err=%v", event, exit, err)
-		}
-	}
-
-	_, layout := modelInputLayout(model)
-	frame := buildTerminalFrame(model)
-	selection, ok := selectionForScreenRow(model, layout, 1, frame.plainRows[1])
-	if !ok || selection != (cellRange{start: 1, end: 6}) {
-		t.Fatalf("highlighted cells = %+v, ok=%t", selection, ok)
-	}
-	if !strings.Contains(frame.rows[1], ansiReverse+"alpha"+ansiNotReverse) {
-		t.Fatalf("selected row highlights padding: %q", frame.rows[1])
-	}
-
-	if exit, err := handleModelMouse(model, &output, committed, keys.Mouse{Kind: keys.MouseRelease, Column: 15, Row: 1}); err != nil || exit {
-		t.Fatalf("release selection: exit=%t err=%v", exit, err)
-	}
-	if got, want := output.String(), "\x1b]52;c;YWxwaGE=\x07"; got != want {
-		t.Fatalf("clipboard output = %q, want %q", got, want)
-	}
+func TestDragOutsideConversationCopiesScreen(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 10, nil)
+	terminal.typeText("a界b\nsecond")
+	row := terminal.frame().layout.inputRow - 1
+	terminal.drag(3, row, 4, row)
+	terminal.drag(2, row, 7, row+1)
+	terminal.requireCopied("界", "a界b\n  second")
 }
 
-func TestMouseSelectionOmitsConversationPaddingAndWrappedNewlines(t *testing.T) {
-	model := newTestModel(8, 10, nil)
-	model.appendEntry(session.EntryAssistant, "abcdefghij")
-	frame := buildTerminalFrame(model)
-	bounds := selectionBounds{
-		start: selectionPoint{row: 1, column: 0, conversation: true},
-		end:   selectionPoint{row: 2, column: 7, conversation: true},
-	}
-
-	if got := selectedConversationText(frame, bounds); got != "abcdefghij" {
-		t.Fatalf("selected text = %q, want %q", got, "abcdefghij")
-	}
+func TestClickDoesNotCopy(t *testing.T) {
+	terminal := newTestTerminal(t, 20, 10, nil)
+	terminal.append(session.EntryAssistant, "alpha")
+	terminal.render()
+	terminal.drag(1, 1, 1, 1)
+	terminal.mouse(keys.MouseRelease, 4, 1)
+	terminal.requireCopied()
 }
 
-func TestMouseSelectionPreservesSoftWrapWhitespace(t *testing.T) {
-	model := newTestModel(8, 10, nil)
-	model.appendEntry(session.EntryAssistant, "abc  def")
-	frame := buildTerminalFrame(model)
-	bounds := selectionBounds{
-		start: selectionPoint{row: 1, column: 0, conversation: true},
-		end:   selectionPoint{row: 2, column: 7, conversation: true},
-	}
-
-	if got := selectedConversationText(frame, bounds); got != "abc  def" {
-		t.Fatalf("selected text = %q, want %q", got, "abc  def")
-	}
-}
-
-func TestMouseSelectionPreservesExplicitConversationNewlines(t *testing.T) {
-	model := newTestModel(8, 10, nil)
-	model.appendEntry(session.EntryAssistant, "abc\ndef")
-	frame := buildTerminalFrame(model)
-	bounds := selectionBounds{
-		start: selectionPoint{row: 1, column: 0, conversation: true},
-		end:   selectionPoint{row: 2, column: 7, conversation: true},
-	}
-
-	if got := selectedConversationText(frame, bounds); got != "abc\ndef" {
-		t.Fatalf("selected text = %q, want %q", got, "abc\\ndef")
-	}
-}
-
-func TestMouseClickDoesNotCopy(t *testing.T) {
-	model := newTestModel(20, 10, nil)
-	model.appendEntry(session.EntryAssistant, "alpha")
-	committed := buildTerminalFrame(model)
-
-	var output bytes.Buffer
-	if _, err := handleModelMouse(model, &output, committed, keys.Mouse{Kind: keys.MousePress, Column: 1, Row: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := handleModelMouse(model, &output, committed, keys.Mouse{Kind: keys.MouseRelease, Column: 1, Row: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if output.Len() != 0 || model.selection.set {
-		t.Fatalf("click copied or retained a selection: output=%q selection=%+v", output.String(), model.selection)
-	}
-}
-
-func TestSelectedTextSnapsToWideCharacters(t *testing.T) {
-	bounds := selectionBounds{
-		start: selectionPoint{row: 0, column: 1},
-		end:   selectionPoint{row: 0, column: 2},
-	}
-	if got := selectedTextFromLines([]string{"a界b"}, bounds); got != "界" {
-		t.Fatalf("selected text = %q, want %q", got, "界")
-	}
+func TestDragSelectsShownConversation(t *testing.T) {
+	terminal := newTestTerminal(t, 20, 10, nil)
+	terminal.startTurn()
+	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "alpha"})
+	terminal.deliver(terminal.session.event(agent.Event{Kind: agent.EventAssistantText, Text: "bet"}))
+	terminal.mouse(keys.MousePress, 1, 3)
+	terminal.deliver(terminal.session.event(agent.Event{Kind: agent.EventAssistantText, Text: "unseen"}))
+	terminal.mouse(keys.MouseRelease, 19, 3)
+	terminal.requireCopied("alphabet")
 }
 
 func TestFullScreenModeEnablesAndDisablesMouseReporting(t *testing.T) {
@@ -249,14 +143,4 @@ func TestFullScreenModeEnablesAndDisablesMouseReporting(t *testing.T) {
 			t.Fatalf("leave screen is missing %q", sequence)
 		}
 	}
-}
-
-func handleModelMouse(model *tuiModel, output *bytes.Buffer, frame terminalFrame, mouse keys.Mouse) (bool, error) {
-	stopped := make(chan struct{})
-	defer close(stopped)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{frame: frame}, output: output,
-		stopped: stopped,
-	}
-	return controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.MouseInput, Mouse: mouse}})
 }

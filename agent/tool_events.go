@@ -18,15 +18,6 @@ type streamedTool struct {
 	presentation ToolPresentation
 }
 
-type trackedToolUpdateSink struct {
-	tracker *toolEventTracker
-	call    ToolCall
-}
-
-func (sink *trackedToolUpdateSink) Update(presentation ToolPresentation) error {
-	return sink.tracker.publishUpdate(sink.call, presentation)
-}
-
 func newToolEventTracker(tools map[string]Tool, sink EventSink) *toolEventTracker {
 	return &toolEventTracker{
 		tools:      tools,
@@ -61,12 +52,12 @@ func (tracker *toolEventTracker) emitLocked(event Event) error {
 	return nil
 }
 
-func (tracker *toolEventTracker) presentation(snapshot ToolCallSnapshot) ToolPresentation {
-	tool, ok := tracker.tools[snapshot.Name]
+func (tracker *toolEventTracker) presentation(name, rawArguments string) ToolPresentation {
+	tool, ok := tracker.tools[name]
 	if !ok {
 		return ToolPresentation{}
 	}
-	return tool.Presentation(snapshot.RawArguments)
+	return tool.Presentation(rawArguments)
 }
 
 func (tracker *toolEventTracker) observeSnapshot(snapshot ToolCallSnapshot) error {
@@ -76,7 +67,7 @@ func (tracker *toolEventTracker) observeSnapshot(snapshot ToolCallSnapshot) erro
 	if snapshot.ID == "" || snapshot.Name == "" {
 		return nil
 	}
-	presentation := tracker.presentation(snapshot)
+	presentation := tracker.presentation(snapshot.Name, snapshot.RawArguments)
 	call := ToolCall{ID: snapshot.ID, Name: snapshot.Name, Arguments: []byte(snapshot.RawArguments)}
 	current, exists := tracker.streamed[snapshot.ID]
 	if exists && current.presentation.Equal(presentation) {
@@ -127,7 +118,7 @@ func (tracker *toolEventTracker) beginExecution(call ToolCall) error {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
-	presentation := tracker.presentation(completeToolCallSnapshot(call))
+	presentation := tracker.presentation(call.Name, string(call.Arguments))
 	streamed, exists := tracker.streamed[call.ID]
 	if !exists {
 		if err := tracker.emitLocked(Event{Kind: EventToolStart, Call: call, Presentation: presentation}); err != nil {
@@ -146,11 +137,7 @@ func (tracker *toolEventTracker) beginExecution(call ToolCall) error {
 	return tracker.emitLocked(Event{Kind: EventToolExecute, Call: call, Presentation: streamed.presentation})
 }
 
-func (tracker *toolEventTracker) update(call ToolCall) ToolUpdateSink {
-	return &trackedToolUpdateSink{tracker: tracker, call: call}
-}
-
-func (tracker *toolEventTracker) publishUpdate(call ToolCall, next ToolPresentation) error {
+func (tracker *toolEventTracker) update(call ToolCall, next ToolPresentation) error {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
@@ -215,13 +202,4 @@ func (tracker *toolEventTracker) closeRemaining(cause error) error {
 		delete(tracker.streamed, callID)
 	}
 	return nil
-}
-
-func completeToolCallSnapshot(call ToolCall) ToolCallSnapshot {
-	return ToolCallSnapshot{
-		ID:           call.ID,
-		Name:         call.Name,
-		RawArguments: string(call.Arguments),
-		Complete:     true,
-	}
 }

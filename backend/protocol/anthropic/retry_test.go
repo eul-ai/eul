@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 )
 
 func TestHTTPErrorRetryAndContextClassification(t *testing.T) {
@@ -53,15 +53,15 @@ func TestHTTPErrorRetryAndContextClassification(t *testing.T) {
 			if err == nil {
 				t.Fatal("Generate() succeeded")
 			}
-			delay, retry := client.RetryGeneration(err, 1)
+			retryable, retry := errors.AsType[*agent.RetryableError](err)
 			if retry != test.wantRetry {
-				t.Fatalf("RetryGeneration() = %v, want %v", retry, test.wantRetry)
+				t.Fatalf("retry = %v, want %v", retry, test.wantRetry)
 			}
-			if retry && delay != 2*time.Second {
-				t.Fatalf("retry delay = %s", delay)
+			if retry && retryable.After != 2*time.Second {
+				t.Fatalf("retry delay = %s", retryable.After)
 			}
-			if got := backendhttp.IsContextLimit(err); got != test.wantContext {
-				t.Fatalf("IsContextLimit() = %v, want %v", got, test.wantContext)
+			if got := errors.Is(err, agent.ErrContextLimit); got != test.wantContext {
+				t.Fatalf("context limit = %v, want %v", got, test.wantContext)
 			}
 		})
 	}

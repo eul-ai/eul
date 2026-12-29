@@ -60,7 +60,7 @@ func TestBuildRequestEncodesInputsToolsAndState(t *testing.T) {
 }
 
 func TestEncodeUserContentConcatenatesTextOnlyParts(t *testing.T) {
-	content, err := encodeUserContent([]agent.ContentPart{
+	content, err := encodeUserContent(agent.Content{
 		{Kind: agent.ContentPartText, Text: "one"},
 		{Kind: agent.ContentPartText, Text: "two"},
 	})

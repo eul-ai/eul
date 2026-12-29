@@ -15,7 +15,7 @@ func TestClearSteeringKeepsToolRoundWakeUp(t *testing.T) {
 		t.Fatalf("clearSteering returned unexpected batches: %v", cleared)
 	}
 
-	content := []ContentPart{{Kind: ContentPartText, Text: "steer"}}
+	content := Content{{Kind: ContentPartText, Text: "steer"}}
 	if !arbiter.steer(content) {
 		t.Fatal("steer rejected after clearSteering")
 	}

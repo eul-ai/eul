@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-func TestSteeringSignalInterruptsToolWaitAndDeliversContinuation(t *testing.T) {
+func TestSteeringInterruptsToolWaitAndDeliversContinuation(t *testing.T) {
 	started := make(chan struct{})
-	toolbox := &fakeToolbox{definitions: toolDefinitions("wait"), execute: func(ctx context.Context, _ ToolCall) (ToolResult, error) {
+	toolbox := &fakeToolbox{definitions: toolDefinitions("wait"), run: func(ctx context.Context, _ ToolCall, run ToolRun) (ToolResult, error) {
 		close(started)
 		select {
 		case <-ctx.Done():
 			return ToolResult{}, ctx.Err()
-		case <-SteeringSignal(ctx):
+		case <-run.Steered:
 			return ToolResult{Output: "wait interrupted"}, nil
 		}
 	}}
@@ -37,11 +37,11 @@ func TestSteeringSignalInterruptsToolWaitAndDeliversContinuation(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("start"), discardEvents)
+		_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
 		done <- err
 	}()
 	<-started
-	if !engine.Steer(textParts("redirect")) {
+	if !engine.Steer(TextContent("redirect")) {
 		t.Fatal("active engine rejected steering")
 	}
 	if err := <-done; err != nil {

@@ -53,7 +53,6 @@ type JobStatus struct {
 }
 
 type Completion struct {
-	MessageID   uint64    `json:"message_id"`
 	SubagentID  string    `json:"subagent_id"`
 	Description string    `json:"description"`
 	Status      State     `json:"status"`

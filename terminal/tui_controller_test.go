@@ -3,7 +3,6 @@ package terminal
 import (
 	"context"
 	"errors"
-	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -11,1146 +10,473 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/skill"
 	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/terminal/keys"
 )
 
-func TestTUIControllerFlushesMessageHistory(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	model.rememberPrompt("first prompt")
-	model.rememberPrompt(" /resume ")
-	model.rememberPrompt("second prompt")
+func TestTurnShowsEventsInOrder(t *testing.T) {
+	terminal := newTestTerminal(t, 120, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{ContextWindow: 100}}})
+	terminal.submit("hello")
+	if !slices.Equal(contentTexts(terminal.session.sent), []string{"hello"}) {
+		t.Fatalf("sent = %+v", terminal.session.sent)
+	}
+	terminal.requireInput("")
+	terminal.requireStatus("thinking")
 
-	if err := newTestController(model).flushMessageHistory(); err != nil {
-		t.Fatal(err)
-	}
-	if remembered := testSession(model).remembered; !slices.Equal(remembered, []string{"first prompt", " /resume ", "second prompt"}) || len(model.pendingHistory) != 0 {
-		t.Fatalf("remembered = %q, pending = %q", remembered, model.pendingHistory)
-	}
-	if !slices.Equal(model.history, []string{"first prompt", " /resume ", "second prompt"}) {
-		t.Fatalf("local history = %q", model.history)
-	}
-}
-
-func TestTUIControllerPastesClipboardImage(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	clipboardImages := make(chan tuiEvent, 1)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		stopped:           make(chan struct{}),
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(context.Context) (agent.Image, error) {
-			return agent.Image{MediaType: "image/png", Data: validTestPNG(t)}, nil
-		},
-		clipboardImages: clipboardImages,
-	}
-
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.CtrlV}}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case event := <-clipboardImages:
-		if _, err := controller.transition(context.Background(), event); err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("clipboard image was not read")
-	}
-	content := editorContent(model.input)
-	if len(content) != 1 || content[0].Image == nil || content[0].Image.MediaType != "image/png" || !slices.Equal(content[0].Image.Data, validTestPNG(t)) {
-		t.Fatalf("content = %+v", content)
-	}
-}
-
-func TestTUIControllerQueuesClipboardImageWhileRunning(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	model.activity = activity{kind: activityThinking}
-	if err := model.insertInput("describe "); err != nil {
-		t.Fatal(err)
-	}
-	clipboardImages := make(chan tuiEvent, 1)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(context.Context) (agent.Image, error) {
-			return agent.Image{MediaType: "image/png", Data: validTestPNG(t)}, nil
-		},
-		clipboardImages: clipboardImages,
-		stopped:         make(chan struct{}),
-	}
-
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlV}); err != nil {
-		t.Fatal(err)
-	}
-	event := <-clipboardImages
-	if _, err := controller.transition(context.Background(), event); err != nil {
-		t.Fatal(err)
-	}
-	if err := model.insertInput(" please"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.Enter}); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(model.queued) != 1 {
-		t.Fatalf("queued = %+v", model.queued)
-	}
-	queued := model.queued[0]
-	if len(queued) != 3 || queued[0].Text != "describe " || queued[1].Image == nil || queued[2].Text != " please" {
-		t.Fatalf("queued content = %+v", queued)
-	}
-	if !slices.Equal(queued[1].Image.Data, validTestPNG(t)) || len(model.input) != 0 || model.activity.kind != activityThinking {
-		t.Fatalf("image = %+v, input = %+v, activity = %+v", queued[1].Image, model.input, model.activity)
-	}
-}
-
-func TestTUIControllerSerializesPermissions(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	controller := newTestController(model)
-	fake := testSession(model)
-
-	update := fake.request(
-		&session.PermissionRequest{Title: "Network access", Detail: "git push"},
-		&session.PermissionRequest{Title: "Network access", Detail: "ssh host"},
+	terminal.events(
+		agent.Event{Kind: agent.EventAssistantText, Text: "answer"},
+		agent.Event{Kind: agent.EventContextUsage, Usage: agent.Usage{TotalTokens: 42}},
 	)
-	if _, err := controller.transition(context.Background(), sessionEvent(update)); err != nil {
-		t.Fatal(err)
-	}
-	if view := model.permission.view(); view.detail != "git push" || !strings.Contains(view.title, "1 of 2") {
-		t.Fatalf("permission=%+v", view)
-	}
-
-	model.permission.selected = session.PermissionAllowSession
-	if _, err := controller.applyAction(context.Background(), permissionAction(session.PermissionAllowOnce)); err != nil {
-		t.Fatal(err)
-	}
-	if model.permission.view().detail != "ssh host" || len(model.permission.queue) != 1 || model.permission.selected != session.PermissionDenyOnce {
-		t.Fatalf("next permission = %+v", model.permission)
-	}
-
-	if _, err := controller.applyAction(context.Background(), permissionAction(session.PermissionDenyOnce)); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(fake.decisions, []session.PermissionDecision{session.PermissionAllowOnce, session.PermissionDenyOnce}) || model.permission.active() {
-		t.Fatalf("decisions = %v, permission = %+v", fake.decisions, model.permission)
+	terminal.receive(terminal.session.settle(nil))
+	terminal.requireStatus("ready")
+	terminal.requireStatus("42%")
+	if hello, answer := strings.Index(terminal.screen(), "hello"), strings.Index(terminal.screen(), "answer"); hello < 0 || answer < hello {
+		t.Fatalf("screen = %s", terminal.screen())
 	}
 }
 
-func TestTUIControllerCancelDeniesPermissions(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	controller := newTestController(model)
-	fake := testSession(model)
-
-	if _, err := controller.transition(context.Background(), sessionEvent(fake.request(&session.PermissionRequest{Title: "Network access"}))); err != nil {
-		t.Fatal(err)
+func TestPromptsAreRemembered(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	for _, prompt := range []string{" /help ", "first prompt", "second prompt", "second prompt", "/unknown"} {
+		terminal.submit(prompt)
 	}
-	if _, err := controller.applyAction(context.Background(), tuiAction{kind: tuiActionCancel}); err != nil {
-		t.Fatal(err)
-	}
-	if !fake.interrupted || model.permission.active() || model.activity.kind != activityCanceling {
-		t.Fatalf("interrupted=%v permission=%+v activity=%+v", fake.interrupted, model.permission, model.activity)
+	if want := []string{" /help ", "first prompt", "second prompt"}; !slices.Equal(terminal.session.remembered, want) {
+		t.Fatalf("remembered = %q, want %q", terminal.session.remembered, want)
 	}
 }
 
-func TestTUIControllerHandlesPermissionWhileIdle(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	model.activity = activity{kind: activityError, detail: "previous error"}
-	controller := newTestController(model)
-	fake := testSession(model)
-
-	if _, err := controller.transition(context.Background(), sessionEvent(fake.request(&session.PermissionRequest{Title: "Network access"}))); err != nil {
-		t.Fatal(err)
-	}
-	if _, status, _ := renderStatus(model, model.width); !model.permission.active() || status != "waiting for permission" || model.activity.kind != activityError {
-		t.Fatalf("permission=%+v activity=%+v", model.permission, model.activity)
-	}
-
-	if _, err := controller.applyAction(context.Background(), permissionAction(session.PermissionDenyOnce)); err != nil {
-		t.Fatal(err)
-	}
-	if len(fake.decisions) != 1 || model.permission.active() || model.activity.kind != activityError || model.activity.detail != "previous error" {
-		t.Fatalf("decisions=%v permission=%+v activity=%+v", fake.decisions, model.permission, model.activity)
-	}
-}
-
-func TestTUIControllerKeepsPermissionAfterMainTurnFinishes(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	model.activity = activity{kind: activityThinking}
-	controller := newTestController(model)
-	fake := testSession(model)
-
-	if _, err := controller.transition(context.Background(), sessionEvent(fake.request(&session.PermissionRequest{Title: "Network access"}))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.transition(context.Background(), sessionEvent(fake.settle(nil))); err != nil {
-		t.Fatal(err)
-	}
-	if _, status, _ := renderStatus(model, model.width); model.running || !model.permission.active() || status != "waiting for permission" || len(fake.decisions) != 0 {
-		t.Fatalf("running=%t permission=%+v decisions=%v", model.running, model.permission, fake.decisions)
-	}
-
-	if _, err := controller.applyAction(context.Background(), permissionAction(session.PermissionAllowOnce)); err != nil {
-		t.Fatal(err)
-	}
-	if model.permission.active() || model.activity.kind != activityReady {
-		t.Fatalf("permission=%+v activity=%+v", model.permission, model.activity)
-	}
-}
-
-func TestTUIControllerPreservesClipboardInsertionPoint(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
-	clipboardImages := make(chan tuiEvent, 1)
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("before "); err != nil {
-		t.Fatal(err)
-	}
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(context.Context) (agent.Image, error) {
-			close(started)
-			<-release
-			return agent.Image{MediaType: "image/png", Data: validTestPNG(t)}, nil
-		},
-		clipboardImages: clipboardImages,
-		stopped:         make(chan struct{}),
-	}
-
-	if _, err := controller.applyAction(context.Background(), tuiAction{kind: tuiActionAttachImage}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	if err := model.insertInput("after"); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	event := <-clipboardImages
-	if _, err := controller.transition(context.Background(), event); err != nil {
-		t.Fatal(err)
-	}
-
-	content := editorContent(model.input)
-	if len(content) != 3 || content[0].Text != "before " || content[1].Image == nil || content[2].Text != "after" {
-		t.Fatalf("content = %+v", content)
-	}
-}
-
-func TestTUIControllerDiscardsClearedClipboardRead(t *testing.T) {
-	started := make(chan struct{})
-	finished := make(chan struct{})
-	model := newTestModel(80, 24, nil)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(ctx context.Context) (agent.Image, error) {
-			close(started)
-			<-ctx.Done()
-			close(finished)
-			return agent.Image{}, ctx.Err()
-		},
-		clipboardImages: make(chan tuiEvent, 1),
-		stopped:         make(chan struct{}),
-	}
-
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlV}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlC}); err != nil {
-		t.Fatal(err)
-	}
-	<-finished
-	if len(model.input) != 0 || len(controller.clipboardRequests) != 0 {
-		t.Fatalf("input = %+v, requests = %d", model.input, len(controller.clipboardRequests))
-	}
-}
-
-func TestTUIControllerDeletingPendingImageCancelsRead(t *testing.T) {
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	model := newTestModel(80, 24, nil)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(ctx context.Context) (agent.Image, error) {
-			close(started)
-			<-ctx.Done()
-			close(canceled)
-			return agent.Image{}, ctx.Err()
-		},
-		clipboardImages: make(chan tuiEvent, 1),
-		stopped:         make(chan struct{}),
-	}
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlV}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.Backspace}); err != nil {
-		t.Fatal(err)
-	}
-	<-canceled
-	if len(model.input) != 0 || len(controller.clipboardRequests) != 0 {
-		t.Fatalf("input = %+v, requests = %d", model.input, len(controller.clipboardRequests))
-	}
-}
-
-func TestTUIControllerDeleteCancelsPendingImage(t *testing.T) {
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	model := newTestModel(80, 24, nil)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(ctx context.Context) (agent.Image, error) {
-			close(started)
-			<-ctx.Done()
-			close(canceled)
-			return agent.Image{}, ctx.Err()
-		},
-		clipboardImages: make(chan tuiEvent, 1),
-		stopped:         make(chan struct{}),
-	}
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlV}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.Left}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.Delete}); err != nil {
-		t.Fatal(err)
-	}
-	<-canceled
-	if len(model.input) != 0 || len(controller.clipboardRequests) != 0 {
-		t.Fatalf("input = %+v, requests = %d", model.input, len(controller.clipboardRequests))
-	}
-}
-
-func TestTUIControllerHistoryCancelsPendingImage(t *testing.T) {
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	model := newTestModel(80, 24, nil)
-	model.history = []string{"old prompt"}
-	if err := model.insertInput("draft"); err != nil {
-		t.Fatal(err)
-	}
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(ctx context.Context) (agent.Image, error) {
-			close(started)
-			<-ctx.Done()
-			close(canceled)
-			return agent.Image{}, ctx.Err()
-		},
-		clipboardImages: make(chan tuiEvent, 1),
-		stopped:         make(chan struct{}),
-	}
-
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlV}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.Up}); err != nil {
-		t.Fatal(err)
-	}
-	<-canceled
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.Down}); err != nil {
-		t.Fatal(err)
-	}
-	if model.inputText() != "draft" || len(model.pendingImageRequests()) != 0 || len(controller.clipboardRequests) != 0 {
-		t.Fatalf("input = %q, pending = %v, requests = %d", model.inputText(), model.pendingImageRequests(), len(controller.clipboardRequests))
-	}
-}
-
-func TestTUIControllerSubmittingCancelsPendingImage(t *testing.T) {
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("before"); err != nil {
-		t.Fatal(err)
-	}
-	controller := newTestController(model)
-	controller.readClipboardImage = func(ctx context.Context) (agent.Image, error) {
-		close(started)
-		<-ctx.Done()
-		close(canceled)
-		return agent.Image{}, ctx.Err()
-	}
-	controller.clipboardImages = make(chan tuiEvent, 1)
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlV}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.Enter}); err != nil {
-		t.Fatal(err)
-	}
-	<-canceled
-	sent := testSession(model).sent
-	if len(sent) != 1 || len(sent[0]) != 1 || sent[0][0].Text != "before" {
-		t.Fatalf("sent = %+v", sent)
-	}
-	if !model.running || len(model.entries) != 1 || model.inputText() != "" || len(controller.clipboardRequests) != 0 {
-		t.Fatalf("running = %v, blocks = %+v, input = %q, requests = %d", model.running, model.entries, model.inputText(), len(controller.clipboardRequests))
-	}
-}
-
-func TestTUIControllerExitCancelsClipboardRead(t *testing.T) {
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	model := newTestModel(80, 24, nil)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(ctx context.Context) (agent.Image, error) {
-			close(started)
-			<-ctx.Done()
-			close(canceled)
-			return agent.Image{}, ctx.Err()
-		},
-		clipboardImages: make(chan tuiEvent, 1),
-		stopped:         make(chan struct{}),
-	}
-	if _, err := controller.handleKey(context.Background(), keys.Event{Code: keys.CtrlV}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	exit, err := controller.applyAction(context.Background(), tuiAction{kind: tuiActionExit})
-	if err != nil || !exit {
-		t.Fatalf("exit = %v, error = %v", exit, err)
-	}
-	<-canceled
-}
-
-func TestTUIControllerReadsClipboardImageWithoutBlocking(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
-	clipboardImages := make(chan tuiEvent, 1)
-	model := newTestModel(80, 24, nil)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		clipboardRequests: map[uint64]context.CancelFunc{},
-		readClipboardImage: func(context.Context) (agent.Image, error) {
-			close(started)
-			<-release
-			return agent.Image{MediaType: "image/png", Data: validTestPNG(t)}, nil
-		},
-		clipboardImages: clipboardImages,
-	}
-
-	if _, err := controller.applyAction(context.Background(), tuiAction{kind: tuiActionAttachImage}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("clipboard read did not start")
-	}
-	close(release)
-	select {
-	case event := <-clipboardImages:
-		if _, err := controller.transition(context.Background(), event); err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("clipboard read did not finish")
-	}
-}
-
-func TestTUIControllerKeepsDraftWhenTurnCannotStart(t *testing.T) {
+func TestPromptStaysWhenTurnCannotStart(t *testing.T) {
 	startErr := errors.New("save failed")
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("before "); err != nil {
-		t.Fatal(err)
-	}
-	if err := model.attachImage(agent.Image{MediaType: "image/png", Data: validTestPNG(t)}); err != nil {
-		t.Fatal(err)
-	}
-	testSession(model).startErr = startErr
-	controller := newTestController(model)
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("before ")
+	terminal.pasteImage([]byte("png"))
+	terminal.session.startErr = startErr
 
-	action, err := reduceKey(model, keys.Event{Code: keys.Enter})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.applyAction(context.Background(), action); !errors.Is(err, startErr) {
+	if _, err := terminal.key(keys.Event{Code: keys.Enter}); !errors.Is(err, startErr) {
 		t.Fatalf("error = %v", err)
 	}
-	if model.inputText() != "before " || model.imageCount() != 1 || model.running || len(model.entries) != 0 {
-		t.Fatalf("input = %q, images = %d, running = %v, blocks = %+v", model.inputText(), model.imageCount(), model.running, model.entries)
+	terminal.requireInput("before ")
+	terminal.requireScreen("before " + imageAttachmentLabel)
+	if len(terminal.session.remembered) != 0 {
+		t.Fatalf("remembered = %q", terminal.session.remembered)
 	}
 }
 
-func TestTUIControllerSubmitsClipboardImage(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	controller := newTestController(model)
-
-	image := &agent.Image{MediaType: "image/png", Data: validTestPNG(t)}
-	if _, err := controller.applyAction(context.Background(), tuiAction{
-		kind: tuiActionSubmit,
-		content: []agent.ContentPart{
-			{Kind: agent.ContentPartText, Text: "describe"},
-			{Kind: agent.ContentPartImage, Image: image},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	sent := testSession(model).sent
-	if len(sent) != 1 || contentText(sent[0]) != "describe" || len(sent[0]) != 2 || sent[0][1].Image == nil || !slices.Equal(sent[0][1].Image.Data, validTestPNG(t)) {
-		t.Fatalf("sent = %+v", sent)
-	}
-}
-
-func TestTUIControllerEOFWhileRunningDefersSave(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	saveCalls := 0
-	onSave(model, func(session.Draft) error {
-		saveCalls++
-		return nil
-	})
-	controller := newTestController(model)
-
-	exit, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.EOF}})
-	if err != nil || exit {
-		t.Fatalf("transition exit=%v error=%v", exit, err)
-	}
-	if !testSession(model).interrupted || !controller.exitAfterTurn || controller.exitAfterTurnErr != nil || saveCalls != 0 {
-		t.Fatalf("interrupted=%v exitAfterTurn=%v exitAfterTurnErr=%v saveCalls=%d", testSession(model).interrupted, controller.exitAfterTurn, controller.exitAfterTurnErr, saveCalls)
-	}
-
-	exit, err = controller.transition(context.Background(), sessionEvent(testSession(model).settle(context.Canceled)))
-	if err != nil || !exit || saveCalls != 0 {
-		t.Fatalf("settled exit=%v error=%v saveCalls=%d", exit, err, saveCalls)
-	}
-}
-
-func TestTUIControllerStartsOperations(t *testing.T) {
-	tests := []struct {
-		name     string
-		action   tuiAction
-		activity activityKind
+func TestOperationsShowTheirActivity(t *testing.T) {
+	for _, test := range []struct {
+		input    string
+		activity string
 		sent     []string
 	}{
-		{
-			name:     "submit",
-			action:   tuiAction{kind: tuiActionSubmit, content: testTextContent("ordinary prompt")},
-			activity: activityThinking,
-			sent:     []string{"ordinary prompt"},
-		},
-		{
-			name:     "goal",
-			action:   commandAction("/goal", "finish goal"),
-			activity: activityThinking,
-			sent:     []string{"finish goal"},
-		},
-		{
-			name:     "compaction",
-			action:   commandAction("/compact", ""),
-			activity: activityCompacting,
-		},
-	}
+		{input: "ordinary prompt", activity: "thinking", sent: []string{"ordinary prompt"}},
+		{input: "/goal finish goal", activity: "thinking", sent: []string{"finish goal"}},
+		{input: "/skill:review check tests", activity: "thinking", sent: []string{"/skill:review check tests"}},
+		{input: "/compact", activity: "compacting"},
+	} {
+		t.Run(test.input, func(t *testing.T) {
+			terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{{Name: "review"}}}})
+			terminal.submit(test.input)
+			terminal.requireStatus(test.activity)
+			if sent := contentTexts(terminal.session.sent); !slices.Equal(sent, test.sent) {
+				t.Fatalf("sent = %q", sent)
+			}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			model := newTestModel(80, 24, nil)
-			controller := newTestController(model)
-
-			if _, err := controller.applyAction(context.Background(), test.action); err != nil {
-				t.Fatal(err)
+			startErr := errors.New("save failed")
+			failing := newTestTerminal(t, 80, 24, &fakeSession{startErr: startErr})
+			failing.typeText(test.input)
+			if _, err := failing.key(keys.Event{Code: keys.Enter}); !errors.Is(err, startErr) {
+				t.Fatalf("start error = %v", err)
 			}
-			sent := contentTexts(testSession(model).sent)
-			if !model.running || model.activity.kind != test.activity || !slices.Equal(sent, test.sent) {
-				t.Fatalf("running=%v activity=%+v sent=%q", model.running, model.activity, sent)
-			}
-			if len(model.entries) != len(test.sent) {
-				t.Fatalf("blocks = %+v", model.entries)
-			}
+			failing.render()
+			failing.requireStatus("ready")
 		})
 	}
 }
 
-func TestTUIControllerStaysIdleWhenOperationCannotStart(t *testing.T) {
-	startErr := errors.New("save failed")
-	for _, action := range []tuiAction{
-		{kind: tuiActionSubmit, content: testTextContent("ordinary prompt")},
-		commandAction("/goal", "finish goal"),
-		commandAction("/compact", ""),
-	} {
-		model := newTestModel(80, 24, nil)
-		testSession(model).startErr = startErr
-		controller := newTestController(model)
-
-		if _, err := controller.applyAction(context.Background(), action); !errors.Is(err, startErr) {
-			t.Fatalf("start error = %v", err)
-		}
-		if model.running || model.activity.kind != activityReady || len(model.entries) != 0 {
-			t.Fatalf("running=%v activity=%+v blocks=%+v", model.running, model.activity, model.entries)
-		}
+func TestCompactionResetsContext(t *testing.T) {
+	terminal := newTestTerminal(t, 120, 24, &fakeSession{info: session.Info{ContextTokens: 90, Model: backend.ModelMetadata{ContextWindow: 100}}})
+	terminal.append(session.EntryAssistant, "existing conversation")
+	terminal.submit("/compact")
+	terminal.requireStatus("90%")
+	if terminal.session.compactions != 1 {
+		t.Fatalf("compactions = %d", terminal.session.compactions)
 	}
+
+	terminal.events(
+		agent.Event{Kind: agent.EventCompactionStart},
+		agent.Event{Kind: agent.EventCompactionEnd, Usage: agent.Usage{TotalTokens: 100}},
+	)
+	terminal.receive(terminal.session.settle(nil))
+	terminal.requireStatus("ready")
+	terminal.requireStatus("0%")
+	terminal.requireScreen("existing conversation", "Context compacted")
 }
 
-func TestTUIControllerSendsSkillCommandTextToTurn(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{{Name: "review"}}}})
-	if err := model.insertInput("/skill:review check tests"); err != nil {
-		t.Fatal(err)
-	}
-	controller := newTestController(model)
+func TestNewSessionKeepsCurrentConversation(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.session.goal = &agent.GoalState{Objective: "goal"}
+	terminal.append(session.EntryAssistant, "keep me")
+	terminal.typeText("/new")
 
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-		t.Fatal(err)
+	exit, err := terminal.key(keys.Event{Code: keys.Enter})
+	if err != nil || !exit || terminal.controller.outcome != (RunOutcome{Action: RunNewSession}) {
+		t.Fatalf("exit=%t outcome=%+v error=%v", exit, terminal.controller.outcome, err)
 	}
-	if sent := contentTexts(testSession(model).sent); !slices.Equal(sent, []string{"/skill:review check tests"}) {
-		t.Fatalf("sent = %q", sent)
-	}
-	if len(model.entries) != 1 || model.entries[0].Kind != session.EntryUser || model.entries[0].Text != "/skill:review check tests" {
-		t.Fatalf("blocks = %+v", model.entries)
-	}
-}
-
-func TestTUIControllerNewSessionKeepsCurrentConversation(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	model.appendEntry(session.EntryAssistant, "keep me")
-	if err := model.insertInput("/new"); err != nil {
-		t.Fatal(err)
-	}
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		stopped: make(chan struct{}),
-	}
-
-	exit, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}})
-	if err != nil || !exit || controller.outcome.Action != RunNewSession {
-		t.Fatalf("transition exit=%v outcome=%+v error=%v", exit, controller.outcome, err)
-	}
-	if len(model.entries) != 1 || model.entries[0].Text != "keep me" {
-		t.Fatalf("blocks = %+v", model.entries)
-	}
-}
-
-func TestTUIControllerCompactsConversation(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	model.appendEntry(session.EntryAssistant, "existing conversation")
-	model.contextTokens = 90
-	if err := model.insertInput("/compact"); err != nil {
-		t.Fatal(err)
-	}
-	controller := newTestController(model)
-	ctx := context.Background()
-
-	if _, err := controller.transition(ctx, tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-		t.Fatal(err)
-	}
-	if !model.running || model.activity.kind != activityCompacting || testSession(model).compactions != 1 {
-		t.Fatalf("running=%v activity=%+v compactions=%d", model.running, model.activity, testSession(model).compactions)
-	}
-	fake := testSession(model)
-	for _, update := range []session.Update{
-		fake.event(agent.Event{Kind: agent.EventCompactionStart}),
-		fake.event(agent.Event{Kind: agent.EventCompactionEnd, Usage: agent.Usage{TotalTokens: 100}}),
-		fake.settle(nil),
-	} {
-		if _, err := controller.transition(ctx, sessionEvent(update)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if model.running || model.activity.kind != activityReady || model.contextTokens != 0 {
-		t.Fatalf("running=%v activity=%+v context=%d", model.running, model.activity, model.contextTokens)
-	}
-	if len(model.entries) != 2 || model.entries[0].Text != "existing conversation" || model.entries[1].Kind != session.EntryContext || model.entries[1].Text != "Context compacted" {
-		t.Fatalf("blocks = %+v", model.entries)
-	}
-}
-
-func TestTUIControllerSetsShowsAndClearsGoal(t *testing.T) {
-	fake := newFakeSession()
-	model := newTestModel(80, 24, fake)
-	controller := newTestController(model)
-	ctx := context.Background()
-
-	if _, err := controller.applyAction(ctx, commandAction("/goal", "")); err != nil {
-		t.Fatal(err)
-	}
-	if len(model.entries) != 1 || model.entries[0].Kind != session.EntryInfo {
-		t.Fatalf("blocks = %+v", model.entries)
-	}
-
-	if _, err := controller.applyAction(ctx, commandAction("/goal", "finish migration")); err != nil {
-		t.Fatal(err)
-	}
-	goal, ok := fake.Goal()
-	if !ok || goal.Objective != "finish migration" || !model.running {
-		t.Fatalf("goal=%+v exists=%v running=%v", goal, ok, model.running)
-	}
-	if sent := contentTexts(testSession(model).sent); !slices.Equal(sent, []string{"finish migration"}) {
-		t.Fatalf("sent = %q", sent)
-	}
-	if _, err := controller.transition(ctx, sessionEvent(testSession(model).settle(nil))); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := controller.applyAction(ctx, commandAction("/goal", "")); err != nil {
-		t.Fatal(err)
-	}
-	if model.entries[len(model.entries)-1].Kind != session.EntryInfo || !strings.Contains(model.entries[len(model.entries)-1].Text, "finish migration") {
-		t.Fatalf("goal status block = %+v", model.entries[len(model.entries)-1])
-	}
-
-	if _, err := controller.applyAction(ctx, commandAction("/goal", "clear")); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := fake.Goal(); ok || model.entries[len(model.entries)-1].Kind != session.EntryInfo {
-		t.Fatalf("goal still set or wrong block: %+v", model.entries[len(model.entries)-1])
-	}
-}
-
-func TestTUIControllerShowsHelpAndGoalWhileRunning(t *testing.T) {
-	fake := newFakeSession()
-	fake.goal = &agent.GoalState{Objective: "finish migration"}
-	model := newTestModel(80, 24, fake)
-	setRunning(model)
-	saveCalls := 0
-	onSave(model, func(session.Draft) error {
-		saveCalls++
-		return nil
-	})
-	controller := newTestController(model)
-
-	for _, command := range []string{"/help", "/goal"} {
-		if err := model.insertInput(command); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !model.running || saveCalls != 0 || len(model.entries) != 2 {
-		t.Fatalf("running=%v saves=%d blocks=%+v", model.running, saveCalls, model.entries)
-	}
-	if model.entries[0].Kind != session.EntryInfo || model.entries[1].Kind != session.EntryInfo || !strings.Contains(model.entries[1].Text, "finish migration") {
-		t.Fatalf("blocks=%+v", model.entries)
-	}
-}
-
-func TestTUIControllerSetsGoalWhileRunning(t *testing.T) {
-	fake := newFakeSession()
-	model := newTestModel(80, 24, fake)
-	setRunning(model)
-	if err := model.insertInput("/goal finish migration"); err != nil {
-		t.Fatal(err)
-	}
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		stopped: make(chan struct{}),
-	}
-
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-		t.Fatal(err)
-	}
-	goal, ok := fake.Goal()
-	last := model.entries[len(model.entries)-1]
-	if !ok || goal.Objective != "finish migration" || !model.running || last.Kind != session.EntryInfo || !strings.Contains(last.Text, "finish migration") {
-		t.Fatalf("goal=%+v exists=%v running=%v block=%+v", goal, ok, model.running, last)
-	}
-	if sent := testSession(model).sent; len(sent) != 0 {
-		t.Fatalf("goal update started turns: %+v", sent)
-	}
-}
-
-func TestTUIControllerClearsGoalWhileRunning(t *testing.T) {
-	fake := newFakeSession()
-	fake.goal = &agent.GoalState{Objective: "finish migration"}
-	model := newTestModel(80, 24, fake)
-	setRunning(model)
-	if err := model.insertInput("/goal clear"); err != nil {
-		t.Fatal(err)
-	}
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		stopped: make(chan struct{}),
-	}
-
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := fake.Goal(); ok {
-		t.Fatal("goal survived running clear command")
-	}
-	last := model.entries[len(model.entries)-1]
-	if !model.running || last.Kind != session.EntryInfo {
-		t.Fatalf("running=%v block=%+v", model.running, last)
-	}
-}
-
-func TestTUIControllerDoesNotStartGoalWhenSetFails(t *testing.T) {
-	setErr := errors.New("invalid goal")
-	fake := newFakeSession()
-	fake.goalErr = setErr
-	model := newTestModel(80, 24, fake)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		stopped: make(chan struct{}),
-	}
-
-	if _, err := controller.applyAction(context.Background(), commandAction("/goal", "goal")); err != nil {
-		t.Fatal(err)
-	}
-	sent := testSession(model).sent
-	if len(sent) != 0 || model.running || model.activity.kind != activityError || model.activity.detail != setErr.Error() {
-		t.Fatalf("sent=%+v running=%v activity=%+v", sent, model.running, model.activity)
-	}
-}
-
-func TestTUIControllerNewSessionLeavesCurrentGoal(t *testing.T) {
-	fake := newFakeSession()
-	fake.goal = &agent.GoalState{Objective: "goal"}
-	model := newTestModel(80, 24, fake)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		stopped: make(chan struct{}),
-	}
-
-	exit, err := controller.applyAction(context.Background(), commandAction("/new", ""))
-	if err != nil || !exit || controller.outcome.Action != RunNewSession {
-		t.Fatalf("new session exit=%v outcome=%+v error=%v", exit, controller.outcome, err)
-	}
-	if _, ok := fake.Goal(); !ok {
+	if _, ok := terminal.session.Goal(); !ok {
 		t.Fatal("current goal was cleared")
 	}
+	terminal.requireScreen("keep me")
 }
 
-func TestTUIControllerAppliesSubagentStatus(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	controller := tuiController{model: model, renderer: &tuiRenderer{}, output: io.Discard}
-
-	_, err := controller.transition(context.Background(), sessionEvent(session.Update{
-		Kind: session.UpdateSubagents,
-		Subagents: subagent.Status{
-			Active: []subagent.JobStatus{
-				{ID: "subagent-1\nignored", Description: "inspect\nignored", State: subagent.StateRunning},
-			},
-			PendingCompletions: []subagent.Completion{
-				{SubagentID: "subagent-2", Description: "finished", Status: subagent.StateComplete},
-				{SubagentID: "subagent-3", Description: "failed", Status: subagent.StateFailed},
-			},
-		},
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(model.subagentStatus.PendingCompletions) != 2 || len(model.subagentStatus.Active) != 1 || model.subagentStatus.Active[0].ID != "subagent-1 ignored" || model.subagentStatus.Active[0].Description != "inspect ignored" || model.subagentStatus.PendingCompletions[0].Status != subagent.StateComplete || model.subagentStatus.PendingCompletions[1].Status != subagent.StateFailed || !controller.dirty {
-		t.Fatalf("status=%+v dirty=%v", model.subagentStatus, controller.dirty)
+func TestGoalIsShownSetAndCleared(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.submit("/goal")
+	if len(terminal.session.sent) != 0 || terminal.session.saves != 1 {
+		t.Fatalf("sent=%+v saves=%d", terminal.session.sent, terminal.session.saves)
 	}
 
-	_, err = controller.transition(context.Background(), sessionEvent(session.Update{Kind: session.UpdateSubagents}))
-	if err != nil || len(model.subagentStatus.PendingCompletions) != 0 || len(model.subagentStatus.Active) != 0 {
-		t.Fatalf("sanitized status=%+v error=%v", model.subagentStatus, err)
+	terminal.submit("/goal  finish migration  ")
+	if goal, ok := terminal.session.Goal(); !ok || goal.Objective != "finish migration" {
+		t.Fatalf("goal=%+v exists=%t", goal, ok)
+	}
+	if sent := contentTexts(terminal.session.sent); !slices.Equal(sent, []string{"finish migration"}) {
+		t.Fatalf("sent = %q", sent)
+	}
+	terminal.receive(terminal.session.settle(nil))
+
+	terminal.submit("/goal")
+	terminal.requireScreen("Goal: finish migration")
+	terminal.submit("/goal clear")
+	if _, ok := terminal.session.Goal(); ok {
+		t.Fatal("goal was not cleared")
 	}
 }
 
-func TestTUIControllerStoresProviderUsage(t *testing.T) {
-	monthlyUsage := 12.34
-	limitRemaining := 87.66
-	model := newTestModel(80, 24, nil)
-	controller := tuiController{model: model, renderer: &tuiRenderer{}, output: io.Discard}
+func TestCommandsWhileRunning(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 40, &fakeSession{info: session.Info{Model: backend.ModelMetadata{FastMode: true}}})
+	terminal.startTurn()
 
-	_, err := controller.transition(context.Background(), tuiEvent{
-		kind: tuiEventProviderUsage,
-		providerUsage: providerUsageMessage{usage: backend.AccountUsage{
-			MonthlyUsageUSD:   &monthlyUsage,
-			LimitRemainingUSD: &limitRemaining,
-		}},
+	terminal.submit("/help")
+	terminal.requireScreen("/compact")
+	terminal.submit("/goal finish migration")
+	if goal, ok := terminal.session.Goal(); !ok || goal.Objective != "finish migration" {
+		t.Fatalf("goal=%+v exists=%t", goal, ok)
+	}
+	terminal.submit("/goal")
+	terminal.requireScreen("Goal: finish migration")
+	terminal.submit("/goal clear")
+	if _, ok := terminal.session.Goal(); ok {
+		t.Fatal("goal was not cleared")
+	}
+	terminal.submit("/fast")
+	if !terminal.session.Settings().FastMode {
+		t.Fatal("fast mode was not enabled")
+	}
+	terminal.press(keys.ShiftTab)
+	if level := terminal.session.Settings().ThinkingLevel; level != agent.ThinkingHigh {
+		t.Fatalf("thinking level = %q", level)
+	}
+	terminal.requireStatus("thinking")
+
+	terminal.submit("/new")
+	terminal.requireInput("/new")
+	terminal.requireStatus("error")
+	if len(terminal.session.sent) != 1 || len(terminal.session.queue) != 0 || terminal.session.saves != 0 {
+		t.Fatalf("sent=%+v queue=%+v saves=%d", terminal.session.sent, terminal.session.queue, terminal.session.saves)
+	}
+}
+
+func TestFailedGoalDoesNotStartTurn(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{goalErr: errors.New("invalid goal")})
+	terminal.submit("/goal goal")
+	terminal.requireStatus("invalid goal")
+	if len(terminal.session.sent) != 0 {
+		t.Fatalf("sent = %+v", terminal.session.sent)
+	}
+}
+
+func TestUnknownCommandIsReported(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.submit("/unknown")
+	terminal.requireScreen("Unknown command /unknown")
+	terminal.requireStatus("error")
+	terminal.requireInput("")
+	if len(terminal.session.sent) != 0 || !slices.Equal(terminal.session.remembered, []string{"/unknown"}) {
+		t.Fatalf("sent=%+v remembered=%q", terminal.session.sent, terminal.session.remembered)
+	}
+}
+
+func TestExitCommandSavesDraft(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("/exit")
+	exit, err := terminal.key(keys.Event{Code: keys.Enter})
+	if err != nil || !exit || terminal.session.saves != 1 {
+		t.Fatalf("exit=%t error=%v saves=%d", exit, err, terminal.session.saves)
+	}
+}
+
+func TestControlDExitsOnlyWithoutInput(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("draft")
+	terminal.press(keys.CtrlD, keys.CtrlC)
+	if exit, err := terminal.key(keys.Event{Code: keys.CtrlD}); err != nil || !exit {
+		t.Fatalf("exit=%t error=%v", exit, err)
+	}
+}
+
+func TestControlCClearsInputBeforeInterrupting(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("draft")
+	terminal.press(keys.CtrlC)
+	terminal.requireInput("")
+
+	if exit, err := terminal.key(keys.Event{Code: keys.CtrlC}); exit || !errors.Is(err, ErrInterrupted) {
+		t.Fatalf("exit=%t error=%v", exit, err)
+	}
+	if terminal.session.saves != 1 {
+		t.Fatalf("saves = %d", terminal.session.saves)
+	}
+}
+
+func TestEOFWhileRunningExitsAfterTurn(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.startTurn()
+	terminal.press(keys.EOF)
+	if !terminal.session.interrupted || terminal.session.saves != 0 {
+		t.Fatalf("interrupted=%t saves=%d", terminal.session.interrupted, terminal.session.saves)
+	}
+
+	exit, err := terminal.controller.handleUpdate(context.Background(), terminal.session.settle(context.Canceled))
+	if err != nil || !exit || terminal.session.saves != 0 {
+		t.Fatalf("exit=%t error=%v saves=%d", exit, err, terminal.session.saves)
+	}
+}
+
+func TestInterruptKeysCancelTurnOnce(t *testing.T) {
+	for _, code := range []keys.Code{keys.Escape, keys.CtrlC} {
+		terminal := newTestTerminal(t, 120, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{ContextWindow: 1000}}})
+		terminal.startTurn()
+		terminal.events(
+			agent.Event{Kind: agent.EventContextUsage, Usage: agent.Usage{TotalTokens: 450}},
+			agent.Event{Kind: agent.EventToolExecute, Call: agent.ToolCall{ID: "call-1", Name: "write"}},
+		)
+		terminal.requireStatus("write")
+
+		terminal.session.calls = make(chan string, 2)
+		terminal.press(code, code)
+		if len(terminal.session.calls) != 1 || !terminal.session.interrupted {
+			t.Fatalf("interrupts=%d interrupted=%t", len(terminal.session.calls), terminal.session.interrupted)
+		}
+		terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "late text"})
+		terminal.requireStatus("canceling")
+
+		terminal.receive(terminal.session.settle(context.Canceled))
+		terminal.requireStatus("ready")
+		terminal.requireStatus("45%")
+		terminal.requireScreen("work", "late text")
+	}
+}
+
+func TestQueuedPromptsReturnToEditor(t *testing.T) {
+	queue := func(t *testing.T) *testTerminal {
+		terminal := newTestTerminal(t, 80, 24, nil)
+		terminal.startTurn()
+		terminal.submit("accepted")
+		terminal.submit("deferred")
+		terminal.requireScreen("Queued: accepted", "Queued: deferred")
+		if queued := contentTexts(terminal.session.queue); !slices.Equal(queued, []string{"accepted", "deferred"}) || len(terminal.session.sent) != 1 {
+			t.Fatalf("queue=%q sent=%+v", queued, terminal.session.sent)
+		}
+		terminal.typeText("draft")
+		return terminal
+	}
+	requireRestored := func(t *testing.T, terminal *testTerminal) {
+		terminal.requireInput("accepted\n\ndeferred\n\ndraft")
+		if len(terminal.session.queue) != 0 || strings.Contains(terminal.screen(), "Queued") {
+			t.Fatalf("queue=%+v screen=%s", terminal.session.queue, terminal.screen())
+		}
+	}
+
+	t.Run("on request", func(t *testing.T) {
+		terminal := queue(t)
+		terminal.press(keys.AltUp)
+		requireRestored(t, terminal)
 	})
-	if err != nil || model.providerUsage.MonthlyUsageUSD == nil || *model.providerUsage.MonthlyUsageUSD != monthlyUsage || model.providerUsage.LimitRemainingUSD == nil || *model.providerUsage.LimitRemainingUSD != limitRemaining {
-		t.Fatalf("provider usage = %+v, error = %v", model.providerUsage, err)
+	t.Run("when canceled", func(t *testing.T) {
+		terminal := queue(t)
+		terminal.press(keys.Escape)
+		requireRestored(t, terminal)
+		terminal.requireStatus("canceling")
+	})
+	t.Run("when the turn fails", func(t *testing.T) {
+		terminal := queue(t)
+		terminal.receive(terminal.session.settle(errors.New("turn failed")))
+		requireRestored(t, terminal)
+		terminal.requireStatus("turn failed")
+	})
+}
+
+func TestFastModeToggles(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{FastMode: true}}})
+	for index, want := range []bool{true, false} {
+		terminal.submit("/fast")
+		if fast := terminal.session.Settings().FastMode; fast != want || terminal.session.saves != index+1 {
+			t.Fatalf("fast mode = %t, want %t, saves = %d", fast, want, terminal.session.saves)
+		}
 	}
 }
 
-func TestTUIControllerUsageClockRefreshesWhileRunning(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	results := make(chan providerUsageMessage, 1)
-	controller := newTestController(model)
-	controller.usageResults = results
-
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventUsageClock}); err != nil {
-		t.Fatal(err)
+func TestThinkingLevelCyclesSupportedLevels(t *testing.T) {
+	levels := agent.ThinkingLevelMap{agent.ThinkingOff: "", agent.ThinkingLow: "", agent.ThinkingHigh: ""}
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{
+		settings: session.Settings{ThinkingLevel: agent.ThinkingHigh},
+		info:     session.Info{Model: backend.ModelMetadata{ThinkingLevels: levels}},
+	})
+	for index, want := range []agent.ThinkingLevel{agent.ThinkingOff, agent.ThinkingLow, agent.ThinkingHigh} {
+		terminal.output.Reset()
+		terminal.press(keys.ShiftTab)
+		if level := terminal.session.Settings().ThinkingLevel; level != want || terminal.session.saves != index+1 {
+			t.Fatalf("thinking level = %q, want %q, saves = %d", level, want, terminal.session.saves)
+		}
+		if color := ansiColors(currentTheme.thinkingColor(want), terminalColor{}, false); !strings.Contains(terminal.output.String(), color) {
+			t.Fatalf("%s color is missing: %q", want, terminal.output.String())
+		}
 	}
-	if controller.usageLoading {
+}
+
+func TestThinkingLevelStaysWhenUpdateFails(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{thinkingErr: errors.New("update failed")})
+	terminal.press(keys.ShiftTab)
+	terminal.requireStatus("update failed")
+	if level := terminal.session.Settings().ThinkingLevel; level != agent.DefaultThinkingLevel {
+		t.Fatalf("thinking level = %q", level)
+	}
+}
+
+func TestSubagentStatusIsSanitized(t *testing.T) {
+	terminal := newTestTerminal(t, 120, 24, nil)
+	terminal.receive(session.Update{Kind: session.UpdateSubagents, Subagents: subagent.Status{
+		Active: []subagent.JobStatus{{ID: "subagent-1\nignored", Description: "inspect\nignored", State: subagent.StateRunning}},
+		PendingCompletions: []subagent.Completion{
+			{SubagentID: "subagent-2", Description: "finished", Status: subagent.StateComplete},
+			{SubagentID: "subagent-3", Description: "failed", Status: subagent.StateFailed},
+		},
+	}})
+	terminal.requireScreen("subagent-1 ignored", "inspect ignored", "subagent-2", "subagent-3")
+
+	terminal.receive(session.Update{Kind: session.UpdateSubagents})
+	if strings.Contains(terminal.screen(), "subagent-") {
+		t.Fatalf("screen = %s", terminal.screen())
+	}
+}
+
+func TestProviderUsageIsShown(t *testing.T) {
+	monthlyUsage, limitRemaining := 12.34, 87.66
+	terminal := newTestTerminal(t, 120, 24, nil)
+	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{MonthlyUsageUSD: &monthlyUsage, LimitRemainingUSD: &limitRemaining}})
+	terminal.requireStatus("$12.34")
+	terminal.requireStatus("$87.66")
+
+	terminal.useAccount(providerUsageMessage{err: errors.New("usage failed")})
+	terminal.requireStatus("$12.34")
+}
+
+func TestUsageRefreshesWhileRunning(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.tickUsageClock()
+	if terminal.controller.usageLoading {
 		t.Fatal("idle usage refresh was requested")
 	}
 
-	setRunning(model)
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventUsageClock}); err != nil {
-		t.Fatal(err)
+	terminal.startTurn()
+	terminal.tickUsageClock()
+	if !terminal.controller.usageLoading {
+		t.Fatal("usage refresh was not requested")
 	}
-	select {
-	case <-results:
-	case <-time.After(2 * time.Second):
-		t.Fatal("active usage refresh was not requested")
-	}
-	controller.usageLoads.Wait()
+	terminal.controller.usageLoads.Wait()
 }
 
-func TestTUIControllerEventDirtiness(t *testing.T) {
-	tests := []struct {
-		name      string
-		prepare   func(*tuiModel)
-		event     tuiEvent
-		wantDirty bool
+func TestClocksOnlyRedrawWhatMoves(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		prepare func(*testTerminal)
+		clock   func(*testTerminal)
+		redraws bool
 	}{
+		{name: "spinner while idle", clock: (*testTerminal).tickSpinner},
+		{name: "spinner while running", prepare: (*testTerminal).startTurn, clock: (*testTerminal).tickSpinner, redraws: true},
 		{
-			name:      "provider usage error still redraws",
-			event:     tuiEvent{kind: tuiEventProviderUsage, providerUsage: providerUsageMessage{err: errors.New("usage failed")}},
-			wantDirty: true,
-		},
-		{
-			name:      "stale file search is ignored",
-			event:     tuiEvent{kind: tuiEventFileSearch, fileSearch: testFileSearchResult(1, "ignored")},
-			wantDirty: false,
-		},
-		{
-			name:      "idle spinner is ignored",
-			event:     tuiEvent{kind: tuiEventSpinner},
-			wantDirty: false,
-		},
-		{
-			name: "active spinner redraws",
-			prepare: func(model *tuiModel) {
-				model.activity = activity{kind: activityThinking}
+			name: "spinner while waiting for permission",
+			prepare: func(terminal *testTerminal) {
+				terminal.startTurn()
+				terminal.requestNetwork("git push")
 			},
-			event:     tuiEvent{kind: tuiEventSpinner},
-			wantDirty: true,
+			clock: (*testTerminal).tickSpinner,
 		},
 		{
-			name: "running subagent spinner redraws",
-			prepare: func(model *tuiModel) {
-				model.subagentStatus = subagent.Status{Active: []subagent.JobStatus{{State: subagent.StateRunning}}}
+			name: "spinner with a running subagent",
+			prepare: func(terminal *testTerminal) {
+				terminal.receive(session.Update{Kind: session.UpdateSubagents, Subagents: subagent.Status{Active: []subagent.JobStatus{{State: subagent.StateRunning}}}})
 			},
-			event:     tuiEvent{kind: tuiEventSpinner},
-			wantDirty: true,
+			clock: (*testTerminal).tickSpinner, redraws: true,
 		},
 		{
-			name: "completed subagent spinner is ignored",
-			prepare: func(model *tuiModel) {
-				model.subagentStatus = subagent.Status{PendingCompletions: []subagent.Completion{{Status: subagent.StateComplete}}}
+			name: "spinner with a completed subagent",
+			prepare: func(terminal *testTerminal) {
+				terminal.receive(session.Update{Kind: session.UpdateSubagents, Subagents: subagent.Status{PendingCompletions: []subagent.Completion{{Status: subagent.StateComplete}}}})
 			},
-			event:     tuiEvent{kind: tuiEventSpinner},
-			wantDirty: false,
+			clock: (*testTerminal).tickSpinner,
 		},
+		{name: "usage clock without a reset", clock: (*testTerminal).tickUsageClock},
 		{
-			name:      "usage clock without reset is ignored",
-			event:     tuiEvent{kind: tuiEventUsageClock},
-			wantDirty: false,
-		},
-		{
-			name: "usage clock with reset redraws",
-			prepare: func(model *tuiModel) {
-				model.providerUsage.Windows = []backend.UsageWindow{{ResetsAt: time.Unix(1, 0)}}
+			name: "usage clock with a reset",
+			prepare: func(terminal *testTerminal) {
+				terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{Windows: []backend.UsageWindow{{ResetsAt: time.Unix(1, 0)}}}})
 			},
-			event:     tuiEvent{kind: tuiEventUsageClock},
-			wantDirty: true,
+			clock: (*testTerminal).tickUsageClock, redraws: true,
 		},
-	}
-
-	for _, test := range tests {
+	} {
 		t.Run(test.name, func(t *testing.T) {
-			model := newTestModel(80, 24, nil)
+			terminal := newTestTerminal(t, 80, 24, nil)
 			if test.prepare != nil {
-				test.prepare(model)
+				test.prepare(terminal)
 			}
-			controller := tuiController{model: model, renderer: &tuiRenderer{}, output: io.Discard}
-
-			exit, err := controller.transition(context.Background(), test.event)
-			if err != nil || exit || controller.dirty != test.wantDirty {
-				t.Fatalf("exit=%v error=%v dirty=%v, want %v", exit, err, controller.dirty, test.wantDirty)
+			test.clock(terminal)
+			if terminal.controller.dirty != test.redraws {
+				t.Fatalf("redraws = %t, want %t", terminal.controller.dirty, test.redraws)
 			}
 		})
 	}
 }
 
-func TestRenderFailureDoesNotCommitUnseenFrame(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	renderer := &tuiRenderer{}
-	dirty := true
-	if err := renderIfDirty(renderer, model, failingWriter{}, &dirty, false); !errors.Is(err, errOutput) {
+func TestStaleFileSearchDoesNotRedraw(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.output.Reset()
+	terminal.findFiles(filesearch.Result{ID: 1, Matches: testFileSearchMatches("ignored")})
+	if terminal.output.Len() != 0 {
+		t.Fatalf("output = %q", terminal.output.String())
+	}
+}
+
+func TestControlLRedrawsTheWholeScreen(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.output.Reset()
+	terminal.press(keys.CtrlL)
+	if !strings.Contains(terminal.output.String(), ansiClearScreen) {
+		t.Fatalf("output = %q", terminal.output.String())
+	}
+}
+
+func TestFailedRenderIsRetried(t *testing.T) {
+	model, _ := newTestModel(20, 8, nil)
+	controller := newTUIController(model, failingWriter{})
+	if err := controller.render(); !errors.Is(err, errOutput) {
 		t.Fatalf("render error = %v", err)
 	}
-	if renderer.frame.width != 0 || !dirty {
-		t.Fatalf("committed frame=%+v dirty=%v", renderer.frame, dirty)
-	}
-}
-
-func TestCleanRenderSkipsViewportPreparation(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	for range 10 {
-		model.appendEntry(session.EntryInfo, "line")
-	}
-	renderer := &tuiRenderer{}
-	dirty := false
-
-	if err := renderIfDirty(renderer, model, failingWriter{}, &dirty, false); err != nil {
-		t.Fatal(err)
-	}
-	if renderer.conversationVersion != 0 || len(renderer.conversationLines) != 0 || model.scrollTop != 0 {
-		t.Fatalf("renderer version=%d lines=%d scroll=%d", renderer.conversationVersion, len(renderer.conversationLines), model.scrollTop)
-	}
-}
-
-func TestMouseSelectionUsesCommittedFrame(t *testing.T) {
-	model := newTestModel(20, 10, nil)
-	model.appendEntry(session.EntryAssistant, "alpha")
-	renderer := &tuiRenderer{}
-	_ = renderModel(renderer, model)
-	committed := renderer.frame
-
-	model.session = newFakeSession()
-	model.entries = nil
-	model.appendEntry(session.EntryAssistant, "new unseen text")
-	reduceMouse(model, keys.Mouse{Kind: keys.MousePress, Column: 1, Row: 1}, committed)
-	action := reduceMouse(model, keys.Mouse{Kind: keys.MouseRelease, Column: 5, Row: 1}, committed)
-	if action.kind != tuiActionCopy || action.text != "alpha" || strings.Contains(action.text, "unseen") {
-		t.Fatalf("action = %+v", action)
-	}
-}
-
-func TestMouseWheelUsesCommittedConversationBounds(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	for range 8 {
-		model.appendEntry(session.EntryInfo, "visible line")
-	}
-	renderer := &tuiRenderer{}
-	_ = renderModel(renderer, model)
-	committedTop := renderer.frame.conversationTop
-	if committedTop < mouseWheelScrollLines {
-		t.Fatalf("committed top = %d", committedTop)
-	}
-	for range 8 {
-		model.appendEntry(session.EntryInfo, "unseen line")
-	}
-
-	reduceMouse(model, keys.Mouse{Kind: keys.MouseWheelUp}, renderer.frame)
-	if model.scrollTop != committedTop-mouseWheelScrollLines {
-		t.Fatalf("scroll top = %d, want %d", model.scrollTop, committedTop-mouseWheelScrollLines)
-	}
-}
-
-func TestTUIControllerQueuesAndDequeuesPrompts(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	controller := newTestController(model)
-
-	if err := model.insertInput("steer"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-		t.Fatal(err)
-	}
-	if queued := contentTexts(model.queued); !slices.Equal(queued, []string{"steer"}) || len(testSession(model).sent) != 0 {
-		t.Fatalf("queued=%q sent=%+v", queued, testSession(model).sent)
-	}
-
-	if err := model.insertInput("draft"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.AltUp}}); err != nil {
-		t.Fatal(err)
-	}
-	if len(testSession(model).queue) != 0 || len(model.queued) != 0 || model.inputText() != "steer\n\ndraft" {
-		t.Fatalf("session queue=%q model queue=%q input=%q", contentTexts(testSession(model).queue), contentTexts(model.queued), model.inputText())
-	}
-}
-
-func TestTUIControllerCancelRestoresQueuedPrompts(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	testSession(model).queue = [][]agent.ContentPart{testTextContent("accepted"), testTextContent("deferred")}
-	model.syncQueue()
-	if err := model.insertInput("draft"); err != nil {
-		t.Fatal(err)
-	}
-	controller := newTestController(model)
-
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Escape}}); err != nil {
-		t.Fatal(err)
-	}
-	if !testSession(model).interrupted || !model.interrupted || model.activity.kind != activityCanceling || len(model.queued) != 0 {
-		t.Fatalf("interrupted=%v/%v activity=%+v queued=%+v", testSession(model).interrupted, model.interrupted, model.activity, model.queued)
-	}
-	if model.inputText() != "accepted\n\ndeferred\n\ndraft" {
-		t.Fatalf("restored input = %q", model.inputText())
-	}
-}
-
-func TestTUIControllerRestoresQueuedPromptsAfterRunError(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	testSession(model).queue = [][]agent.ContentPart{testTextContent("retry this")}
-	model.syncQueue()
-	controller := newTestController(model)
-
-	failure := errors.New("failed")
-	if _, err := controller.transition(context.Background(), sessionEvent(testSession(model).settle(failure))); err != nil {
-		t.Fatal(err)
-	}
-	if model.inputText() != "retry this" || len(model.queued) != 0 || model.running || model.activity.kind != activityError {
-		t.Fatalf("input=%q queued=%+v running=%v activity=%+v", model.inputText(), model.queued, model.running, model.activity)
-	}
-}
-
-func TestTUIControllerTogglesFastMode(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{FastMode: true}}})
-	controller := newTestController(model)
-	for _, want := range []bool{true, false} {
-		if _, err := controller.applyAction(context.Background(), commandAction("/fast", "")); err != nil {
-			t.Fatal(err)
-		}
-		if fast := testSession(model).Settings().FastMode; fast != want {
-			t.Fatalf("fast mode = %v, want %v", fast, want)
-		}
-	}
-	if len(model.entries) != 2 || model.entries[0].Kind != session.EntryInfo || model.entries[1].Kind != session.EntryInfo {
-		t.Fatalf("blocks = %+v", model.entries)
-	}
-}
-
-func TestTUIControllerTogglesFastModeWhileRunning(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{FastMode: true}}})
-	setRunning(model)
-	onSave(model, func(session.Draft) error {
-		t.Fatal("draft saved while running")
-		return nil
-	})
-	controller := newTestController(model)
-	if _, err := controller.applyAction(context.Background(), commandAction("/fast", "")); err != nil {
-		t.Fatal(err)
-	}
-	if !testSession(model).Settings().FastMode || !model.running {
-		t.Fatalf("fast=%v running=%v", testSession(model).Settings().FastMode, model.running)
-	}
-}
-
-func TestTUIControllerAppliesThinkingLevelWhileRunning(t *testing.T) {
-	saveCalls := 0
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	model.activity = activity{kind: activityThinking}
-	onSave(model, func(session.Draft) error {
-		saveCalls++
-		return nil
-	})
-	controller := newTestController(model)
-	if _, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.ShiftTab}}); err != nil {
-		t.Fatal(err)
-	}
-	if level := testSession(model).Settings().ThinkingLevel; level != agent.ThinkingHigh || !model.running || model.activity.kind != activityThinking || saveCalls != 0 {
-		t.Fatalf("level=%q running=%v activity=%+v saves=%d", level, model.running, model.activity, saveCalls)
+	if controller.renderer.frame.width != 0 || !controller.dirty {
+		t.Fatalf("committed frame=%+v dirty=%t", controller.renderer.frame, controller.dirty)
 	}
 }

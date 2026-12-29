@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 	"github.com/eul-ai/eul/backend/protocol"
 )
 
@@ -36,23 +34,10 @@ func (provider *provider) Generate(ctx context.Context, request agent.Request, o
 	return client.Generate(ctx, request, observer)
 }
 
-func (provider *provider) ShouldCompact(request agent.Request, usage agent.Usage) bool {
-	client, err := provider.client(request.Model)
-	return err == nil && client.ShouldCompact(request, usage)
-}
-
 func (provider *provider) Compact(ctx context.Context, request agent.Request) (agent.CompactResponse, error) {
 	client, err := provider.client(request.Model)
 	if err != nil {
 		return agent.CompactResponse{}, err
 	}
 	return client.Compact(ctx, request)
-}
-
-func (*provider) RetryGeneration(err error, failedAttempts int) (time.Duration, bool) {
-	return backendhttp.RetryGeneration(err, failedAttempts)
-}
-
-func (*provider) ShouldCompactAfterError(_ agent.Request, err error) bool {
-	return backendhttp.IsContextLimit(err)
 }

@@ -24,13 +24,24 @@ func (models Models) WithDefaults(defaults Models) Models {
 }
 
 type ModelMetadata struct {
-	ContextWindow  int64
-	ThinkingLevels []agent.ThinkingLevel
+	ContextWindow int64
+	// ThinkingLevels maps each supported level to the effort the provider calls
+	// it, which is empty when the provider does not take one.
+	ThinkingLevels agent.ThinkingLevelMap
 	FastMode       bool
 }
 
 func (metadata ModelMetadata) ClampThinkingLevel(level agent.ThinkingLevel) agent.ThinkingLevel {
-	return agent.ClampThinkingLevel(level, metadata.ThinkingLevels)
+	return agent.ClampThinkingLevel(level, metadata.ThinkingLevels.SupportedLevels())
+}
+
+// Effort returns the provider's effort for the thinking level of a request.
+func (metadata ModelMetadata) Effort(request agent.Request) (string, error) {
+	effort, ok := metadata.ThinkingLevels[request.ThinkingLevel]
+	if !ok {
+		return "", fmt.Errorf("thinking level %q is not supported by model %q", request.ThinkingLevel, request.Model)
+	}
+	return effort, nil
 }
 
 type ModelNotSupportedError struct {

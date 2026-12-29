@@ -8,14 +8,13 @@ import (
 	"strings"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 	"github.com/eul-ai/eul/backend/protocol"
 )
 
 type completionChunk struct {
-	Choices []completionChoice    `json:"choices"`
-	Usage   *completionUsage      `json:"usage"`
-	Error   *backendhttp.APIError `json:"error"`
+	Choices []completionChoice `json:"choices"`
+	Usage   *completionUsage   `json:"usage"`
+	Error   *protocol.APIError `json:"error"`
 }
 
 type completionChoice struct {
@@ -46,7 +45,7 @@ type completionUsage struct {
 }
 
 type streamDecoder struct {
-	observer                  backendhttp.Observer
+	observer                  protocol.Observer
 	text                      strings.Builder
 	reasoning                 strings.Builder
 	toolCalls                 toolCallAccumulator
@@ -57,16 +56,16 @@ type streamDecoder struct {
 
 func readCompletionSSE(reader io.Reader, observer agent.StreamObserver, serializeReasoningContent bool) (protocol.Result, error) {
 	decoder := streamDecoder{
-		observer:                  backendhttp.NewObserver(observer),
+		observer:                  protocol.NewObserver(observer),
 		toolCalls:                 newToolCallAccumulator(),
 		serializeReasoningContent: serializeReasoningContent,
 	}
-	done, err := backendhttp.ReadSSE(reader, decoder.handleData)
+	done, err := protocol.ReadSSE(reader, decoder.handleData)
 	if err != nil {
 		return protocol.Result{}, fmt.Errorf("read Chat Completions SSE: %w", err)
 	}
 	if !done && decoder.finishReason == "" {
-		return protocol.Result{}, backendhttp.ErrIncompleteStream
+		return protocol.Result{}, protocol.ErrIncompleteStream
 	}
 	return decoder.finish()
 }
@@ -81,7 +80,7 @@ func (decoder *streamDecoder) handleData(data []byte) (bool, error) {
 		return false, fmt.Errorf("decode Chat Completions SSE event: %w", err)
 	}
 	if chunk.Error != nil {
-		return false, backendhttp.NewFailureError("chat completions SSE error", *chunk.Error)
+		return false, protocol.StreamError("chat completions SSE error", *chunk.Error)
 	}
 	if chunk.Usage != nil {
 		decoder.usage = chunk.Usage
@@ -122,23 +121,23 @@ func (decoder *streamDecoder) consumeDelta(delta completionDelta) error {
 
 	for _, deltaCall := range delta.ToolCalls {
 		call := decoder.toolCalls.apply(deltaCall)
-		if err := decoder.deliverToolCall(call, false); err != nil {
+		if err := decoder.deliverToolCall(call); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (decoder *streamDecoder) deliverToolCall(call streamedToolCall, complete bool) error {
+func (decoder *streamDecoder) deliverToolCall(call streamedToolCall) error {
 	if call.id == "" || call.name == "" {
 		return nil
 	}
-	return decoder.observer.ToolCall(call.id, call.name, call.arguments, complete)
+	return decoder.observer.ToolCall(call.id, call.name, call.arguments)
 }
 
 func (decoder *streamDecoder) finish() (protocol.Result, error) {
 	if decoder.finishReason == "" {
-		return protocol.Result{}, backendhttp.ErrIncompleteStream
+		return protocol.Result{}, protocol.ErrIncompleteStream
 	}
 	switch decoder.finishReason {
 	case "stop", "tool_calls", "content_filter":
@@ -155,9 +154,6 @@ func (decoder *streamDecoder) finish() (protocol.Result, error) {
 	calls := make([]agent.ToolCall, 0, len(finalizedCalls))
 	wireCalls := make([]toolCall, 0, len(finalizedCalls))
 	for _, finalized := range finalizedCalls {
-		if err := decoder.deliverToolCall(finalized.streamed, true); err != nil {
-			return protocol.Result{}, err
-		}
 		calls = append(calls, finalized.call)
 		wireCalls = append(wireCalls, finalized.wire)
 	}

@@ -8,7 +8,7 @@ import (
 
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/backend/codex/oauth"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/httpclient"
 )
 
 const usageHTTPTimeout = 30 * time.Second
@@ -33,8 +33,8 @@ func loadUsage(ctx context.Context, manager *oauth.Manager, httpClient *http.Cli
 	}
 
 	var response usageResponse
-	httpClient = backendhttp.CloneNoRedirects(httpClient, usageHTTPTimeout)
-	if err := backendhttp.GetJSON(ctx, httpClient, baseURL+"/wham/usage", func(request *http.Request) {
+	httpClient = httpclient.CloneNoRedirects(httpClient, usageHTTPTimeout)
+	if err := httpclient.GetJSON(ctx, httpClient, baseURL+"/wham/usage", func(request *http.Request) {
 		setCredentialHeaders(request, credential)
 	}, &response); err != nil {
 		return backend.AccountUsage{}, fmt.Errorf("openai: load usage: %w", err)

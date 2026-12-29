@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/eul-ai/eul/atomicfile"
 )
 
 type credentialStore struct {
@@ -42,30 +44,11 @@ func (store *credentialStore) write(credential credentials) error {
 	}
 	encoded = append(encoded, '\n')
 
-	directory := filepath.Dir(store.path)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(store.path), 0o700); err != nil {
 		return fmt.Errorf("oauth: create credential directory: %w", err)
 	}
-	temporary, err := os.CreateTemp(directory, ".auth-*")
-	if err != nil {
-		return fmt.Errorf("oauth: create credential temporary file: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-
-	if _, err := temporary.Write(encoded); err != nil {
-		temporary.Close()
-		return fmt.Errorf("oauth: write credential temporary file: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		return fmt.Errorf("oauth: sync credential temporary file: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("oauth: close credential temporary file: %w", err)
-	}
-	if err := os.Rename(temporaryPath, store.path); err != nil {
-		return fmt.Errorf("oauth: replace credential file: %w", err)
+	if err := atomicfile.Write(store.path, encoded, 0o600); err != nil {
+		return fmt.Errorf("oauth: write credential file: %w", err)
 	}
 	return nil
 }

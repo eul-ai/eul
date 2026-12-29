@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/clip"
 )
 
 const (
@@ -28,16 +28,15 @@ var (
 type Manager struct {
 	run func(context.Context, Task, func(agent.Usage)) (string, error)
 
-	ctx           context.Context
-	cancel        context.CancelCauseFunc
-	mu            sync.Mutex
-	active        []*job
-	inbox         []Completion
-	nextID        uint64
-	nextMessageID uint64
-	closed        bool
-	workers       sync.WaitGroup
-	changes       chan struct{}
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	mu      sync.Mutex
+	active  []*job
+	inbox   []Completion
+	nextID  uint64
+	closed  bool
+	workers sync.WaitGroup
+	changes chan struct{}
 }
 
 type job struct {
@@ -64,7 +63,7 @@ func (job *job) status() JobStatus {
 
 func NewManager(run func(ctx context.Context, task Task, progress func(agent.Usage)) (string, error), checkpoint Checkpoint) *Manager {
 	ctx, cancel := context.WithCancelCause(context.Background())
-	manager := &Manager{
+	return &Manager{
 		run:     run,
 		ctx:     ctx,
 		cancel:  cancel,
@@ -72,10 +71,6 @@ func NewManager(run func(ctx context.Context, task Task, progress func(agent.Usa
 		inbox:   checkpoint.Completions,
 		nextID:  checkpoint.NextID,
 	}
-	if count := len(manager.inbox); count > 0 {
-		manager.nextMessageID = manager.inbox[count-1].MessageID
-	}
-	return manager
 }
 
 // Changes returns a channel that is closed at the next state change. Call it
@@ -163,9 +158,7 @@ func (m *Manager) runJob(job *job) {
 
 	index := slices.Index(m.active, job)
 	m.active = slices.Delete(m.active, index, index+1)
-	m.nextMessageID++
 	completion := Completion{
-		MessageID:   m.nextMessageID,
 		SubagentID:  job.id,
 		Description: job.task.Description,
 		Status:      completionState(runErr),
@@ -235,11 +228,7 @@ func truncateUTF8Lines(text string, maxBytes, maxLines int) string {
 	if maxBytes <= len(marker) {
 		return marker[:maxBytes]
 	}
-	end = min(end, maxBytes-len(marker))
-	for end > 0 && end < len(text) && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	return strings.TrimSpace(text[:end]) + marker
+	return strings.TrimSpace(clip.Prefix(text, min(end, maxBytes-len(marker)))) + marker
 }
 
 func lineEnd(text string, maxLines int) int {
@@ -290,12 +279,12 @@ func (m *Manager) Cancel(ids []string) ([]string, error) {
 	return canceled, nil
 }
 
-func (m *Manager) Wait(ctx context.Context) (WaitOutcome, error) {
+// Wait returns when a completion is available or steered is closed.
+func (m *Manager) Wait(ctx context.Context, steered <-chan struct{}) (WaitOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 
-	steering := agent.SteeringSignal(ctx)
 	for {
 		m.mu.Lock()
 		switch {
@@ -322,7 +311,7 @@ func (m *Manager) Wait(ctx context.Context) (WaitOutcome, error) {
 				default:
 					return 0, ctx.Err()
 				}
-			case <-steering:
+			case <-steered:
 				return WaitSteering, nil
 			case <-changes:
 			}
@@ -336,22 +325,22 @@ func (m *Manager) Snapshot() Status {
 	return m.statusLocked()
 }
 
-func (m *Manager) AcknowledgeCompletions(messageIDs []uint64) error {
-	if len(messageIDs) == 0 {
+func (m *Manager) AcknowledgeCompletions(subagentIDs []string) error {
+	if len(subagentIDs) == 0 {
 		return nil
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.inbox) < len(messageIDs) {
-		return errors.New("subagent inbox acknowledgement exceeds pending messages")
+	if len(m.inbox) < len(subagentIDs) {
+		return errors.New("subagent inbox acknowledgement exceeds pending completions")
 	}
-	for index, id := range messageIDs {
-		if m.inbox[index].MessageID != id {
+	for index, id := range subagentIDs {
+		if m.inbox[index].SubagentID != id {
 			return errors.New("subagent inbox acknowledgement does not match pending prefix")
 		}
 	}
-	m.inbox = append([]Completion(nil), m.inbox[len(messageIDs):]...)
+	m.inbox = append([]Completion(nil), m.inbox[len(subagentIDs):]...)
 	m.publishLocked()
 	return nil
 }

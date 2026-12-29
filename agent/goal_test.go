@@ -34,7 +34,7 @@ func TestEngineContinuesActiveGoalBeforeSettling(t *testing.T) {
 	}
 
 	var events []Event
-	result, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	})
@@ -75,14 +75,14 @@ func TestEngineGivesSteeringPriorityOverGoal(t *testing.T) {
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
 			events = append(events, event)
 			return nil
 		})
 		done <- err
 	}()
 	<-started
-	if !engine.Steer(textParts("user redirect")) {
+	if !engine.Steer(TextContent("user redirect")) {
 		t.Fatal("engine rejected steering")
 	}
 	close(release)
@@ -130,14 +130,14 @@ func TestEngineDrainsSteeringBeforeGoalContinuation(t *testing.T) {
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
 			events = append(events, event)
 			return nil
 		})
 		done <- err
 	}()
 	<-started
-	if !engine.Steer(textParts("steer one")) || !engine.Steer(textParts("steer two")) {
+	if !engine.Steer(TextContent("steer one")) || !engine.Steer(TextContent("steer two")) {
 		t.Fatal("engine rejected steering")
 	}
 	close(release)
@@ -183,7 +183,7 @@ func TestEngineDoesNotInjectGoalAfterToolBatch(t *testing.T) {
 	}
 
 	var events []Event
-	if _, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+	if _, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	}); err != nil {
@@ -231,7 +231,7 @@ func TestEngineClearGoalDuringToolBatchFinishesResultsAndStopsContinuation(t *te
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
 			events = append(events, event)
 			return nil
 		})
@@ -277,7 +277,7 @@ func TestEngineCompletionToolStopsGoalContinuation(t *testing.T) {
 	}
 
 	var events []Event
-	result, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	})
@@ -312,7 +312,7 @@ func TestEngineRollsBackGoalInputWhenEventFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := engine.Run(context.Background(), textParts("first"), func(event Event) error {
+	_, err := engine.Run(context.Background(), TextContent("first"), func(event Event) error {
 		if event.Kind == EventGoalContinuation {
 			return sinkErr
 		}
@@ -321,7 +321,7 @@ func TestEngineRollsBackGoalInputWhenEventFails(t *testing.T) {
 	if !errors.Is(err, sinkErr) {
 		t.Fatalf("first run error = %v", err)
 	}
-	result, err := engine.Run(context.Background(), textParts("recover"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("recover"), discardEvents)
 	if err != nil || result.Text != "recovered" {
 		t.Fatalf("recovery result=%+v error=%v", result, err)
 	}
@@ -346,7 +346,7 @@ func TestEngineClearGoalDuringGenerationPreventsContinuation(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("start"), discardEvents)
+		_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
 		done <- err
 	}()
 	<-started
@@ -407,7 +407,7 @@ func TestEngineToolLifecycleFailureRetainsGoalWithoutContinuing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+	_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
 		if event.Kind == EventToolExecute {
 			return sinkErr
 		}
@@ -433,7 +433,7 @@ func TestEngineFailureRetainsGoal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := engine.Run(context.Background(), textParts("start"), discardEvents); !errors.Is(err, failure) {
+	if _, err := engine.Run(context.Background(), TextContent("start"), discardEvents); !errors.Is(err, failure) {
 		t.Fatalf("run error = %v", err)
 	}
 	state, ok := goal.State()
@@ -458,7 +458,7 @@ func TestEngineCancellationRetainsGoal(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(ctx, textParts("start"), discardEvents)
+		_, err := engine.Run(ctx, TextContent("start"), discardEvents)
 		done <- err
 	}()
 	<-started

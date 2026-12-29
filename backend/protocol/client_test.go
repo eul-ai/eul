@@ -11,7 +11,7 @@ func TestNewCopiesInjectedClientBeforeApplyingPolicy(t *testing.T) {
 	transport := http.DefaultTransport
 	injected := &http.Client{Transport: transport, CheckRedirect: redirect}
 
-	owned := New(Options{Endpoint: "https://example.com/responses", HTTPClient: injected}).config.HTTPClient
+	owned := New(Options{Endpoint: "https://example.com/responses", HTTPClient: injected}).httpClient
 	if owned == injected || owned.Transport != transport || owned.Timeout != 0 {
 		t.Fatalf("owned client=%p injected=%p transport=%T timeout=%s", owned, injected, owned.Transport, owned.Timeout)
 	}

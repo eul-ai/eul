@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/clip"
 )
 
 const (
@@ -77,7 +78,7 @@ func writePreview(content string) ([]string, bool) {
 		if available <= 0 {
 			break
 		}
-		bounded := prefixBytes(line, available)
+		bounded := clip.Prefix(line, available)
 		lines = append(lines, bounded)
 		usedBytes += separatorBytes + len(bounded)
 		if len(bounded) < len(line) {
@@ -111,7 +112,7 @@ func writePreviewByteMarker(total int) string {
 	return fmt.Sprintf("… (preview truncated, %d total %s)", total, unit)
 }
 
-func (w workspace) write(ctx context.Context, args writeArguments, _ agent.ToolUpdateSink) (agent.ToolResult, error) {
+func (w workspace) write(ctx context.Context, args writeArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 	if args.Content == nil {
 		return agent.ToolResult{}, errors.New("content is required and must be a string")
 	}

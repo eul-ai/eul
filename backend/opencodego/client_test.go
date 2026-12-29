@@ -86,7 +86,7 @@ func TestProviderRoutesProtocols(t *testing.T) {
 		response, err := client.Generate(context.Background(), agent.Request{
 			SessionID:     "session-id",
 			Model:         modelID,
-			ThinkingLevel: models[modelID].thinking.levels[0],
+			ThinkingLevel: models[modelID].ThinkingLevels.SupportedLevels()[0],
 			Inputs:        []agent.Input{agent.NewTextInput("hello")},
 		}, agent.StreamObserver{})
 		if err != nil {
@@ -98,19 +98,6 @@ func TestProviderRoutesProtocols(t *testing.T) {
 	}
 	if requests != len(expected) {
 		t.Fatalf("requests = %d, want %d", requests, len(expected))
-	}
-}
-
-func TestProviderCompactionRequiresState(t *testing.T) {
-	client := newProvider("secret", "https://example.test/zen/go/v1", &http.Client{}, testModelInfos(t))
-	request := agent.Request{Model: "grok-4.5", ThinkingLevel: agent.ThinkingMedium}
-	usage := agent.Usage{TotalTokens: 900_000}
-	if client.ShouldCompact(request, usage) {
-		t.Fatal("request without state triggered compaction")
-	}
-	request.State = []byte(`{"version":1,"items":[]}`)
-	if !client.ShouldCompact(request, usage) {
-		t.Fatal("request at context threshold did not trigger compaction")
 	}
 }
 
@@ -184,7 +171,7 @@ func TestOpenCodeRequestOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	qwenInfo := models["qwen3.8-max"]
-	if qwenMax.MaxTokens != qwenInfo.maxOutputTokens || qwenMax.Thinking == nil || qwenMax.Thinking.Type != "enabled" || qwenMax.Thinking.BudgetTokens != qwenInfo.thinking.maxBudgetTokens || qwenMax.MaxTokens-qwenMax.Thinking.BudgetTokens < maxThinkingOutputHeadroom {
+	if qwenMax.MaxTokens != qwenInfo.maxOutputTokens || qwenMax.Thinking == nil || qwenMax.Thinking.Type != "enabled" || qwenMax.Thinking.BudgetTokens != qwenInfo.maxBudgetTokens || qwenMax.MaxTokens-qwenMax.Thinking.BudgetTokens < maxThinkingOutputHeadroom {
 		t.Fatalf("Qwen max options = %+v", qwenMax)
 	}
 }
@@ -231,7 +218,7 @@ func TestProviderSemanticCompactionUsesMaxThinkingBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := models["qwen3.8-max"]
-	if len(compacted.State) == 0 || received.MaxTokens != info.maxOutputTokens || received.Thinking.Type != "enabled" || received.Thinking.BudgetTokens != info.thinking.maxBudgetTokens {
+	if len(compacted.State) == 0 || received.MaxTokens != info.maxOutputTokens || received.Thinking.Type != "enabled" || received.Thinking.BudgetTokens != info.maxBudgetTokens {
 		t.Fatalf("compacted=%+v request=%+v", compacted, received)
 	}
 }
@@ -241,7 +228,7 @@ func TestModelMetadataMatchesRuntimeModels(t *testing.T) {
 	catalog := metadata(models)
 	for model, info := range models {
 		metadata := catalog[model]
-		if metadata.ContextWindow != info.contextWindow || !slices.Equal(metadata.ThinkingLevels, info.thinking.levels) {
+		if metadata.ContextWindow != info.ContextWindow || !slices.Equal(metadata.ThinkingLevels.SupportedLevels(), info.ThinkingLevels.SupportedLevels()) {
 			t.Fatalf("metadata for %q = %+v, model info = %+v", model, metadata, info)
 		}
 	}

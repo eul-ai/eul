@@ -97,7 +97,7 @@ func TestBuildCreateRequestRejectsInvalidInputKinds(t *testing.T) {
 func TestEncodeInputContentInOrder(t *testing.T) {
 	items, err := Codec{}.encodeInputs([]agent.Input{{
 		Kind: agent.InputUser,
-		Content: []agent.ContentPart{
+		Content: agent.Content{
 			{Kind: agent.ContentPartText, Text: "before"},
 			{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("one")}},
 			{Kind: agent.ContentPartText, Text: "after"},
@@ -127,7 +127,7 @@ func TestEncodeInputContentInOrder(t *testing.T) {
 }
 
 func TestOrderedInputContentSurvivesContinuationState(t *testing.T) {
-	parts := []agent.ContentPart{
+	parts := agent.Content{
 		{Kind: agent.ContentPartText, Text: "before"},
 		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("one")}},
 		{Kind: agent.ContentPartText, Text: "after"},
@@ -163,7 +163,7 @@ func TestEncodeTextAndImageOnlyContent(t *testing.T) {
 
 	image, err := Codec{}.encodeInputs([]agent.Input{{
 		Kind: agent.InputUser,
-		Content: []agent.ContentPart{{
+		Content: agent.Content{{
 			Kind:  agent.ContentPartImage,
 			Image: &agent.Image{MediaType: "image/png", Data: []byte("png")},
 		}},

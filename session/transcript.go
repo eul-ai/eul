@@ -3,10 +3,9 @@ package session
 import (
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/clip"
 )
 
 const (
@@ -32,7 +31,7 @@ const (
 type Entry struct {
 	Kind       EntryKind              `json:"kind"`
 	Text       string                 `json:"text,omitempty"`
-	Content    []agent.ContentPart    `json:"content,omitempty"`
+	Content    agent.Content          `json:"content,omitempty"`
 	ToolCallID string                 `json:"tool_call_id,omitempty"`
 	ToolName   string                 `json:"tool_name,omitempty"`
 	Tool       agent.ToolPresentation `json:"tool,omitzero"`
@@ -108,13 +107,13 @@ func (t *Transcript) Append(kind EntryKind, text string) {
 	t.entries = append(t.entries, Entry{Kind: kind, Text: text})
 }
 
-func (t *Transcript) AppendUser(content []agent.ContentPart) {
+func (t *Transcript) AppendUser(content agent.Content) {
 	t.stream.Reset()
-	parts := make([]agent.ContentPart, len(content))
+	parts := make(agent.Content, len(content))
 	for index, part := range content {
 		parts[index] = agent.ContentPart{Kind: part.Kind, Text: part.Text}
 	}
-	t.entries = append(t.entries, Entry{Kind: EntryUser, Text: contentText(parts), Content: parts})
+	t.entries = append(t.entries, Entry{Kind: EntryUser, Text: parts.Text(), Content: parts})
 }
 
 func (t *Transcript) FinishTurn(interrupted bool, err error) {
@@ -132,7 +131,7 @@ func (t *Transcript) FinishTurn(interrupted bool, err error) {
 		t.Append(EntryInfo, "Interrupted")
 	case err != nil:
 		t.finishPendingTools("failed")
-		t.Append(EntryError, singleLine(err.Error(), maxErrorBytes))
+		t.Append(EntryError, clip.SingleLine(err.Error(), maxErrorBytes))
 		if executedTool {
 			t.Append(EntryInfo, "Tool turn interrupted; tool side effects may remain")
 		}
@@ -224,14 +223,14 @@ func description(entries []Entry) string {
 			continue
 		}
 		prompt := strings.TrimSpace(entry.Text)
-		if prompt == "" && hasImage(entry.Content) {
+		if prompt == "" && entry.Content.HasImage() {
 			return "Image attachment"
 		}
 		if prompt == "" {
 			continue
 		}
 		line, _, _ := strings.Cut(prompt, "\n")
-		return singleLine(strings.TrimSpace(line), maxDescriptionBytes)
+		return clip.SingleLine(strings.TrimSpace(line), maxDescriptionBytes)
 	}
 	return ""
 }
@@ -248,35 +247,4 @@ func toolResultOutcome(result agent.ToolResult, presentation agent.ToolPresentat
 		return "error"
 	}
 	return "error: " + detail
-}
-
-func contentText(content []agent.ContentPart) string {
-	var text strings.Builder
-	for _, part := range content {
-		if part.Kind == agent.ContentPartText {
-			text.WriteString(part.Text)
-		}
-	}
-	return text.String()
-}
-
-func hasImage(content []agent.ContentPart) bool {
-	return slices.ContainsFunc(content, func(part agent.ContentPart) bool {
-		return part.Kind == agent.ContentPartImage
-	})
-}
-
-func singleLine(value string, maximum int) string {
-	value = strings.Join(strings.FieldsFunc(value, func(character rune) bool {
-		return unicode.IsSpace(character) || unicode.IsControl(character)
-	}), " ")
-
-	if len(value) <= maximum {
-		return value
-	}
-	end := maximum - 3
-	for end > 0 && !utf8.RuneStart(value[end]) {
-		end--
-	}
-	return value[:end] + "..."
 }

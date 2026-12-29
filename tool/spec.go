@@ -14,7 +14,7 @@ import (
 type spec[A any] struct {
 	definition agent.ToolDefinition
 	present    func(A) agent.ToolPresentation
-	run        func(context.Context, A, agent.ToolUpdateSink) (agent.ToolResult, error)
+	run        func(context.Context, A, agent.ToolRun) (agent.ToolResult, error)
 }
 
 func (s spec[A]) Definition() agent.ToolDefinition {
@@ -31,17 +31,17 @@ func (s spec[A]) Presentation(rawArguments string) agent.ToolPresentation {
 	return s.present(args)
 }
 
-func (s spec[A]) Execute(ctx context.Context, arguments json.RawMessage, updates agent.ToolUpdateSink) (agent.ToolResult, error) {
+func (s spec[A]) Execute(ctx context.Context, run agent.ToolRun) (agent.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return agent.ToolResult{}, err
 	}
 
-	args, err := decodeArguments[A](arguments)
+	args, err := decodeArguments[A](run.Arguments)
 	if err != nil {
 		return errorResult(s.definition.Name, err), nil
 	}
 
-	result, err := s.run(ctx, args, updates)
+	result, err := s.run(ctx, args, run)
 	switch {
 	case err == nil:
 		return result, nil

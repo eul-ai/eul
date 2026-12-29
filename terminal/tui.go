@@ -106,12 +106,8 @@ func wrapRestoreError(err error) error {
 }
 
 func (runner *Runner) run(ctx context.Context, options Options, width, height int) (RunOutcome, error) {
-	model := newTUIModel(width, height, options.Session)
 	fileSearch := filesearch.New(options.Session.Settings().WorkingDirectory)
 	defer fileSearch.Close()
-	fileSearchResults := fileSearch.Results()
-	clipboardImages := make(chan tuiEvent, maxAttachedImages)
-	usageResults := make(chan providerUsageMessage, 1)
 
 	resizes, stopResizes := watchResize()
 	defer stopResizes()
@@ -126,30 +122,21 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 	usageTicker := time.NewTicker(time.Minute)
 	defer usageTicker.Stop()
 
-	controller := newTUIController(controllerOptions{
-		model:           model,
-		output:          runner.output,
-		outputFD:        runner.outputFD,
-		stopped:         runner.stopped,
-		fileSearch:      fileSearch,
-		usageResults:    usageResults,
-		clipboardImages: clipboardImages,
-	})
-	defer controller.cancelClipboardRequests()
+	controller := newTUIController(newTUIModel(width, height, options.Session, fileSearch), runner.output)
 	defer controller.usageLoads.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	controller.requestUsage(ctx)
-	if _, err := controller.transition(ctx, tuiEvent{kind: tuiEventRender}); err != nil {
+	if err := controller.render(); err != nil {
 		return RunOutcome{}, err
 	}
 	if prompt := options.Session.Info().Prompt; prompt != "" {
-		done, err := submitInitialPrompt(ctx, controller, model, prompt)
+		exit, err := submitInitialPrompt(ctx, controller, prompt)
 		if err != nil {
 			return RunOutcome{}, err
 		}
-		if done {
+		if exit {
 			return controller.outcome, nil
 		}
 	}
@@ -158,45 +145,46 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 	updates := options.Session.Updates()
 	parentDone := ctx.Done()
 	for {
-		var event tuiEvent
+		var exit bool
+		var err error
 		select {
 		case <-parentDone:
 			parentDone = nil
-			event = tuiEvent{kind: tuiEventParentCanceled, err: ctx.Err()}
+			exit, err = controller.handleParentCanceled(ctx.Err())
 		case _, ok := <-interrupts:
 			if !ok {
 				interrupts = nil
 				continue
 			}
-			event = tuiEvent{kind: tuiEventInterrupt}
+			err = controller.interrupt()
 		case <-resizes:
-			event = tuiEvent{kind: tuiEventResize}
+			err = runner.resize(controller)
 		case key := <-runner.keys:
-			event = tuiEvent{kind: tuiEventKey, key: key}
+			exit, err = controller.handleKey(ctx, key)
 		case update := <-updates:
-			event = tuiEvent{kind: tuiEventSession, update: update}
-		case message := <-usageResults:
-			event = tuiEvent{kind: tuiEventProviderUsage, providerUsage: message}
-		case event = <-clipboardImages:
-		case result := <-fileSearchResults:
-			event = tuiEvent{kind: tuiEventFileSearch, fileSearch: result}
+			exit, err = controller.handleUpdate(ctx, update)
+		case message := <-controller.usageResults:
+			controller.handleProviderUsage(message)
+		case image := <-controller.clipboardImages:
+			controller.handleClipboardImage(image)
+		case result := <-fileSearch.Results():
+			controller.handleFileSearch(result)
 		case <-spinnerTicker.C:
-			event = tuiEvent{kind: tuiEventSpinner}
+			controller.handleSpinner()
 		case <-usageTicker.C:
-			event = tuiEvent{kind: tuiEventUsageClock}
+			controller.handleUsageClock(ctx)
 		case <-renderClock:
 			renderClock = nil
-			event = tuiEvent{kind: tuiEventRender}
+			err = controller.render()
 		}
 
-		done, err := controller.transition(ctx, event)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return RunOutcome{}, ctxErr
 			}
 			return RunOutcome{}, err
 		}
-		if done {
+		if exit {
 			return controller.outcome, nil
 		}
 		if controller.dirty && renderClock == nil {
@@ -206,27 +194,20 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 	}
 }
 
-// submitInitialPrompt sends the prompt the session was started with as its first
-// message, exactly as if it had been typed and entered.
-func submitInitialPrompt(ctx context.Context, controller *tuiController, model *tuiModel, prompt string) (bool, error) {
-	if err := model.insertInput(prompt); err != nil {
-		return false, err
+func (runner *Runner) resize(controller *tuiController) error {
+	width, height, err := terminalSize(runner.outputFD)
+	if err != nil {
+		return fmt.Errorf("terminal: get size: %w", err)
 	}
-	return controller.transition(ctx, tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}})
+	controller.resize(width, height)
+	return nil
 }
 
-func renderIfDirty(renderer *tuiRenderer, model *tuiModel, output io.Writer, dirty *bool, forceRedraw bool) error {
-	if !*dirty {
-		return nil
+// submitInitialPrompt sends the prompt the session was started with as its first
+// message, exactly as if it had been typed and entered.
+func submitInitialPrompt(ctx context.Context, controller *tuiController, prompt string) (bool, error) {
+	if _, err := controller.model.editor.insertText(prompt); err != nil {
+		return false, err
 	}
-
-	outputFrame, next := renderer.renderPending(model, forceRedraw)
-	if outputFrame != "" {
-		if err := writeOutput(output, "%s", outputFrame); err != nil {
-			return err
-		}
-	}
-	renderer.commit(next)
-	*dirty = false
-	return nil
+	return controller.handleKey(ctx, keys.Event{Code: keys.Enter})
 }

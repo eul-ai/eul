@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 	"github.com/eul-ai/eul/backend/protocol"
 )
 
@@ -281,8 +280,7 @@ func TestClientCancellationTimeoutSinkAndRedirect(t *testing.T) {
 		}))
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		var responseErr *backendhttp.APIResponseError
-		if !errors.As(err, &responseErr) || responseErr.StatusCode() != http.StatusTemporaryRedirect || destinationCalls.Load() != 0 {
+		if err == nil || !strings.Contains(err.Error(), "307") || destinationCalls.Load() != 0 {
 			t.Fatalf("Generate() error = %v, destination calls = %d", err, destinationCalls.Load())
 		}
 	})
@@ -317,7 +315,6 @@ func newTestClient(t *testing.T, token string, overrides Options) *protocol.Clie
 		overrides.PrepareRequest = testPrepareRequest(token)
 	}
 	overrides.Codec = testCodec()
-	overrides.ContextWindow = func(string) int64 { return 0 }
 	return protocol.New(overrides)
 }
 

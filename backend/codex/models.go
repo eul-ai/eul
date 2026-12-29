@@ -1,8 +1,6 @@
 package codex
 
 import (
-	"fmt"
-
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/backend/protocol/responses"
@@ -14,12 +12,6 @@ const (
 	modelMain     = "gpt-5.6-sol"
 )
 
-type model struct {
-	contextWindow int64
-	efforts       agent.ThinkingLevelMap
-	fastMode      bool
-}
-
 var efforts = agent.ThinkingLevelMap{
 	agent.ThinkingOff:    "none",
 	agent.ThinkingLow:    "low",
@@ -29,32 +21,20 @@ var efforts = agent.ThinkingLevelMap{
 	agent.ThinkingMax:    "max",
 }
 
-var models = map[string]model{
-	modelFast:     {contextWindow: 272_000, efforts: efforts, fastMode: true},
-	modelBalanced: {contextWindow: 272_000, efforts: efforts, fastMode: true},
-	modelMain:     {contextWindow: 272_000, efforts: efforts, fastMode: true},
+var models = map[string]backend.ModelMetadata{
+	modelFast:     {ContextWindow: 272_000, ThinkingLevels: efforts, FastMode: true},
+	modelBalanced: {ContextWindow: 272_000, ThinkingLevels: efforts, FastMode: true},
+	modelMain:     {ContextWindow: 272_000, ThinkingLevels: efforts, FastMode: true},
 }
 
-func catalog() map[string]backend.ModelMetadata {
-	catalog := make(map[string]backend.ModelMetadata, len(models))
-	for name, model := range models {
-		catalog[name] = backend.ModelMetadata{
-			ContextWindow:  model.contextWindow,
-			ThinkingLevels: model.efforts.SupportedLevels(),
-			FastMode:       model.fastMode,
-		}
-	}
-	return catalog
-}
-
-func reasoningFor(model string, level agent.ThinkingLevel) (*responses.Reasoning, error) {
-	effort, ok := models[model].efforts[level]
-	if !ok {
-		return nil, fmt.Errorf("thinking level %q is not supported by model %q", level, model)
+func reasoningFor(request agent.Request) (*responses.Reasoning, error) {
+	effort, err := models[request.Model].Effort(request)
+	if err != nil {
+		return nil, err
 	}
 
 	reasoning := &responses.Reasoning{Effort: effort}
-	if level != agent.ThinkingOff {
+	if request.ThinkingLevel != agent.ThinkingOff {
 		reasoning.Summary = "auto"
 	}
 	return reasoning, nil

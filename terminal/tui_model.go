@@ -1,29 +1,16 @@
 package terminal
 
 import (
-	"fmt"
+	"context"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/clip"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/subagent"
-	"github.com/eul-ai/eul/terminal/text"
 )
-
-const (
-	maxAttachedImages           = 10
-	maxAttachedImagesTotalBytes = 10 * 1024 * 1024
-)
-
-var (
-	errTooManyImages  = fmt.Errorf("a prompt can include at most %d images", maxAttachedImages)
-	errImagesTooLarge = fmt.Errorf("attached images exceed %d MiB", maxAttachedImagesTotalBytes/(1024*1024))
-)
-
-const imageAttachmentLabel = "[image attached]"
 
 type activityKind uint8
 
@@ -52,108 +39,25 @@ func (a activity) animated() bool {
 	}
 }
 
-type conversationModel struct {
-	session                   Session
-	entries                   []session.Entry
-	conversationVersion       uint64
-	scrollTop                 int
-	following                 bool
-	historyExpansionRequested bool
-	selection                 textSelection
-}
+type tuiModel struct {
+	session Session
+	width   int
+	height  int
 
-type editorItemKind uint8
+	conversation  conversationView
+	selection     textSelection
+	editor        editor
+	commands      []slashCommand
+	commandPicker commandPicker
+	filePicker    filePicker
+	resumePicker  resumePicker
+	permission    permissionPrompt
 
-const (
-	editorItemRune editorItemKind = iota
-	editorItemImage
-	editorItemPendingImage
-)
-
-type editorItem struct {
-	kind      editorItemKind
-	character rune
-	image     *agent.Image
-	requestID uint64
-}
-
-type editorModel struct {
-	input              []editorItem
-	cursor             int
-	commands           []slashCommand
-	commandCompletions []commandCompletion
-	commandPicker      commandPickerState
-	filePicker         filePickerState
-	resumePicker       resumePickerState
-	globalHistory      []string
-	history            []string
-	pendingHistory     []string
-	historyIndex       int
-	historyDraft       []editorItem
-	historyDraftCursor int
-}
-
-const permissionDecisionCount session.PermissionDecision = session.PermissionAllowSession + 1
-
-type permissionState struct {
-	queue    []*session.PermissionRequest
-	selected session.PermissionDecision
-	scroll   int
-}
-
-func (permission permissionState) active() bool {
-	return len(permission.queue) > 0
-}
-
-// syncPermissions follows the session's pending requests and starts over
-// with a fresh selection when the first of them changes.
-func (m *tuiModel) syncPermissions() {
-	queue := m.session.Permissions()
-	if len(queue) == 0 || !m.permission.active() || queue[0] != m.permission.queue[0] {
-		m.permission = permissionState{queue: queue}
-		return
-	}
-	m.permission.queue = queue
-}
-
-type permissionView struct {
-	title        string
-	subject      string
-	description  string
-	detail       string
-	detailPrefix string
-	notice       string
-}
-
-func (permission permissionState) view() permissionView {
-	request := permission.queue[0]
-	title := singleLine(request.Title, 200)
-	if strings.TrimSpace(title) == "" {
-		title = "Permission requested"
-	}
-	if len(permission.queue) > 1 {
-		title += fmt.Sprintf(" (1 of %d)", len(permission.queue))
-	}
-	return permissionView{
-		title:        title,
-		subject:      singleLine(request.Subject, 120),
-		description:  singleLine(request.Description, 500),
-		detail:       sanitizeAssistantText(request.Detail),
-		detailPrefix: text.Truncate(replaceControls(request.DetailPrefix), 20, false),
-		notice:       singleLine(request.Notice, 500),
-	}
-}
-
-type operationModel struct {
-	queued      [][]agent.ContentPart
-	permission  permissionState
 	running     bool
 	interrupted bool
-}
+	activity    activity
+	spinner     int
 
-type statusModel struct {
-	width          int
-	height         int
 	model          string
 	sessionID      string
 	thinkingLevels []agent.ThinkingLevel
@@ -161,61 +65,40 @@ type statusModel struct {
 	contextTokens  int64
 	providerUsage  backend.AccountUsage
 	subagentStatus subagent.Status
-	activity       activity
-	spinner        int
 }
 
-type tuiModel struct {
-	conversationModel
-	editorModel
-	operationModel
-	statusModel
-}
-
-func newTUIModel(width, height int, session Session) *tuiModel {
+func newTUIModel(width, height int, session Session, files fileSearcher) *tuiModel {
 	info := session.Info()
 	settings := session.Settings()
-	thinkingLevels := slices.Clone(info.Model.ThinkingLevels)
+	thinkingLevels := info.Model.ThinkingLevels.SupportedLevels()
 	if len(thinkingLevels) == 0 {
 		thinkingLevels = agent.ThinkingLevels()
 	}
 	commands := availableCommands(info.Model.FastMode)
 
 	model := &tuiModel{
-		conversationModel: conversationModel{
-			session:   session,
-			following: true,
-		},
-		editorModel: editorModel{
-			commands:           commands,
-			commandCompletions: commandCompletions(commands, info.Skills),
-			filePicker:         filePickerState{enabled: settings.WorkingDirectory != ""},
-			globalHistory:      slices.Clone(info.History),
-			historyIndex:       -1,
-		},
-		statusModel: statusModel{
-			width:          width,
-			height:         height,
-			model:          singleLine(settings.Models.Main, 120),
-			sessionID:      singleLine(info.ID, 120),
-			thinkingLevels: thinkingLevels,
-			contextWindow:  info.Model.ContextWindow,
-			contextTokens:  info.ContextTokens,
-			activity:       activity{kind: activityReady},
-		},
+		session:        session,
+		width:          width,
+		height:         height,
+		conversation:   conversationView{following: true},
+		editor:         newEditor(info.Draft, info.History),
+		commands:       commands,
+		commandPicker:  commandPicker{completions: commandCompletions(commands, info.Skills)},
+		filePicker:     filePicker{searcher: files},
+		model:          clip.SingleLine(settings.Models.Main, 120),
+		sessionID:      clip.SingleLine(info.ID, 120),
+		thinkingLevels: thinkingLevels,
+		contextWindow:  info.Model.ContextWindow,
+		contextTokens:  info.ContextTokens,
 	}
 	model.syncConversation()
-	model.restoreDraft(info.Draft)
 	return model
 }
 
 func (m *tuiModel) syncConversation() {
-	entries, changed := m.session.Sync(m.entries)
-	if !changed {
-		return
+	if entries, changed := m.session.Sync(m.conversation.entries); changed {
+		m.conversation.setEntries(entries)
 	}
-	m.entries = entries
-	m.conversationChanged()
 }
 
 func (m *tuiModel) appendEntry(kind session.EntryKind, text string) {
@@ -224,12 +107,7 @@ func (m *tuiModel) appendEntry(kind session.EntryKind, text string) {
 }
 
 func (m *tuiModel) syncQueue() {
-	m.queued = m.session.Queued()
-	m.conversationChanged()
-}
-
-func (m *tuiModel) conversationChanged() {
-	m.conversationVersion++
+	m.conversation.setQueued(m.session.Queued())
 }
 
 func (m *tuiModel) applyAgentEvent(event agent.Event) {
@@ -262,13 +140,13 @@ func (m *tuiModel) applyAgentEvent(event agent.Event) {
 }
 
 func toolActivity(name string) activity {
-	return activity{kind: activityTool, detail: singleLine(name, maxToolPresentationSummaryBytes)}
+	return activity{kind: activityTool, detail: clip.SingleLine(name, maxToolPresentationSummaryBytes)}
 }
 
 func (m *tuiModel) pendingToolActivity() activity {
-	for index := len(m.entries) - 1; index >= 0; index-- {
-		if m.entries[index].Kind == session.EntryToolPending {
-			return toolActivity(m.entries[index].ToolName)
+	for _, entry := range slices.Backward(m.conversation.entries) {
+		if entry.Kind == session.EntryToolPending {
+			return toolActivity(entry.ToolName)
 		}
 	}
 	return activity{kind: activityThinking}
@@ -282,34 +160,64 @@ func (m *tuiModel) setActiveActivity(next activity) {
 
 // restoreQueued puts prompts taken from the session's queue back into the
 // editor, ahead of the current input.
-func (m *tuiModel) restoreQueued(messages [][]agent.ContentPart) {
+func (m *tuiModel) restoreQueued(messages []agent.Content) {
 	m.syncQueue()
 	if len(messages) == 0 {
 		return
 	}
 
-	var restored []editorItem
-	for index, content := range messages {
-		if index > 0 {
-			restored = append(restored, editorItemsFromText("\n\n")...)
-		}
-		restored = append(restored, editorItemsFromContent(content)...)
-	}
-	if len(m.input) > 0 {
-		restored = append(restored, editorItemsFromText("\n\n")...)
-		restored = append(restored, m.input...)
-	}
-	m.input = restored
-	m.cursor = len(m.input)
-	m.leaveHistory()
+	m.editor.prepend(messages)
 	m.clearInputPickers()
+}
+
+func (m *tuiModel) nextThinkingLevel() agent.ThinkingLevel {
+	index := slices.Index(m.thinkingLevels, m.session.Settings().ThinkingLevel)
+	return m.thinkingLevels[(index+1)%len(m.thinkingLevels)]
+}
+
+// followEditor updates the pickers after a change to the input.
+func (m *tuiModel) followEditor(ctx context.Context, change editorChange) {
+	switch change {
+	case editorMoved, editorEdited:
+		reopen := change == editorEdited
+		m.commandPicker.refresh(&m.editor, m.running, reopen)
+		m.filePicker.refresh(ctx, &m.editor, reopen)
+	case editorReplaced:
+		m.clearInputPickers()
+	}
+}
+
+func (m *tuiModel) clearInput() {
+	m.editor.clear()
+	m.clearInputPickers()
+}
+
+func (m *tuiModel) clearInputPickers() {
+	m.commandPicker.clear()
+	m.filePicker.clear()
+	m.resumePicker.clear()
+}
+
+func (m *tuiModel) visiblePicker() picker {
+	switch {
+	case m.permission.active() || maximumPickerHeight(m.height) == 0:
+		return nil
+	case m.resumePicker.active:
+		return &m.resumePicker
+	case m.commandPicker.active:
+		return &m.commandPicker
+	case m.filePicker.active:
+		return &m.filePicker
+	default:
+		return nil
+	}
 }
 
 func (m *tuiModel) beginTurn(kind activityKind) {
 	m.running = true
 	m.interrupted = false
 	m.activity = activity{kind: kind}
-	m.refreshCommandPickerAvailability()
+	m.commandPicker.refreshAvailability(&m.editor, m.running)
 	m.syncConversation()
 }
 
@@ -318,14 +226,14 @@ func (m *tuiModel) beginTurn(kind activityKind) {
 func (m *tuiModel) finishTurn(runErr error) {
 	m.running = m.session.Running()
 	m.interrupted = false
-	m.refreshCommandPickerAvailability()
+	m.commandPicker.refreshAvailability(&m.editor, m.running)
 	m.syncConversation()
 
 	switch {
 	case m.running:
 		m.activity = activity{kind: activityThinking}
 	case runErr != nil:
-		m.activity = activity{kind: activityError, detail: singleLine(runErr.Error(), 500)}
+		m.activity = activity{kind: activityError, detail: clip.SingleLine(runErr.Error(), 500)}
 	default:
 		m.activity = activity{kind: activityReady}
 	}

@@ -14,7 +14,6 @@ type fileSearchSpec struct {
 	recursive     bool
 	includeHidden bool
 	explicit      bool
-	resolvedScope bool
 }
 
 type fileSearchKey struct {
@@ -43,7 +42,6 @@ func resolveFileSearchSpec(cwd, canonicalCWD, home, query string) (fileSearchSpe
 			query:         filepath.ToSlash(query),
 			recursive:     true,
 			includeHidden: queryRequestsHidden(query),
-			resolvedScope: true,
 		}, nil
 	}
 
@@ -75,12 +73,11 @@ func resolveFileSearchSpec(cwd, canonicalCWD, home, query string) (fileSearchSpe
 		recursive:     recursive,
 		includeHidden: queryRequestsHidden(leaf),
 		explicit:      true,
-		resolvedScope: true,
 	}, nil
 }
 
 func rescoreFileSearchSpec(current fileSearchSpec, query string) (fileSearchSpec, bool) {
-	if !current.resolvedScope || isExplicitFileSearch(query) != current.explicit {
+	if isExplicitFileSearch(query) != current.explicit {
 		return fileSearchSpec{}, false
 	}
 	if !current.explicit {

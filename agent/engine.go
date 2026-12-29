@@ -12,13 +12,16 @@ var errEngineBusy = errors.New("agent: engine is busy")
 
 type Options struct {
 	Model         string
+	ContextWindow int64
 	Instructions  string
 	SessionID     string
 	Checkpoint    Checkpoint
-	Checkpointing bool
-	Inbox         Inbox
-	Settings      *Settings
-	Goal          *Goal
+	// Save is called whenever the conversation reaches a point it can resume
+	// from. An error ends the turn.
+	Save     func(Checkpoint) error
+	Inbox    Inbox
+	Settings *Settings
+	Goal     *Goal
 }
 
 type RunResult struct {
@@ -32,11 +35,12 @@ type Engine struct {
 	definitions   []ToolDefinition
 	sessionID     string
 	model         string
+	contextWindow int64
 	settings      *Settings
 	instructions  string
 	conversation  conversationState
 	continuations continuationArbiter
-	checkpointing bool
+	save          func(Checkpoint) error
 	inbox         Inbox
 }
 
@@ -65,25 +69,26 @@ func New(provider Provider, tools []Tool, options Options) *Engine {
 	})
 
 	return &Engine{
-		provider:     provider,
-		tools:        byName,
-		definitions:  definitions,
-		sessionID:    options.SessionID,
-		model:        options.Model,
-		settings:     settings,
-		instructions: options.Instructions,
+		provider:      provider,
+		tools:         byName,
+		definitions:   definitions,
+		sessionID:     options.SessionID,
+		model:         options.Model,
+		contextWindow: options.ContextWindow,
+		settings:      settings,
+		instructions:  options.Instructions,
 		conversation: conversationState{
 			state:  options.Checkpoint.State,
 			usage:  options.Checkpoint.ContextUsage,
 			inputs: options.Checkpoint.PendingInputs,
 		},
 		continuations: continuationArbiter{goal: goal},
-		checkpointing: options.Checkpointing,
+		save:          options.Save,
 		inbox:         options.Inbox,
 	}
 }
 
-func (e *Engine) Run(ctx context.Context, content []ContentPart, sink EventSink) (RunResult, error) {
+func (e *Engine) Run(ctx context.Context, content Content, sink EventSink) (RunResult, error) {
 	if !e.mu.TryLock() {
 		return RunResult{}, errEngineBusy
 	}
@@ -121,10 +126,10 @@ func (e *Engine) Compact(ctx context.Context, sink EventSink) error {
 	return t.compact()
 }
 
-func (e *Engine) Steer(content []ContentPart) bool {
+func (e *Engine) Steer(content Content) bool {
 	return e.continuations.steer(content)
 }
 
-func (e *Engine) ClearSteering() [][]ContentPart {
+func (e *Engine) ClearSteering() []Content {
 	return e.continuations.clearSteering()
 }

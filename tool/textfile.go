@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/eul-ai/eul/atomicfile"
 )
 
 const maxTextFileBytes = 16 * 1024 * 1024
@@ -55,25 +57,7 @@ func replaceText(snapshot textSnapshot, data []byte) error {
 	if err := validateText(data); err != nil {
 		return err
 	}
-
-	temporary, err := os.CreateTemp(filepath.Dir(snapshot.path), ".eul-replace-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temporary.Name())
-
-	if err := temporary.Chmod(snapshot.mode); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	return os.Rename(temporary.Name(), snapshot.path)
+	return atomicfile.Write(snapshot.path, data, snapshot.mode)
 }
 
 func validateText(data []byte) error {

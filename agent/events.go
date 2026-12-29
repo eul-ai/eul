@@ -9,7 +9,6 @@ const (
 	EventCompactionEnd      EventKind = "compaction_end"
 	EventContextUsage       EventKind = "context_usage"
 	EventGenerationRetry    EventKind = "generation_retry"
-	EventCheckpoint         EventKind = "checkpoint"
 	EventSteering           EventKind = "steering"
 	EventGoalContinuation   EventKind = "goal_continuation"
 	EventToolStart          EventKind = "tool_start"
@@ -21,13 +20,12 @@ const (
 type Event struct {
 	Kind         EventKind
 	Text         string
-	Content      []ContentPart
+	Content      Content
 	Call         ToolCall
 	Presentation ToolPresentation
 	Result       ToolResult
 	Usage        Usage
 	Attempt      int
-	Checkpoint   *Checkpoint
 }
 
 type EventSink func(Event) error

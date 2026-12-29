@@ -89,15 +89,15 @@ type Session struct {
 	running        bool
 	interrupted    bool
 	cancel         context.CancelFunc
-	queue          [][]agent.ContentPart
+	queue          []agent.Content
 	steered        int
 	permissions    []*PermissionRequest
 	networkAllowed bool
 }
 
-// New opens a session around a stored conversation. Its tools may use
-// AuthorizeNetwork before Start hands it the engine and subagents that run
-// them.
+// New opens a session around a stored conversation. The engine and subagents
+// that Start hands it may already refer to its AuthorizeNetwork and
+// SaveCheckpoint.
 func New(config Config) (*Session, error) {
 	record := config.Handle.Record()
 	history, err := config.History.Load(record.ID)
@@ -257,12 +257,17 @@ func (s *Session) watchSubagents() {
 	}
 }
 
+// SaveCheckpoint saves the session during a turn.
+func (s *Session) SaveCheckpoint(checkpoint agent.Checkpoint) error {
+	return s.save(checkpoint, true)
+}
+
 func (s *Session) saveActive() error {
 	agentCheckpoint, err := s.engine.Checkpoint()
 	if err != nil {
 		return err
 	}
-	return s.save(agentCheckpoint, true)
+	return s.SaveCheckpoint(agentCheckpoint)
 }
 
 func (s *Session) save(agentCheckpoint agent.Checkpoint, active bool) error {

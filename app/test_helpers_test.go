@@ -23,15 +23,9 @@ func (function providerFunction) Generate(ctx context.Context, request agent.Req
 	return function(ctx, request, observer.Text)
 }
 
-func (providerFunction) RetryGeneration(error, int) (time.Duration, bool) { return 0, false }
-
-func (providerFunction) ShouldCompact(agent.Request, agent.Usage) bool { return false }
-
 func (providerFunction) Compact(context.Context, agent.Request) (agent.CompactResponse, error) {
 	return agent.CompactResponse{}, errors.New("compaction is unavailable")
 }
-
-func (providerFunction) ShouldCompactAfterError(agent.Request, error) bool { return false }
 
 func emptyProvider() providerFunction {
 	return func(context.Context, agent.Request, agent.TextSink) (agent.Response, error) {
@@ -40,9 +34,10 @@ func emptyProvider() providerFunction {
 }
 
 func testCatalog(models ...string) map[string]backend.ModelMetadata {
+	levels := backend.ThinkingEfforts([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"})
 	catalog := make(map[string]backend.ModelMetadata, len(models))
 	for _, model := range models {
-		catalog[model] = backend.ModelMetadata{ThinkingLevels: agent.ThinkingLevels(), FastMode: true}
+		catalog[model] = backend.ModelMetadata{ThinkingLevels: levels, FastMode: true}
 	}
 	return catalog
 }
@@ -103,7 +98,7 @@ func (s *testSession) next() (session.Update, error) {
 
 // run sends prompt and waits for its turn to settle.
 func (s *testSession) run(prompt string) error {
-	if err := s.Send([]agent.ContentPart{{Kind: agent.ContentPartText, Text: prompt}}); err != nil {
+	if err := s.Send(agent.Content{{Kind: agent.ContentPartText, Text: prompt}}); err != nil {
 		return err
 	}
 	for {

@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/terminal/keys"
 	"github.com/eul-ai/eul/terminal/text"
 )
 
@@ -388,321 +386,50 @@ func TestToolBlockHasHorizontalAndVerticalPadding(t *testing.T) {
 	}
 }
 
-func TestConversationWindowHasVerticalPadding(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	model.appendEntry(session.EntryUser, "message")
-	lines := modelConversationLines(model, 40)
-
-	if len(lines) != 3 || lines[0].text != "" || lines[1].text != "message" || lines[2].text != "" {
+func TestSubmittedImageMarkerWrapsAtomically(t *testing.T) {
+	content := agent.Content{
+		{Kind: agent.ContentPartText, Text: "12345"},
+		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}},
+	}
+	lines := conversationBlockLines(session.Entry{Kind: session.EntryUser, Content: content}, 20)
+	if len(lines) != 2 || lines[0].text != "12345" || lines[1].text == "" {
 		t.Fatalf("lines = %+v", lines)
 	}
 }
 
-func TestRendererConversationBlockCacheMatchesUncachedProjection(t *testing.T) {
-	model := newTestModel(48, 12, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "model"}}})
-	model.appendEntry(session.EntryUser, "Use **bold** text")
-	applyEvent(model, agent.Event{Kind: agent.EventToolStart, Call: agent.ToolCall{ID: "read-1", Name: "read"}, Presentation: agent.ToolPresentation{
-		Arguments: "README.md", Lines: []string{"before"},
-		Diff: []agent.ToolDiffLine{{Kind: agent.ToolDiffLineAdded, NewLine: 1, Text: "old diff"}},
-	}})
-	streamAssistantText(model, "Active `streaming` response")
-
-	renderer := &tuiRenderer{}
-	assertCachedConversationMatchesUncached(t, renderer, model)
-	plainBeforeImage := slices.Clone(renderer.conversationBlocks[0].plain)
-	model.entries[0].Content = []agent.ContentPart{
+func TestSubmittedImagesRenderInline(t *testing.T) {
+	content := agent.Content{
 		{Kind: agent.ContentPartText, Text: "before "},
-		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("one")}},
+		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}},
+		{Kind: agent.ContentPartText, Text: " after"},
 	}
-	model.conversationChanged()
-	assertCachedConversationMatchesUncached(t, renderer, model)
-	if slices.Equal(renderer.conversationBlocks[0].plain, plainBeforeImage) || !strings.Contains(renderer.conversationBlocks[0].plain[0], "before ") {
-		t.Fatalf("content change did not invalidate cached block: %q", renderer.conversationBlocks[0].plain)
-	}
-	firstBlockLine := &renderer.conversationBlocks[0].lines[0]
-	previousFrame := projectTerminalFrame(model, renderer.prepare(model))
-	previousPlain := append([]string(nil), previousFrame.conversationLines...)
-
-	streamAssistantText(model, " with another delta")
-	assertCachedConversationMatchesUncached(t, renderer, model)
-	if &renderer.conversationBlocks[0].lines[0] != firstBlockLine {
-		t.Fatal("unchanged historical block was rerendered after active stream update")
-	}
-	if !slices.Equal(previousFrame.conversationLines, previousPlain) {
-		t.Fatal("conversation update mutated the previous frame's plain lines")
-	}
-
-	model.entries[1].Kind = session.EntryTool
-	model.entries[1].Tool = agent.ToolPresentation{
-		Arguments: "README.md", Lines: []string{"after"}, Outcome: "ok",
-		Diff: []agent.ToolDiffLine{{Kind: agent.ToolDiffLineAdded, NewLine: 1, Text: "new diff"}},
-	}
-	model.conversationChanged()
-	assertCachedConversationMatchesUncached(t, renderer, model)
-
-	beforeWidthChange := &renderer.conversationBlocks[0].lines[0]
-	model.width = 31
-	assertCachedConversationMatchesUncached(t, renderer, model)
-	if &renderer.conversationBlocks[0].lines[0] == beforeWidthChange {
-		t.Fatal("width change did not invalidate cached blocks")
-	}
-
-	setQueue(model, testTextContent("inspect another file"))
-	assertCachedConversationMatchesUncached(t, renderer, model)
-	setQueue(model)
-	assertCachedConversationMatchesUncached(t, renderer, model)
-
-	model.selection = textSelection{
-		anchor: selectionPoint{row: 1, column: 1, conversation: true},
-		focus:  selectionPoint{row: 1, column: 8, conversation: true},
-		set:    true,
-	}
-	assertCachedConversationMatchesUncached(t, renderer, model)
-
-	entries := model.entries
-	model.entries = nil
-	model.conversationChanged()
-	assertCachedConversationMatchesUncached(t, renderer, model)
-	if len(renderer.conversationBlocks) != 0 {
-		t.Fatalf("cached blocks after clear = %d", len(renderer.conversationBlocks))
-	}
-	model.entries = entries
-	model.conversationChanged()
-	assertCachedConversationMatchesUncached(t, renderer, model)
-}
-
-func TestPendingSteeringRendersAndDeliversInTranscriptOrder(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	appendUser(model, textContent("initial"))
-	setRunning(model)
-	streamAssistantText(model, "answer")
-	setQueue(model, testTextContent("redirect"))
-	streamAssistantText(model, " continues")
-
-	lines := modelConversationLines(model, 40)
-	var rendered []string
-	for _, line := range lines {
-		rendered = append(rendered, line.text)
-	}
-	redirectIndex := slices.IndexFunc(rendered, func(text string) bool { return strings.Contains(text, "redirect") })
-	shortcutIndex := slices.IndexFunc(rendered, func(text string) bool { return strings.Contains(text, "alt+↑") })
-	if len(model.entries) != 2 || model.entries[1].Text != "answer continues" || redirectIndex < 0 || shortcutIndex < 0 {
-		t.Fatalf("blocks=%+v lines=%q", model.entries, rendered)
-	}
-	if frame := buildTerminalFrame(model); !frame.cursorVisible {
-		t.Fatal("cursor hidden while agent is running")
-	}
-
-	applyEvent(model, agent.Event{Kind: agent.EventSteering, Content: testTextContent("redirect")})
-	if len(model.queued) != 0 || len(model.entries) != 3 || model.entries[2].Kind != session.EntryUser || model.entries[2].Text != "redirect" {
-		t.Fatalf("queued=%+v blocks=%+v", model.queued, model.entries)
-	}
-}
-
-func TestPendingImageSteeringRendersAndDelivers(t *testing.T) {
-	content := []agent.ContentPart{
-		{Kind: agent.ContentPartText, Text: "describe "},
-		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("png")}},
-	}
-	model := newTestModel(40, 8, nil)
-	setQueue(model, content)
-
-	lines := modelConversationLines(model, 40)
-	if slices.IndexFunc(lines, func(line styledLine) bool { return strings.Contains(line.text, imageAttachmentLabel) }) < 0 {
-		t.Fatalf("queued image lines = %+v", lines)
-	}
-	applyEvent(model, agent.Event{Kind: agent.EventSteering, Content: content})
-	if len(model.queued) != 0 || len(model.entries) != 1 || !slices.Equal(model.entries[0].Content, []agent.ContentPart{{Kind: agent.ContentPartText, Text: "describe "}, {Kind: agent.ContentPartImage}}) {
-		t.Fatalf("queued = %+v, blocks = %+v", model.queued, model.entries)
-	}
-}
-
-func TestGoalContinuationHasDistinctTranscriptBlock(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	appendUser(model, textContent("initial"))
-	setRunning(model)
-	streamAssistantText(model, "first response")
-	setQueue(model, testTextContent("same text"))
-
-	applyEvent(model, agent.Event{Kind: agent.EventGoalContinuation, Text: "same text"})
-	if len(model.queued) != 1 || len(model.entries) != 3 || model.entries[2].Kind != session.EntryInfo {
-		t.Fatalf("queued=%+v blocks=%+v", model.queued, model.entries)
-	}
-	streamAssistantText(model, "second response")
-	if len(model.entries) != 4 || model.entries[3].Kind != session.EntryAssistant {
-		t.Fatalf("goal continuation did not separate assistant streams: %+v", model.entries)
-	}
-}
-
-func TestReasoningSummaryHasBalancedVerticalSpace(t *testing.T) {
-	lines := conversationLines([]session.Entry{
-		{Kind: session.EntryUser, Text: "user"},
-		{Kind: session.EntryReasoning, Text: "\nsummary\n\n"},
-		{Kind: session.EntryAssistant, Text: "answer"},
-	}, 40)
-	if len(lines) != 5 || lines[1].text != "" || lines[2].text != "summary" || lines[3].text != "" {
+	lines := conversationBlockLines(session.Entry{Kind: session.EntryUser, Content: content}, 80)
+	if len(lines) != 1 || !strings.Contains(lines[0].text, "before ") || !strings.Contains(lines[0].text, " after") || strings.Index(lines[0].text, "before ") >= strings.Index(lines[0].text, " after") {
 		t.Fatalf("lines = %+v", lines)
 	}
-	if !lines[2].style.italic || lines[2].style.paintBackground {
-		t.Fatalf("reasoning style = %+v", lines[2].style)
+}
+
+func TestPaddedBlockBackgroundFillsWidth(t *testing.T) {
+	style := blockPresentation(session.EntryTool)
+	var frame strings.Builder
+	renderLine(&frame, 1, 6, styledLine{text: "x", style: style, padding: conversationPadding})
+
+	want := ansiColors(style.foreground, style.background, true) + strings.Repeat(" ", conversationPadding) + "x" + strings.Repeat(" ", 6-conversationPadding-1) + ansiReset
+	if !strings.Contains(frame.String(), want) {
+		t.Fatalf("line = %q, want full-width background sequence %q", frame.String(), want)
+	}
+	if strings.Count(frame.String(), "\x1b[1;1H") != 1 {
+		t.Fatalf("line was painted more than once: %q", frame.String())
 	}
 }
 
-func TestRenderFrameSanitizesConversationText(t *testing.T) {
-	model := newTestModel(40, 8, nil)
-	streamAssistantText(model, "safe\x1b[31m\rrewrite")
-	frame := renderFrame(model)
-	if strings.Contains(frame, "safe\x1b[31m") || !strings.Contains(frame, "safe�[31m�rewrite") {
-		t.Fatalf("unsafe frame = %q", frame)
+func conversationLines(entries []session.Entry, width int) []styledLine {
+	var lines []styledLine
+	for index, entry := range entries {
+		if index > 0 {
+			lines = append(lines, styledLine{})
+		}
+		lines = append(lines, conversationBlockLines(entry, width)...)
 	}
-}
-
-func TestTUIModelCorrelatesAndSanitizesStreamingToolBlocks(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	applyEvent(model, agent.Event{
-		Kind: agent.EventToolStart, Call: agent.ToolCall{ID: "one", Name: "write"},
-		Presentation: agent.ToolPresentation{Lines: []string{"partial"}},
-	})
-	applyEvent(model, agent.Event{
-		Kind: agent.EventToolStart, Call: agent.ToolCall{ID: "two", Name: "launch_subagents"},
-		Presentation: agent.ToolPresentation{Lines: []string{"running"}},
-	})
-	applyEvent(model, agent.Event{
-		Kind: agent.EventToolUpdate, Call: agent.ToolCall{ID: "one", Name: "write"},
-		Presentation: agent.ToolPresentation{
-			Lines: []string{"safe\x1b[31m"},
-			Diff:  []agent.ToolDiffLine{{Kind: agent.ToolDiffLineAdded, NewLine: 1, Text: "new\x1b[32m"}},
-		},
-	})
-	applyEvent(model, agent.Event{
-		Kind: agent.EventToolEnd, Call: agent.ToolCall{ID: "two", Name: "launch_subagents"},
-		Presentation: agent.ToolPresentation{Lines: []string{"complete"}},
-		Result:       agent.ToolResult{Tool: "launch_subagents"},
-	})
-
-	first := model.entries[0]
-	second := model.entries[1]
-	var rendered []string
-	for _, line := range conversationBlockLines(first, 80) {
-		rendered = append(rendered, renderedLineText(line, 80))
-	}
-	output := strings.Join(rendered, "\n")
-	if first.Kind != session.EntryToolPending || strings.Contains(output, "\x1b") || !strings.Contains(output, "safe�[31m") || !strings.Contains(output, "new�[32m") {
-		t.Fatalf("first block = %+v, rendered = %q", first, output)
-	}
-	if second.Kind != session.EntryTool || second.Tool.Lines[0] != "complete" {
-		t.Fatalf("second block = %+v", second)
-	}
-	if model.activity.kind != activityTool || model.activity.detail != "write" {
-		t.Fatalf("activity = %+v", model.activity)
-	}
-}
-
-func TestCanceledTurnKeepsCancelingActivity(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	model.activity = activity{kind: activityCanceling}
-	applyEvent(model, agent.Event{Kind: agent.EventAssistantText, Text: "late text"})
-	if model.activity.kind != activityCanceling {
-		t.Fatalf("activity = %+v", model.activity)
-	}
-}
-
-func TestTUIToolActivityOmitsArguments(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	applyEvent(model, agent.Event{
-		Kind: agent.EventToolStart, Call: agent.ToolCall{ID: "read-1", Name: "read"},
-		Presentation: agent.ToolPresentation{Arguments: "first\n" + strings.Repeat("x", 1_000)},
-	})
-	block := sanitizeEntry(model.entries[0])
-	if strings.Contains(block.Tool.Arguments, "\n") || len(block.Tool.Arguments) > maxToolPresentationSummaryBytes || model.activity.detail != "read" {
-		t.Fatalf("presentation=%+v activity=%q", block.Tool, model.activity.detail)
-	}
-}
-
-func TestConversationDividerIndicatesTextBelow(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	for index := 0; index < 8; index++ {
-		model.appendEntry(session.EntryInfo, strings.Repeat(string(rune('a'+index)), 20))
-	}
-
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-	ruleRow := renderer.frame.layout.topRuleRow - 1
-	followingDivider := renderer.frame.plainRows[ruleRow]
-
-	scrollConversation(model, -1, renderer.frame)
-	_ = renderModel(&renderer, model)
-	scrolledDivider := renderer.frame.plainRows[ruleRow]
-	if scrolledDivider == followingDivider {
-		t.Fatalf("divider did not change after scrolling: %q", scrolledDivider)
-	}
-	if !strings.Contains(scrolledDivider, "↓ more (alt+↓)") {
-		t.Fatalf("divider does not show jump shortcut: %q", scrolledDivider)
-	}
-
-	scrollConversation(model, 1, renderer.frame)
-	_ = renderModel(&renderer, model)
-	if renderer.frame.plainRows[ruleRow] != followingDivider {
-		t.Fatalf("divider was not restored: got %q, want %q", renderer.frame.plainRows[ruleRow], followingDivider)
-	}
-}
-
-func TestAltDownJumpsConversationToBottom(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	for index := 0; index < 8; index++ {
-		model.appendEntry(session.EntryInfo, strings.Repeat(string(rune('a'+index)), 20))
-	}
-
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-	bottom := model.scrollTop
-	scrollConversationBy(model, -bottom, renderer.frame)
-	_ = renderModel(&renderer, model)
-	if model.following || renderer.frame.conversationTop != 0 {
-		t.Fatalf("conversation did not scroll to top: top=%d following=%t", renderer.frame.conversationTop, model.following)
-	}
-
-	if _, err := handleKeyInput(model, keys.Event{Code: keys.AltDown}, renderer.frame); err != nil {
-		t.Fatal(err)
-	}
-	if model.scrollTop != bottom || !model.following {
-		t.Fatalf("conversation did not jump to bottom: top=%d bottom=%d following=%t", model.scrollTop, bottom, model.following)
-	}
-
-	reduceMouse(model, keys.Mouse{Kind: keys.MouseWheelUp}, renderer.frame)
-	if model.scrollTop != bottom-mouseWheelScrollLines {
-		t.Fatalf("residual scroll jumped to stale viewport: top=%d bottom=%d", model.scrollTop, bottom)
-	}
-}
-
-func TestConversationScrollingStopsAndResumesFollowing(t *testing.T) {
-	model := newTestModel(20, 8, nil)
-	for index := 0; index < 8; index++ {
-		model.appendEntry(session.EntryInfo, strings.Repeat(string(rune('a'+index)), 20))
-	}
-	var renderer tuiRenderer
-	_ = renderModel(&renderer, model)
-	bottom := model.scrollTop
-	if bottom == 0 {
-		t.Fatal("conversation did not overflow")
-	}
-
-	scrollConversation(model, -1, renderer.frame)
-	if model.following || model.scrollTop >= bottom {
-		t.Fatalf("after page up: following=%v top=%d bottom=%d", model.following, model.scrollTop, bottom)
-	}
-	oldTop := model.scrollTop
-	model.appendEntry(session.EntryInfo, "new output")
-	_ = renderModel(&renderer, model)
-	if model.scrollTop != oldTop {
-		t.Fatalf("scrolled viewport moved from %d to %d", oldTop, model.scrollTop)
-	}
-
-	scrollConversation(model, 1, renderer.frame)
-	for !model.following {
-		scrollConversation(model, 1, renderer.frame)
-	}
-	if !model.following {
-		t.Fatal("page down did not resume following")
-	}
+	return lines
 }

@@ -34,51 +34,54 @@ type cellRange struct {
 	end   int
 }
 
-func reduceMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) tuiAction {
+// selectWithMouse scrolls and selects. It returns the selected text when the
+// selection is finished.
+func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) string {
 	switch event.Kind {
 	case keys.MouseWheelUp:
-		scrollConversationBy(model, -mouseWheelScrollLines, frame)
+		model.conversation.scroll(-mouseWheelScrollLines)
 	case keys.MouseWheelDown:
-		scrollConversationBy(model, mouseWheelScrollLines, frame)
+		model.conversation.scroll(mouseWheelScrollLines)
 	case keys.MousePress:
-		point := selectionPointAt(event, false, frame)
+		point := selectionPointAt(event, false, model, frame)
 		model.selection = textSelection{anchor: point, focus: point, set: true, pressing: true}
 	case keys.MouseDrag:
 		if model.selection.pressing {
-			model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, frame)
+			model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, model, frame)
 		}
 	case keys.MouseRelease:
 		if !model.selection.pressing {
-			return tuiAction{}
+			return ""
 		}
-		model.selection.pressing = false
-		model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, frame)
-		if _, ok := model.selection.bounds(); !ok {
-			model.selection = textSelection{}
-			return tuiAction{}
-		}
+		model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, model, frame)
 		text := selectedText(model, frame)
 		model.selection = textSelection{}
-		if text == "" {
-			return tuiAction{}
-		}
-		return tuiAction{kind: tuiActionCopy, text: text}
+		return text
 	}
-	return tuiAction{}
+	return ""
 }
 
-func selectionPointAt(event keys.Mouse, forceConversation bool, frame terminalFrame) selectionPoint {
+func selectionPointAt(event keys.Mouse, forceConversation bool, model *tuiModel, frame terminalFrame) selectionPoint {
 	layout := frame.layout
 	column := max(0, min(frame.width-1, event.Column))
 	if forceConversation || event.Row >= 0 && event.Row < layout.conversationHeight {
 		viewportRow := max(0, min(layout.conversationHeight-1, event.Row))
 		contentRow := frame.conversationTop + viewportRow
-		contentRow = max(0, min(len(frame.conversationLines)-1, contentRow))
+		contentRow = max(0, min(len(model.conversation.rows)-1, contentRow))
 		return selectionPoint{row: contentRow, column: column, conversation: true}
 	}
 
 	row := max(0, min(frame.height-1, event.Row))
 	return selectionPoint{row: row, column: column}
+}
+
+// shiftConversation keeps the selection on the same text when rows are added
+// above it.
+func (selection *textSelection) shiftConversation(rows int) {
+	if selection.anchor.conversation {
+		selection.anchor.row += rows
+		selection.focus.row += rows
+	}
 }
 
 func (selection textSelection) bounds() (selectionBounds, bool) {
@@ -104,59 +107,9 @@ func selectedText(model *tuiModel, frame terminalFrame) string {
 	}
 
 	if bounds.start.conversation {
-		return selectedConversationText(frame, bounds)
+		return model.conversation.selectedText(bounds)
 	}
 	return selectedTextFromLines(frame.plainRows, bounds)
-}
-
-func selectedConversationText(frame terminalFrame, bounds selectionBounds) string {
-	lines := frame.conversationLines
-	if len(lines) == 0 || bounds.start.row >= len(lines) || bounds.end.row < 0 {
-		return ""
-	}
-
-	startRow := max(0, bounds.start.row)
-	endRow := min(len(lines)-1, bounds.end.row)
-	var selected strings.Builder
-	for row := startRow; row <= endRow; row++ {
-		if row > startRow {
-			selected.WriteString(conversationSeparator(frame.conversationSeparators, row))
-		}
-		if markdown, ok := conversationMarkdownAt(frame.conversationMarkdown, row); ok {
-			selected.WriteString(selectedMarkdown(markdown, frame.width, bounds))
-			row = min(endRow, markdown.row+markdown.rows-1)
-			continue
-		}
-		selected.WriteString(selectedLineText(lines[row], row, bounds, conversationPadding))
-	}
-	return selected.String()
-}
-
-func conversationSeparator(separators []string, row int) string {
-	if row < len(separators) {
-		return separators[row]
-	}
-	return "\n"
-}
-
-func conversationMarkdownAt(blocks []conversationMarkdown, row int) (conversationMarkdown, bool) {
-	for _, block := range blocks {
-		if row >= block.row && row < block.row+block.rows {
-			return block, true
-		}
-	}
-	return conversationMarkdown{}, false
-}
-
-func selectedMarkdown(markdown conversationMarkdown, width int, bounds selectionBounds) string {
-	return text.MarkdownSelection(
-		markdown.source,
-		conversationContentWidth(width),
-		bounds.start.row-markdown.row,
-		bounds.start.column-conversationPadding,
-		bounds.end.row-markdown.row,
-		bounds.end.column-conversationPadding,
-	)
 }
 
 func selectedTextFromLines(lines []string, bounds selectionBounds) string {
@@ -301,7 +254,7 @@ func selectionForScreenRow(model *tuiModel, layout tuiLayout, row int, line stri
 		if row < 0 || row >= layout.conversationHeight {
 			return cellRange{}, false
 		}
-		selectionRow = model.scrollTop + row
+		selectionRow = model.conversation.top + row
 	}
 	if selectionRow < bounds.start.row || selectionRow > bounds.end.row {
 		return cellRange{}, false

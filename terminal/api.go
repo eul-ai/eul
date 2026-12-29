@@ -33,11 +33,11 @@ type Session interface {
 	ClearGoal()
 
 	Updates() <-chan session.Update
-	Send([]agent.ContentPart) error
+	Send(agent.Content) error
 	Compact() error
-	Interrupt() [][]agent.ContentPart
-	TakeQueued() [][]agent.ContentPart
-	Queued() [][]agent.ContentPart
+	Interrupt() []agent.Content
+	TakeQueued() []agent.Content
+	Queued() []agent.Content
 	Running() bool
 	Permissions() []*session.PermissionRequest
 	ResolvePermission(session.PermissionDecision)

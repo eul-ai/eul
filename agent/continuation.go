@@ -1,18 +1,8 @@
 package agent
 
-import (
-	"context"
-	"sync"
-)
+import "sync"
 
 const goalContinuationPrompt = `Continue the active goal. Take the next unfinished step, or call update_goal when complete.`
-
-type steeringSignalKey struct{}
-
-func SteeringSignal(ctx context.Context) <-chan struct{} {
-	signal, _ := ctx.Value(steeringSignalKey{}).(<-chan struct{})
-	return signal
-}
 
 type continuationKind uint8
 
@@ -23,13 +13,13 @@ const (
 
 type pendingContinuation struct {
 	kind    continuationKind
-	content []ContentPart
+	content Content
 }
 
 type continuationArbiter struct {
 	mu                sync.Mutex
 	acceptingSteering bool
-	steering          [][]ContentPart
+	steering          []Content
 	toolRoundSteering chan struct{}
 	goal              *Goal
 }
@@ -43,7 +33,7 @@ func (arbiter *continuationArbiter) setRunning(running bool) {
 	arbiter.acceptingSteering = running
 }
 
-func (arbiter *continuationArbiter) steer(content []ContentPart) bool {
+func (arbiter *continuationArbiter) steer(content Content) bool {
 	arbiter.mu.Lock()
 	defer arbiter.mu.Unlock()
 
@@ -58,7 +48,7 @@ func (arbiter *continuationArbiter) steer(content []ContentPart) bool {
 	return true
 }
 
-func (arbiter *continuationArbiter) clearSteering() [][]ContentPart {
+func (arbiter *continuationArbiter) clearSteering() []Content {
 	arbiter.mu.Lock()
 	defer arbiter.mu.Unlock()
 
@@ -105,11 +95,8 @@ func (arbiter *continuationArbiter) nextBeforeSettle() (pendingContinuation, boo
 	}
 	if goal, ok := arbiter.goal.State(); ok && !goal.Complete {
 		return pendingContinuation{
-			kind: continuationGoal,
-			content: []ContentPart{{
-				Kind: ContentPartText,
-				Text: goalContinuationPrompt + "\n\nGoal: " + goal.Objective,
-			}},
+			kind:    continuationGoal,
+			content: TextContent(goalContinuationPrompt + "\n\nGoal: " + goal.Objective),
 		}, true
 	}
 	arbiter.acceptingSteering = false

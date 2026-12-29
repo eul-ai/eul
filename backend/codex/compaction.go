@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"unicode/utf8"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend/protocol"
+	"github.com/eul-ai/eul/clip"
 )
 
 func (p provider) Compact(ctx context.Context, request agent.Request) (agent.CompactResponse, error) {
@@ -155,7 +155,7 @@ func truncateRetainedUserMessage(message retainedUserMessage, tokenBudget int) (
 				continue
 			}
 
-			part.Text = truncateUTF8Bytes(part.Text, remaining*approximateBytesPerToken)
+			part.Text = clip.Prefix(part.Text, remaining*approximateBytesPerToken)
 			if part.Text != "" {
 				content = append(content, part)
 			}
@@ -184,17 +184,4 @@ func truncateRetainedUserMessage(message retainedUserMessage, tokenBudget int) (
 func approximateTokenCount(text string) int {
 	bytes := len(text)
 	return (bytes + approximateBytesPerToken - 1) / approximateBytesPerToken
-}
-
-func truncateUTF8Bytes(text string, maximum int) string {
-	if maximum <= 0 {
-		return ""
-	}
-	if len(text) <= maximum {
-		return text
-	}
-	for maximum > 0 && !utf8.ValidString(text[:maximum]) {
-		maximum--
-	}
-	return text[:maximum]
 }

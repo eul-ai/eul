@@ -265,7 +265,7 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingChild(t *testing.T) 
 	waitStarted := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), []agent.ContentPart{{Kind: agent.ContentPartText, Text: "start"}}, func(event agent.Event) error {
+		_, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "start"}}, func(event agent.Event) error {
 			if event.Kind == agent.EventToolStart && event.Call.Name == "wait_for_subagent" {
 				close(waitStarted)
 			}

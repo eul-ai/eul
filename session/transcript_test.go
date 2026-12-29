@@ -34,7 +34,7 @@ func TestRestoredTranscriptStartsNewStream(t *testing.T) {
 func TestDescriptionUsesFirstPromptLine(t *testing.T) {
 	var transcript Transcript
 	transcript.Append(EntryInfo, "notice")
-	transcript.AppendUser([]agent.ContentPart{{Kind: agent.ContentPartText, Text: "  First line of the prompt  \nsecond line"}})
+	transcript.AppendUser(agent.Content{{Kind: agent.ContentPartText, Text: "  First line of the prompt  \nsecond line"}})
 	if description := description(transcript.entries); description != "First line of the prompt" {
 		t.Fatalf("description = %q", description)
 	}
@@ -42,7 +42,7 @@ func TestDescriptionUsesFirstPromptLine(t *testing.T) {
 
 func TestDescriptionOfImageOnlyPrompt(t *testing.T) {
 	var transcript Transcript
-	transcript.AppendUser([]agent.ContentPart{{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}}})
+	transcript.AppendUser(agent.Content{{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}}})
 	if description := description(transcript.entries); description == "" {
 		t.Fatal("image-only prompt has no description")
 	}
@@ -50,7 +50,7 @@ func TestDescriptionOfImageOnlyPrompt(t *testing.T) {
 
 func TestUserEntriesKeepImagePositionsWithoutImageData(t *testing.T) {
 	var transcript Transcript
-	transcript.AppendUser([]agent.ContentPart{
+	transcript.AppendUser(agent.Content{
 		{Kind: agent.ContentPartText, Text: "before "},
 		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("png")}},
 		{Kind: agent.ContentPartText, Text: " after"},

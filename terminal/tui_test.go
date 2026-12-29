@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/subagent"
@@ -234,74 +233,6 @@ func TestRunTUIReturnsInputReadFailure(t *testing.T) {
 	}
 }
 
-func TestHandleKeyRunsTurnAndAppliesOrderedEvents(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("hello"); err != nil {
-		t.Fatal(err)
-	}
-	controller := newTestController(model)
-	ctx := context.Background()
-
-	exit, err := controller.transition(ctx, tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}})
-	if err != nil || exit || !model.running || !slices.Equal(contentTexts(testSession(model).sent), []string{"hello"}) {
-		t.Fatalf("enter exit=%v err=%v running=%v sent=%+v", exit, err, model.running, testSession(model).sent)
-	}
-
-	fake := testSession(model)
-	for _, update := range []session.Update{
-		fake.event(agent.Event{Kind: agent.EventAssistantText, Text: "answer"}),
-		fake.event(agent.Event{Kind: agent.EventContextUsage, Usage: agent.Usage{TotalTokens: 42}}),
-		fake.settle(nil),
-	} {
-		if _, err := controller.transition(ctx, sessionEvent(update)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if model.running || model.activity.kind != activityReady || model.contextTokens != 42 {
-		t.Fatalf("model after turn = %+v", model)
-	}
-	if len(model.entries) != 2 || model.entries[0].Kind != session.EntryUser || model.entries[1].Text != "answer" {
-		t.Fatalf("blocks = %+v", model.entries)
-	}
-}
-
-func TestHandleKeyCancelsIncompleteToolTurnWithoutResettingConversation(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	model.contextTokens = 123
-	if err := model.insertInput("wait"); err != nil {
-		t.Fatal(err)
-	}
-	controller := newTestController(model)
-	ctx := context.Background()
-	fake := testSession(model)
-
-	if _, err := controller.transition(ctx, tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.Enter}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, update := range []session.Update{
-		fake.event(agent.Event{Kind: agent.EventContextUsage, Usage: agent.Usage{TotalTokens: 456}}),
-		fake.event(agent.Event{Kind: agent.EventToolExecute, Call: agent.ToolCall{ID: "call-1", Name: "write"}}),
-	} {
-		if _, err := controller.transition(ctx, sessionEvent(update)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := controller.transition(ctx, tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.CtrlC}}); err != nil {
-		t.Fatal(err)
-	}
-	if model.activity.kind != activityCanceling || !fake.interrupted {
-		t.Fatalf("activity = %+v, interrupted = %v", model.activity, fake.interrupted)
-	}
-
-	if _, err := controller.transition(ctx, sessionEvent(fake.settle(context.Canceled))); err != nil {
-		t.Fatal(err)
-	}
-	last := model.entries[len(model.entries)-1]
-	if model.contextTokens != 456 || model.activity.kind != activityReady || last.Kind != session.EntryInfo {
-		t.Fatalf("context=%d activity=%+v blocks=%+v", model.contextTokens, model.activity, model.entries)
-	}
-}
-
 func runTest(ctx context.Context, input io.Reader, output io.Writer, options Options) (RunOutcome, error) {
 	if options.Session == nil {
 		options.Session = newFakeSession()
@@ -342,81 +273,6 @@ type terminalErrorReader struct {
 
 func (r terminalErrorReader) Read([]byte) (int, error) {
 	return 0, r.err
-}
-
-func TestHandleKeyCtrlCClearsInputBeforeExiting(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("draft"); err != nil {
-		t.Fatal(err)
-	}
-
-	exit, err := handleKey(context.Background(), model, keys.Event{Code: keys.CtrlC})
-	if err != nil || exit || len(model.input) != 0 {
-		t.Fatalf("first Ctrl-C: exit=%v err=%v input=%q", exit, err, model.inputText())
-	}
-	exit, err = handleKey(context.Background(), model, keys.Event{Code: keys.CtrlC})
-	if exit || !errors.Is(err, ErrInterrupted) {
-		t.Fatalf("second Ctrl-C: exit=%v err=%v", exit, err)
-	}
-}
-
-func TestHandleKeyShiftTabCyclesThinkingLevel(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	exit, err := handleKey(context.Background(), model, keys.Event{Code: keys.ShiftTab})
-	if level := testSession(model).Settings().ThinkingLevel; err != nil || exit || level != agent.ThinkingHigh {
-		t.Fatalf("exit=%v err=%v thinking=%q", exit, err, level)
-	}
-	if frame := renderFrame(model); !strings.Contains(frame, ansiColors(currentTheme.thinkingColor(agent.ThinkingHigh), terminalColor{}, false)) {
-		t.Fatalf("cycled thinking color missing from frame: %q", frame)
-	}
-}
-
-func TestHandleKeyCtrlLRequestsFullRedraw(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	stopped := make(chan struct{})
-	defer close(stopped)
-	controller := tuiController{
-		model: model, renderer: &tuiRenderer{}, output: io.Discard,
-		stopped: stopped,
-	}
-
-	exit, err := controller.transition(context.Background(), tuiEvent{kind: tuiEventKey, key: keys.Event{Code: keys.CtrlL}})
-	if err != nil || exit || !controller.forceRedraw {
-		t.Fatalf("exit=%v err=%v forceRedraw=%v", exit, err, controller.forceRedraw)
-	}
-}
-
-func TestHandleKeyCommands(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	for _, command := range []string{"/help", "/unknown"} {
-		if err := model.insertInput(command); err != nil {
-			t.Fatal(err)
-		}
-		if exit, err := handleKey(context.Background(), model, keys.Event{Code: keys.Enter}); err != nil || exit {
-			t.Fatalf("command %q exit=%v err=%v", command, exit, err)
-		}
-	}
-	if len(model.entries) != 2 || model.entries[0].Kind != session.EntryInfo || model.entries[1].Kind != session.EntryError {
-		t.Fatalf("blocks = %+v", model.entries)
-	}
-
-	if err := model.insertInput("/exit"); err != nil {
-		t.Fatal(err)
-	}
-	if exit, err := handleKey(context.Background(), model, keys.Event{Code: keys.Enter}); err != nil || !exit {
-		t.Fatalf("exit command exit=%v err=%v", exit, err)
-	}
-
-	if err := model.insertInput("/new"); err != nil {
-		t.Fatal(err)
-	}
-	exit, err := handleKey(context.Background(), model, keys.Event{Code: keys.Enter})
-	if err != nil || !exit {
-		t.Fatalf("new command exit=%v err=%v", exit, err)
-	}
-	if len(model.entries) != 2 {
-		t.Fatalf("blocks=%+v", model.entries)
-	}
 }
 
 func TestRunTUISubmitsInitialPrompt(t *testing.T) {

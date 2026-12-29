@@ -137,7 +137,7 @@ func NewLaunchSubagents(manager *subagent.Manager, thinkingLevels map[subagent.P
 	}}
 }
 
-func (launcher subagentLauncher) run(_ context.Context, args launchArguments, _ agent.ToolUpdateSink) (agent.ToolResult, error) {
+func (launcher subagentLauncher) run(_ context.Context, args launchArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 	tasks := make([]subagent.Task, len(args.Tasks))
 	for index, task := range args.Tasks {
 		resolved, err := launcher.resolve(subagent.Task(task))
@@ -177,8 +177,8 @@ func (launcher subagentLauncher) resolve(task subagent.Task) (subagent.Task, err
 	return task, nil
 }
 
-func (launch launchTool) Execute(ctx context.Context, arguments json.RawMessage, updates agent.ToolUpdateSink) (agent.ToolResult, error) {
-	result, err := launch.spec.Execute(ctx, arguments, updates)
+func (launch launchTool) Execute(ctx context.Context, run agent.ToolRun) (agent.ToolResult, error) {
+	result, err := launch.spec.Execute(ctx, run)
 	if result.IsError {
 		result.Presentation = &agent.ToolPresentation{Markdown: true, Lines: []string{"No subagents were started."}}
 	}
@@ -199,7 +199,7 @@ func NewWaitForSubagent(manager *subagent.Manager) agent.Tool {
 		present: func(args waitArguments) agent.ToolPresentation {
 			return waitPresentation(args, "Waiting for a subagent completion.")
 		},
-		run: func(ctx context.Context, args waitArguments, _ agent.ToolUpdateSink) (agent.ToolResult, error) {
+		run: func(ctx context.Context, args waitArguments, run agent.ToolRun) (agent.ToolResult, error) {
 			timeoutMS, err := optionalPositive(args.TimeoutMS, defaultWaitTimeoutMS, maximumWaitTimeoutMS, "timeout_ms")
 			if err != nil {
 				return agent.ToolResult{}, err
@@ -207,7 +207,7 @@ func NewWaitForSubagent(manager *subagent.Manager) agent.Tool {
 
 			waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
 			defer cancel()
-			outcome, err := manager.Wait(waitCtx)
+			outcome, err := manager.Wait(waitCtx, run.Steered)
 			if err != nil {
 				return agent.ToolResult{}, err
 			}
@@ -246,7 +246,7 @@ func NewCancelSubagents(manager *subagent.Manager) agent.Tool {
 		present: func(args cancelArguments) agent.ToolPresentation {
 			return agent.ToolPresentation{Markdown: true, Lines: args.IDs}
 		},
-		run: func(_ context.Context, args cancelArguments, _ agent.ToolUpdateSink) (agent.ToolResult, error) {
+		run: func(_ context.Context, args cancelArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 			canceled, err := manager.Cancel(args.IDs)
 			if err != nil {
 				return agent.ToolResult{}, err
@@ -275,7 +275,7 @@ func (inbox subagentInbox) Snapshot() agent.InboxBatch {
 			break
 		}
 		batch.Text = text
-		batch.MessageIDs = append(batch.MessageIDs, completions[count-1].MessageID)
+		batch.MessageIDs = append(batch.MessageIDs, completions[count-1].SubagentID)
 	}
 	return batch
 }

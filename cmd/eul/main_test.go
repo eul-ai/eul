@@ -110,10 +110,11 @@ func testRuntime(t *testing.T, cwd string, stdout, stderr *bytes.Buffer) appRunt
 	t.Chdir(cwd)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("EUL_HOME", t.TempDir())
+	levels := agent.ThinkingLevelMap{agent.ThinkingOff: "", agent.ThinkingMedium: "", agent.ThinkingHigh: ""}
 	backendRuntime := &backend.Runtime{Catalog: map[string]backend.ModelMetadata{
-		"gpt-5.6-sol":   {ThinkingLevels: agent.ThinkingLevels()},
-		"gpt-5.6-luna":  {ThinkingLevels: agent.ThinkingLevels()},
-		"gpt-5.6-terra": {ThinkingLevels: agent.ThinkingLevels()},
+		"gpt-5.6-sol":   {ThinkingLevels: levels},
+		"gpt-5.6-luna":  {ThinkingLevels: levels},
+		"gpt-5.6-terra": {ThinkingLevels: levels},
 	}}
 	authenticator := &fakeAuthenticator{}
 	selected := backend.Backend{

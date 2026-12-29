@@ -44,7 +44,7 @@ func (codec Codec) encodeInputs(inputs []agent.Input) ([]json.RawMessage, error)
 	return items, nil
 }
 
-func encodeUserContent(content []agent.ContentPart) ([]inputContentPart, error) {
+func encodeUserContent(content agent.Content) ([]inputContentPart, error) {
 	parts := make([]inputContentPart, 0, len(content))
 	for _, part := range content {
 		switch part.Kind {

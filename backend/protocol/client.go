@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend/httpclient"
@@ -37,25 +36,23 @@ type Options struct {
 	Endpoint       string
 	ErrorPrefix    string
 	PrepareRequest func(context.Context, *http.Request) error
-	ContextWindow  func(model string) int64
 }
 
 type Client struct {
-	codec         Codec
-	contextWindow func(string) int64
-	config        httpclient.JSONSSEConfig
+	codec          Codec
+	httpClient     *http.Client
+	endpoint       string
+	errorPrefix    string
+	prepareRequest func(context.Context, *http.Request) error
 }
 
 func New(options Options) *Client {
 	return &Client{
-		codec:         options.Codec,
-		contextWindow: options.ContextWindow,
-		config: httpclient.JSONSSEConfig{
-			HTTPClient:     httpclient.CloneNoRedirects(options.HTTPClient, 0),
-			Endpoint:       options.Endpoint,
-			ErrorConfig:    httpclient.APIErrorConfig{Prefix: options.ErrorPrefix},
-			PrepareRequest: options.PrepareRequest,
-		},
+		codec:          options.Codec,
+		httpClient:     httpclient.CloneNoRedirects(options.HTTPClient, 0),
+		endpoint:       options.Endpoint,
+		errorPrefix:    options.ErrorPrefix,
+		prepareRequest: options.PrepareRequest,
 	}
 }
 
@@ -76,7 +73,7 @@ func (client *Client) Generate(ctx context.Context, request agent.Request, obser
 
 	state, err := EncodeState(input, result.Output)
 	if err != nil {
-		return agent.Response{}, client.errorf("%v", err)
+		return agent.Response{}, client.wrap(err)
 	}
 	return agent.Response{Text: result.Text, ToolCalls: result.ToolCalls, State: state, Usage: result.Usage, CostUSD: result.CostUSD}, nil
 }
@@ -98,12 +95,12 @@ func (client *Client) Compact(ctx context.Context, request agent.Request) (agent
 	}
 	summary, err := validateSummary(result.Text, len(result.ToolCalls))
 	if err != nil {
-		return agent.CompactResponse{}, client.errorf("%v", err)
+		return agent.CompactResponse{}, client.wrap(err)
 	}
 
 	state, err := EncodeState(wire.SummaryItems(formatSummary(summary), continueTask))
 	if err != nil {
-		return agent.CompactResponse{}, client.errorf("encode summary state: %v", err)
+		return agent.CompactResponse{}, client.errorf("encode summary state: %w", err)
 	}
 	return agent.CompactResponse{State: state, Usage: result.Usage, CostUSD: result.CostUSD}, nil
 }
@@ -111,33 +108,11 @@ func (client *Client) Compact(ctx context.Context, request agent.Request) (agent
 func (client *Client) build(request agent.Request) (Wire, []json.RawMessage, error) {
 	history, err := DecodeState(request.State)
 	if err != nil {
-		return nil, nil, client.errorf("%v", err)
+		return nil, nil, client.wrap(err)
 	}
 	wire, newItems, err := client.codec.Build(request, history)
 	if err != nil {
-		return nil, nil, client.errorf("build request: %v", err)
+		return nil, nil, client.errorf("build request: %w", err)
 	}
 	return wire, slices.Concat(history, newItems), nil
-}
-
-func (client *Client) Complete(ctx context.Context, wire Wire, observer agent.StreamObserver, operation string) (Result, error) {
-	return httpclient.CompleteJSONSSE(ctx, client.config, wire, operation, func(body io.Reader) (Result, error) {
-		return wire.Read(body, observer)
-	})
-}
-
-func (client *Client) ShouldCompact(request agent.Request, usage agent.Usage) bool {
-	return shouldCompact(request, usage, client.contextWindow(request.Model))
-}
-
-func (*Client) ShouldCompactAfterError(_ agent.Request, err error) bool {
-	return httpclient.IsContextLimit(err)
-}
-
-func (*Client) RetryGeneration(err error, failedAttempts int) (time.Duration, bool) {
-	return httpclient.RetryGeneration(err, failedAttempts)
-}
-
-func (client *Client) errorf(format string, arguments ...any) error {
-	return client.config.ErrorConfig.Errorf(format, arguments...)
 }

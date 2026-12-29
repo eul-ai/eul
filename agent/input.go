@@ -1,6 +1,9 @@
 package agent
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type InputKind string
 
@@ -28,13 +31,35 @@ type ContentPart struct {
 	Image *Image          `json:"image,omitempty"`
 }
 
+type Content []ContentPart
+
+func TextContent(text string) Content {
+	return Content{{Kind: ContentPartText, Text: text}}
+}
+
+func (content Content) Text() string {
+	var text strings.Builder
+	for _, part := range content {
+		if part.Kind == ContentPartText {
+			text.WriteString(part.Text)
+		}
+	}
+	return text.String()
+}
+
+func (content Content) HasImage() bool {
+	return slices.ContainsFunc(content, func(part ContentPart) bool {
+		return part.Kind == ContentPartImage
+	})
+}
+
 type Input struct {
-	Kind    InputKind     `json:"kind"`
-	Text    string        `json:"text"`
-	Content []ContentPart `json:"content,omitempty"`
-	CallID  string        `json:"call_id"`
-	Tool    string        `json:"tool"`
-	IsError bool          `json:"is_error"`
+	Kind    InputKind `json:"kind"`
+	Text    string    `json:"text"`
+	Content Content   `json:"content,omitempty"`
+	CallID  string    `json:"call_id"`
+	Tool    string    `json:"tool"`
+	IsError bool      `json:"is_error"`
 }
 
 func NewUserInput(parts ...ContentPart) Input {
@@ -42,7 +67,7 @@ func NewUserInput(parts ...ContentPart) Input {
 }
 
 func NewTextInput(text string) Input {
-	return NewUserInput(ContentPart{Kind: ContentPartText, Text: text})
+	return NewUserInput(TextContent(text)...)
 }
 
 func NewInboxInput(text string) Input {
@@ -64,11 +89,5 @@ func (input Input) PlainText() string {
 		return input.Text
 	}
 
-	var text strings.Builder
-	for _, part := range input.Content {
-		if part.Kind == ContentPartText {
-			text.WriteString(part.Text)
-		}
-	}
-	return text.String()
+	return input.Content.Text()
 }

@@ -43,7 +43,7 @@ func (t *turn) executeToolRound(calls []ToolCall) ([]Input, error) {
 	completions := make(chan toolCompletion, len(calls))
 	for index, call := range calls {
 		go func() {
-			result, err := t.executeTool(context.WithValue(roundCtx, steeringSignalKey{}, steering), call)
+			result, err := t.executeTool(roundCtx, call, steering)
 			completions <- toolCompletion{index: index, call: call, result: result, err: err}
 		}()
 	}
@@ -96,13 +96,17 @@ func (t *turn) beginToolRound(calls []ToolCall) error {
 	return t.ctx.Err()
 }
 
-func (t *turn) executeTool(ctx context.Context, call ToolCall) (ToolResult, error) {
+func (t *turn) executeTool(ctx context.Context, call ToolCall, steering <-chan struct{}) (ToolResult, error) {
 	tool, ok := t.engine.tools[call.Name]
 	if !ok {
 		return ToolResult{CallID: call.ID, Tool: call.Name, Output: fmt.Sprintf("unknown tool %q", call.Name), IsError: true}, nil
 	}
 
-	result, err := tool.Execute(ctx, call.Arguments, t.tools.update(call))
+	result, err := tool.Execute(ctx, ToolRun{
+		Arguments: call.Arguments,
+		Update:    func(presentation ToolPresentation) error { return t.tools.update(call, presentation) },
+		Steered:   steering,
+	})
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:

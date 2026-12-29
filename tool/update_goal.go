@@ -27,7 +27,7 @@ func NewUpdateGoal(goal *agent.Goal) agent.Tool {
 		present: func(args updateGoalArguments) agent.ToolPresentation {
 			return agent.ToolPresentation{Arguments: args.Status}
 		},
-		run: func(_ context.Context, args updateGoalArguments, _ agent.ToolUpdateSink) (agent.ToolResult, error) {
+		run: func(_ context.Context, args updateGoalArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 			if args.Status != "complete" {
 				return agent.ToolResult{}, errors.New(`status must be "complete"`)
 			}

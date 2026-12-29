@@ -12,7 +12,7 @@ func TestUpdateGoalMarksActiveGoalComplete(t *testing.T) {
 	if err := goal.Set("finish"); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewUpdateGoal(goal).Execute(context.Background(), []byte(`{"status":"complete"}`), discardUpdates)
+	result, err := NewUpdateGoal(goal).Execute(context.Background(), testRun(`{"status":"complete"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestUpdateGoalRejectsInvalidStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := NewUpdateGoal(goal).Execute(context.Background(), []byte(`{"status":"paused"}`), discardUpdates)
+	result, err := NewUpdateGoal(goal).Execute(context.Background(), testRun(`{"status":"paused"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestUpdateGoalIgnoresInactiveGoal(t *testing.T) {
 	}
 
 	for _, goal := range []*agent.Goal{{}, complete} {
-		result, err := NewUpdateGoal(goal).Execute(context.Background(), []byte(`{"status":"complete"}`), discardUpdates)
+		result, err := NewUpdateGoal(goal).Execute(context.Background(), testRun(`{"status":"complete"}`))
 		if err != nil {
 			t.Fatal(err)
 		}

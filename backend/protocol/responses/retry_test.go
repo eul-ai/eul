@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 )
 
 func TestClientBoundsHTTPErrors(t *testing.T) {
@@ -22,11 +20,7 @@ func TestClientBoundsHTTPErrors(t *testing.T) {
 	server := responseServer(t, http.StatusBadRequest, strings.Repeat(key+" ", 10_000))
 	client := newTestClient(t, key, Options{HTTPClient: server})
 	_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-	if err == nil {
-		t.Fatal("Generate() succeeded")
-	}
-	var responseErr *backendhttp.APIResponseError
-	if !errors.As(err, &responseErr) || responseErr.StatusCode() != http.StatusBadRequest || len(err.Error()) > 64*1024 {
+	if err == nil || !strings.Contains(err.Error(), "400") || len(err.Error()) > 64*1024 {
 		t.Fatalf("bounded error = %q (%d bytes)", err, len(err.Error()))
 	}
 }
@@ -35,9 +29,13 @@ func TestClientParsesStructuredHTTPError(t *testing.T) {
 	server := responseServer(t, http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error","code":"rate_limit","message":"slow down"}}`)
 	client := newTestClient(t, "key", Options{HTTPClient: server})
 	_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-	var responseErr *backendhttp.APIResponseError
-	if !errors.As(err, &responseErr) || responseErr.StatusCode() != http.StatusTooManyRequests || responseErr.Detail().Type != "rate_limit_error" || responseErr.Detail().Code != "rate_limit" || responseErr.Detail().Message != "slow down" {
-		t.Fatalf("Generate() error = %v", err)
+	if err == nil {
+		t.Fatal("Generate() succeeded")
+	}
+	for _, want := range []string{"429", "rate_limit_error", "rate_limit", "slow down"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Generate() error = %v, want it to contain %q", err, want)
+		}
 	}
 }
 
@@ -47,8 +45,7 @@ func TestClientIncludesProviderHTTPErrorDetail(t *testing.T) {
 	client := newTestClient(t, key, Options{HTTPClient: server})
 
 	_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-	var responseErr *backendhttp.APIResponseError
-	if !errors.As(err, &responseErr) || responseErr.StatusCode() != http.StatusBadRequest {
+	if err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("Generate() error = %v", err)
 	}
 	if message := err.Error(); !strings.Contains(message, "Google AI Studio") || !strings.Contains(message, "Corrupted thought signature") {
@@ -62,10 +59,10 @@ func TestClientClassifiesContextLimitErrorsForCompaction(t *testing.T) {
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		if err == nil || !backendhttp.IsContextLimit(err) {
-			t.Fatalf("Generate() error = %v, should compact = %t", err, backendhttp.IsContextLimit(err))
+		if err == nil || !errors.Is(err, agent.ErrContextLimit) {
+			t.Fatalf("Generate() error = %v, should compact = %t", err, errors.Is(err, agent.ErrContextLimit))
 		}
-		if _, retry := client.RetryGeneration(err, 1); retry {
+		if _, retry := errors.AsType[*agent.RetryableError](err); retry {
 			t.Fatal("context limit error was classified as a transient retry")
 		}
 	})
@@ -75,8 +72,8 @@ func TestClientClassifiesContextLimitErrorsForCompaction(t *testing.T) {
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		if err == nil || !backendhttp.IsContextLimit(err) {
-			t.Fatalf("Generate() error = %v, should compact = %t", err, backendhttp.IsContextLimit(err))
+		if err == nil || !errors.Is(err, agent.ErrContextLimit) {
+			t.Fatalf("Generate() error = %v, should compact = %t", err, errors.Is(err, agent.ErrContextLimit))
 		}
 	})
 
@@ -88,8 +85,8 @@ func TestClientClassifiesContextLimitErrorsForCompaction(t *testing.T) {
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		if err == nil || !backendhttp.IsContextLimit(err) {
-			t.Fatalf("Generate() error = %v, should compact = %t", err, backendhttp.IsContextLimit(err))
+		if err == nil || !errors.Is(err, agent.ErrContextLimit) {
+			t.Fatalf("Generate() error = %v, should compact = %t", err, errors.Is(err, agent.ErrContextLimit))
 		}
 	})
 
@@ -98,8 +95,8 @@ func TestClientClassifiesContextLimitErrorsForCompaction(t *testing.T) {
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		if err == nil || !backendhttp.IsContextLimit(err) {
-			t.Fatalf("Generate() error = %v, should compact = %t", err, backendhttp.IsContextLimit(err))
+		if err == nil || !errors.Is(err, agent.ErrContextLimit) {
+			t.Fatalf("Generate() error = %v, should compact = %t", err, errors.Is(err, agent.ErrContextLimit))
 		}
 	})
 }
@@ -119,7 +116,7 @@ func TestClientRetriesTransientGenerationThroughEngine(t *testing.T) {
 	engine := agent.New(client, nil, agent.Options{Model: "test-model"})
 
 	var retries []agent.Event
-	result, err := engine.Run(context.Background(), []agent.ContentPart{{Kind: agent.ContentPartText, Text: "hello"}}, func(event agent.Event) error {
+	result, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "hello"}}, func(event agent.Event) error {
 		if event.Kind == agent.EventGenerationRetry {
 			retries = append(retries, event)
 		}
@@ -148,7 +145,7 @@ func TestClientRetriesInterruptedStreamAfterToolCallDelivery(t *testing.T) {
 	client := newTestClient(t, "key", Options{HTTPClient: server})
 	engine := agent.New(client, nil, agent.Options{Model: "test-model"})
 
-	result, err := engine.Run(context.Background(), []agent.ContentPart{{Kind: agent.ContentPartText, Text: "hello"}}, func(agent.Event) error { return nil })
+	result, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "hello"}}, func(agent.Event) error { return nil })
 	if err != nil || result.Text != "recovered" || calls.Load() != 2 {
 		t.Fatalf("result = %+v, error = %v, calls = %d", result, err, calls.Load())
 	}
@@ -177,11 +174,10 @@ func TestClientRetriesTerminalFailureAfterDelivery(t *testing.T) {
 		delivered++
 		return nil
 	}, nil, nil)
-	var failure *backendhttp.FailureError
-	if delivered != 1 || !errors.As(err, &failure) {
+	if delivered != 1 || err == nil {
 		t.Fatalf("deliveries=%d error=%v", delivered, err)
 	}
-	if _, retry := client.RetryGeneration(err, 1); !retry {
+	if _, retry := errors.AsType[*agent.RetryableError](err); !retry {
 		t.Fatal("partial terminal failure is not retryable")
 	}
 }
@@ -207,7 +203,7 @@ func TestClientRetriesDeadlineAfterDelivery(t *testing.T) {
 	if delivered != 1 || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("deliveries=%d error=%v", delivered, err)
 	}
-	if _, retry := client.RetryGeneration(err, 1); !retry {
+	if _, retry := errors.AsType[*agent.RetryableError](err); !retry {
 		t.Fatal("partial deadline response is not retryable")
 	}
 }
@@ -241,9 +237,8 @@ func TestClientClassifiesTransientGenerationErrorsForRetry(t *testing.T) {
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		delay, retry := client.RetryGeneration(err, 1)
-		if err == nil || !retry || delay <= 0 {
-			t.Fatalf("Generate() error = %v, delay = %s, retry = %t", err, delay, retry)
+		if _, retry := errors.AsType[*agent.RetryableError](err); !retry {
+			t.Fatalf("Generate() error = %v, retry = %t", err, retry)
 		}
 	})
 
@@ -255,7 +250,7 @@ func TestClientClassifiesTransientGenerationErrorsForRetry(t *testing.T) {
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		if _, retry := client.RetryGeneration(err, 1); err == nil || !retry {
+		if _, retry := errors.AsType[*agent.RetryableError](err); err == nil || !retry {
 			t.Fatalf("Generate() error = %v, retry = %t", err, retry)
 		}
 	})
@@ -274,12 +269,12 @@ func TestClientClassifiesTransientGenerationErrorsForRetry(t *testing.T) {
 		})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		if _, retry := client.RetryGeneration(err, 1); err == nil || !retry {
+		if _, retry := errors.AsType[*agent.RetryableError](err); err == nil || !retry {
 			t.Fatalf("Generate() error = %v, retry = %t", err, retry)
 		}
 	})
 
-	t.Run("Retry-After is bounded", func(t *testing.T) {
+	t.Run("Retry-After", func(t *testing.T) {
 		server := handlerClient(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 			writer.Header().Set("Content-Type", "application/json")
 			writer.Header().Set("Retry-After", "600")
@@ -289,29 +284,28 @@ func TestClientClassifiesTransientGenerationErrorsForRetry(t *testing.T) {
 		client := newTestClient(t, "key", Options{HTTPClient: server})
 
 		_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-		delay, retry := client.RetryGeneration(err, 1)
-		if err == nil || !retry || delay != 5*time.Minute {
-			t.Fatalf("Generate() error = %v, delay = %s, retry = %t", err, delay, retry)
+		if retryable, retry := errors.AsType[*agent.RetryableError](err); !retry || retryable.After != 10*time.Minute {
+			t.Fatalf("Generate() error = %v, retry = %t", err, retry)
 		}
 	})
 }
 
-func TestClientDoesNotRetryPermanentOrObserverErrors(t *testing.T) {
+func TestClientReportsPermanentAndObserverErrors(t *testing.T) {
 	server := responseServer(t, http.StatusBadRequest, `{"error":{"type":"invalid_request_error","message":"bad request"}}`)
 	client := newTestClient(t, "key", Options{HTTPClient: server})
 	_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
-	if _, retry := client.RetryGeneration(err, 1); err == nil || retry {
+	if _, retry := errors.AsType[*agent.RetryableError](err); err == nil || retry {
 		t.Fatalf("HTTP error = %v, retry = %t", err, retry)
 	}
-	if backendhttp.IsContextLimit(err) {
+	if errors.Is(err, agent.ErrContextLimit) {
 		t.Fatalf("permanent HTTP error was classified for compaction: %v", err)
 	}
 
 	server = responseServer(t, http.StatusOK, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}]}`)
 	client = newTestClient(t, "key", Options{HTTPClient: server})
-	sinkErr := &net.DNSError{IsTimeout: true, Err: "sink timeout", Name: "sink"}
+	sinkErr := errors.New("sink failed")
 	_, err = generate(client, context.Background(), baseRequest(), func(string) error { return sinkErr }, nil, nil)
-	if _, retry := client.RetryGeneration(err, 1); !errors.Is(err, sinkErr) || retry {
-		t.Fatalf("observer error = %v, retry = %t", err, retry)
+	if !errors.Is(err, sinkErr) {
+		t.Fatalf("observer error = %v", err)
 	}
 }

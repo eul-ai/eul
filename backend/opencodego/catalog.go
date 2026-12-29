@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/httpclient"
 )
 
 const (
@@ -34,7 +34,7 @@ func (loader *catalogLoader) Load(ctx context.Context) (catalogProvider, error) 
 	}
 
 	var providers map[string]json.RawMessage
-	if err := backendhttp.GetJSON(ctx, loader.client, loader.url, func(request *http.Request) {
+	if err := httpclient.GetJSON(ctx, loader.client, loader.url, func(request *http.Request) {
 		request.Header.Set("User-Agent", "eul")
 	}, &providers); err != nil {
 		return catalogProvider{}, err

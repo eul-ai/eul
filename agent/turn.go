@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
 
 type conversationState struct {
@@ -100,7 +99,7 @@ func (t *turn) generate() (Response, error) {
 		t.inbox = t.engine.inbox.Snapshot()
 	}
 	request := t.decorate(t.request())
-	if t.engine.provider.ShouldCompact(request, t.current.usage) {
+	if shouldCompact(request, t.current.usage, t.engine.contextWindow) {
 		if err := t.compact(); err != nil {
 			return Response{}, err
 		}
@@ -108,7 +107,7 @@ func (t *turn) generate() (Response, error) {
 	}
 
 	response, observed, err := t.generateWithRetry(request)
-	if err == nil || observed || t.ctx.Err() != nil || !t.engine.provider.ShouldCompactAfterError(t.request(), err) {
+	if err == nil || observed || t.ctx.Err() != nil || !errors.Is(err, ErrContextLimit) {
 		return response, err
 	}
 	if err := t.compact(); err != nil {
@@ -144,7 +143,7 @@ func (t *turn) generateWithRetry(request Request) (Response, bool, error) {
 			return Response{}, true, closeErr
 		}
 
-		delay, retry := t.engine.provider.RetryGeneration(err, failedAttempts)
+		delay, retry := generationRetryDelay(err, failedAttempts)
 		if !retry {
 			return Response{}, observed, fmt.Errorf("agent: generate response: %w", err)
 		}
@@ -154,24 +153,6 @@ func (t *turn) generateWithRetry(request Request) (Response, bool, error) {
 		if err := waitForRetry(t.ctx, delay); err != nil {
 			return Response{}, observed, err
 		}
-	}
-}
-
-func waitForRetry(ctx context.Context, delay time.Duration) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if delay <= 0 {
-		return nil
-	}
-
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
 	}
 }
 
@@ -232,10 +213,8 @@ func (t *turn) deliver(next pendingContinuation) error {
 
 func (t *turn) commit() error {
 	t.engine.conversation = t.current
-	if !t.engine.checkpointing {
+	if t.engine.save == nil {
 		return nil
 	}
-
-	checkpoint := t.engine.checkpointLocked()
-	return t.sink(Event{Kind: EventCheckpoint, Checkpoint: &checkpoint})
+	return t.engine.save(t.engine.checkpointLocked())
 }

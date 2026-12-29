@@ -2,56 +2,28 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"testing"
-	"time"
 )
 
 type providerStep func(context.Context, Request, TextSink) (Response, error)
 
-// providerFunc is a provider that never retries or compacts. Fakes embed it to
-// inherit those defaults.
 type providerFunc func(context.Context, Request, StreamObserver) (Response, error)
 
 func (generate providerFunc) Generate(ctx context.Context, request Request, observer StreamObserver) (Response, error) {
 	return generate(ctx, request, observer)
 }
 
-func (providerFunc) RetryGeneration(error, int) (time.Duration, bool) { return 0, false }
-
-func (providerFunc) ShouldCompact(Request, Usage) bool { return false }
-
 func (providerFunc) Compact(context.Context, Request) (CompactResponse, error) {
 	return CompactResponse{}, errors.New("compaction is unavailable")
 }
-
-func (providerFunc) ShouldCompactAfterError(Request, error) bool { return false }
 
 func streamingProviderFunc(generate func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error)) providerFunc {
 	return func(ctx context.Context, request Request, observer StreamObserver) (Response, error) {
 		return generate(ctx, request, observer.Text, observer.Reasoning, observer.ToolCall)
 	}
-}
-
-type retryingProvider struct {
-	providerFunc
-	generate func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error)
-	retry    func(error, int) (time.Duration, bool)
-}
-
-func (p *retryingProvider) Generate(ctx context.Context, request Request, observer StreamObserver) (Response, error) {
-	return streamingProviderFunc(p.generate).Generate(ctx, request, observer)
-}
-
-func (p *retryingProvider) RetryGeneration(err error, failedAttempts int) (time.Duration, bool) {
-	return p.retry(err, failedAttempts)
-}
-
-func textParts(text string) []ContentPart {
-	return []ContentPart{{Kind: ContentPartText, Text: text}}
 }
 
 type scriptedProvider struct {
@@ -82,44 +54,18 @@ func (p *scriptedProvider) Generate(ctx context.Context, request Request, observ
 
 type compactingProvider struct {
 	Provider
-	shouldCompact           func(Request, Usage) bool
-	shouldCompactAfterError func(Request, error) bool
-	compact                 func(context.Context, Request) (CompactResponse, error)
-}
-
-func (p *compactingProvider) ShouldCompact(request Request, usage Usage) bool {
-	return p.shouldCompact != nil && p.shouldCompact(request, usage)
-}
-
-func (p *compactingProvider) ShouldCompactAfterError(request Request, err error) bool {
-	return p.shouldCompactAfterError != nil && p.shouldCompactAfterError(request, err)
+	compact func(context.Context, Request) (CompactResponse, error)
 }
 
 func (p *compactingProvider) Compact(ctx context.Context, request Request) (CompactResponse, error) {
 	return p.compact(ctx, request)
 }
 
-type retryingCompactingProvider struct {
-	*retryingProvider
-	shouldCompactAfterError func(Request, error) bool
-	compact                 func(context.Context, Request) (CompactResponse, error)
-}
-
-func (p *retryingCompactingProvider) ShouldCompact(Request, Usage) bool { return false }
-
-func (p *retryingCompactingProvider) ShouldCompactAfterError(request Request, err error) bool {
-	return p.shouldCompactAfterError(request, err)
-}
-
-func (p *retryingCompactingProvider) Compact(ctx context.Context, request Request) (CompactResponse, error) {
-	return p.compact(ctx, request)
-}
-
 type fakeToolbox struct {
-	definitions        []ToolDefinition
-	presentation       func(name, rawArguments string) ToolPresentation
-	execute            func(context.Context, ToolCall) (ToolResult, error)
-	executeWithUpdates func(context.Context, ToolCall, ToolUpdateSink) (ToolResult, error)
+	definitions  []ToolDefinition
+	presentation func(name, rawArguments string) ToolPresentation
+	execute      func(context.Context, ToolCall) (ToolResult, error)
+	run          func(context.Context, ToolCall, ToolRun) (ToolResult, error)
 }
 
 func (toolbox *fakeToolbox) tools() []Tool {
@@ -146,11 +92,11 @@ func (tool fakeTool) Presentation(rawArguments string) ToolPresentation {
 	return tool.toolbox.presentation(tool.definition.Name, rawArguments)
 }
 
-func (tool fakeTool) Execute(ctx context.Context, arguments json.RawMessage, updates ToolUpdateSink) (ToolResult, error) {
-	call := ToolCall{Name: tool.definition.Name, Arguments: arguments}
+func (tool fakeTool) Execute(ctx context.Context, run ToolRun) (ToolResult, error) {
+	call := ToolCall{Name: tool.definition.Name, Arguments: run.Arguments}
 	switch {
-	case tool.toolbox.executeWithUpdates != nil:
-		return tool.toolbox.executeWithUpdates(ctx, call, updates)
+	case tool.toolbox.run != nil:
+		return tool.toolbox.run(ctx, call, run)
 	case tool.toolbox.execute != nil:
 		return tool.toolbox.execute(ctx, call)
 	default:
@@ -187,12 +133,12 @@ func TestEngineClearsQueuedSteeringAfterFailure(t *testing.T) {
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("start"), discardEvents)
+		_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
 		done <- err
 	}()
 
 	<-started
-	if !engine.Steer(textParts("queued")) {
+	if !engine.Steer(TextContent("queued")) {
 		t.Fatal("active engine rejected steering")
 	}
 	close(release)
@@ -202,10 +148,10 @@ func TestEngineClearsQueuedSteeringAfterFailure(t *testing.T) {
 	if queued := engine.ClearSteering(); len(queued) != 0 {
 		t.Fatalf("stale steering = %+v", queued)
 	}
-	if engine.Steer(textParts("late")) {
+	if engine.Steer(TextContent("late")) {
 		t.Fatal("failed engine accepted steering")
 	}
-	result, err := engine.Run(context.Background(), textParts("next"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("next"), discardEvents)
 	if err != nil || result.Text != "recovered" {
 		t.Fatalf("recovery result = %+v, error = %v", result, err)
 	}
@@ -222,12 +168,12 @@ func TestEngineRejectsConcurrentOperations(t *testing.T) {
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("first"), discardEvents)
+		_, err := engine.Run(context.Background(), TextContent("first"), discardEvents)
 		done <- err
 	}()
 	<-started
 
-	if _, err := engine.Run(context.Background(), textParts("second"), discardEvents); !errors.Is(err, errEngineBusy) {
+	if _, err := engine.Run(context.Background(), TextContent("second"), discardEvents); !errors.Is(err, errEngineBusy) {
 		t.Fatalf("concurrent Run() error = %v", err)
 	}
 	if err := engine.Compact(context.Background(), discardEvents); !errors.Is(err, errEngineBusy) {
@@ -263,7 +209,7 @@ func TestEngineUsesThinkingLevelChangedDuringRunForNextGeneration(t *testing.T) 
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("first"), discardEvents)
+		_, err := engine.Run(context.Background(), TextContent("first"), discardEvents)
 		done <- err
 	}()
 	<-started
@@ -299,7 +245,7 @@ func TestEngineUsesFastModeChangedDuringRunForNextGeneration(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("first"), discardEvents)
+		_, err := engine.Run(context.Background(), TextContent("first"), discardEvents)
 		done <- err
 	}()
 	<-started
@@ -327,13 +273,13 @@ func TestEngineSendsCurrentThinkingLevel(t *testing.T) {
 	}}
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
 
-	if _, err := engine.Run(context.Background(), textParts("first"), discardEvents); err != nil {
+	if _, err := engine.Run(context.Background(), TextContent("first"), discardEvents); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.settings.SetThinkingLevel(ThinkingHigh); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.Run(context.Background(), textParts("second"), discardEvents); err != nil {
+	if _, err := engine.Run(context.Background(), TextContent("second"), discardEvents); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.settings.SetThinkingLevel("extreme"); err == nil {
@@ -352,7 +298,7 @@ func TestEngineRejectsPreCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := engine.Run(ctx, textParts("canceled"), discardEvents); !errors.Is(err, context.Canceled) {
+	if _, err := engine.Run(ctx, TextContent("canceled"), discardEvents); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
 	}
 }
@@ -374,7 +320,7 @@ func TestEngineRunContent(t *testing.T) {
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
 	image := &Image{MediaType: "image/png", Data: []byte("png")}
 
-	if _, err := engine.Run(context.Background(), []ContentPart{
+	if _, err := engine.Run(context.Background(), Content{
 		{Kind: ContentPartText, Text: "describe "},
 		{Kind: ContentPartImage, Image: image},
 		{Kind: ContentPartText, Text: " please"},
@@ -393,7 +339,7 @@ func TestEnginePreservesTextOnlyContent(t *testing.T) {
 		},
 	}}
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	if _, err := engine.Run(context.Background(), []ContentPart{
+	if _, err := engine.Run(context.Background(), Content{
 		{Kind: ContentPartText, Text: "before"},
 		{Kind: ContentPartText, Text: "after"},
 	}, discardEvents); err != nil {

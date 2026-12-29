@@ -24,7 +24,7 @@ func TestOpenChecksAuthenticationAndCreatesProvider(t *testing.T) {
 
 func TestDefaultModelsAreSupported(t *testing.T) {
 	defaults := New().Models
-	opened := catalog()
+	opened := models
 	for _, model := range []string{defaults.Main, defaults.Fast, defaults.Balanced} {
 		if metadata, ok := opened[model]; !ok || !metadata.FastMode || metadata.ContextWindow != 272_000 {
 			t.Fatalf("model %q metadata = %+v", model, metadata)

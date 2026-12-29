@@ -78,7 +78,7 @@ func TestEngineRunsToolLoopAndCarriesProviderState(t *testing.T) {
 
 	engine := newTestEngine(t, provider, toolbox, Options{Model: "test-model"})
 	var events []Event
-	result, err := engine.Run(context.Background(), textParts("inspect the file"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("inspect the file"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	})
@@ -97,7 +97,7 @@ func TestEngineRunsToolLoopAndCarriesProviderState(t *testing.T) {
 		t.Fatalf("unexpected event payloads: %+v", events)
 	}
 
-	next, err := engine.Run(context.Background(), textParts("next question"), discardEvents)
+	next, err := engine.Run(context.Background(), TextContent("next question"), discardEvents)
 	if err != nil {
 		t.Fatalf("second Run() error = %v", err)
 	}
@@ -107,46 +107,35 @@ func TestEngineRunsToolLoopAndCarriesProviderState(t *testing.T) {
 	}
 }
 
-func TestCompleteToolCallSnapshotPreservesRawJSON(t *testing.T) {
-	call := ToolCall{ID: "call-1", Name: "write", Arguments: json.RawMessage(`{"path":"demo.go"}`)}
-	snapshot := completeToolCallSnapshot(call)
-	if snapshot.ID != call.ID || snapshot.Name != call.Name || !snapshot.Complete || snapshot.RawArguments != string(call.Arguments) {
-		t.Fatalf("snapshot = %+v", snapshot)
-	}
-}
-
-func TestToolPresentationCloneAndEqual(t *testing.T) {
+func TestToolPresentationEqual(t *testing.T) {
 	presentation := ToolPresentation{
 		Diff:      []ToolDiffLine{{Kind: ToolDiffLineAdded, NewLine: 2, Text: "new"}},
 		TailLines: 5,
 		Elapsed:   2 * time.Second,
 	}
-	cloned := presentation.Clone()
-	if !presentation.Equal(cloned) {
-		t.Fatalf("cloned presentation differs: original=%+v clone=%+v", presentation, cloned)
+	changed := presentation
+	changed.Diff = slices.Clone(presentation.Diff)
+	if !presentation.Equal(changed) {
+		t.Fatalf("equal presentations differ: %+v and %+v", presentation, changed)
 	}
-	changed := cloned
+	changed.Diff[0].Text = "changed"
+	if presentation.Equal(changed) {
+		t.Fatal("presentations with different diffs compare equal")
+	}
+	changed = presentation
 	changed.TailLines++
 	if presentation.Equal(changed) {
 		t.Fatal("presentations with different tail limits compare equal")
 	}
-	changed = cloned
+	changed = presentation
 	changed.Elapsed++
 	if presentation.Equal(changed) {
 		t.Fatal("presentations with different elapsed times compare equal")
 	}
-	changed = cloned
+	changed = presentation
 	changed.LinesTruncated = !changed.LinesTruncated
 	if presentation.Equal(changed) {
 		t.Fatal("presentations with different truncation states compare equal")
-	}
-
-	cloned.Diff[0].Text = "changed"
-	if presentation.Diff[0].Text != "new" {
-		t.Fatalf("clone shares diff storage: original=%+v clone=%+v", presentation, cloned)
-	}
-	if presentation.Equal(cloned) {
-		t.Fatalf("different presentations compare equal: original=%+v clone=%+v", presentation, cloned)
 	}
 }
 
@@ -168,7 +157,7 @@ func TestEngineUsesResultPresentationOnlyOnToolEnd(t *testing.T) {
 	}}
 	var events []Event
 	engine := newTestEngine(t, provider, toolbox, Options{})
-	if _, err := engine.Run(context.Background(), textParts("edit"), func(event Event) error {
+	if _, err := engine.Run(context.Background(), TextContent("edit"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	}); err != nil {
@@ -210,7 +199,7 @@ func TestEngineStreamsToolPresentationBeforeGenerationAndExecutionFinish(t *test
 			t.Fatalf("partial tool call was not delivered before execution: executed=%v events=%v", executed, eventKinds(events))
 		}
 		if err := onToolCall(ToolCallSnapshot{
-			ID: "write-1", Name: "write", RawArguments: `{"path":"demo.go","content":"hello"}`, Complete: true,
+			ID: "write-1", Name: "write", RawArguments: `{"path":"demo.go","content":"hello"}`,
 		}); err != nil {
 			return Response{}, err
 		}
@@ -225,9 +214,9 @@ func TestEngineStreamsToolPresentationBeforeGenerationAndExecutionFinish(t *test
 			}
 			return ToolPresentation{Lines: []string{content}}
 		},
-		executeWithUpdates: func(_ context.Context, _ ToolCall, updates ToolUpdateSink) (ToolResult, error) {
+		run: func(_ context.Context, _ ToolCall, run ToolRun) (ToolResult, error) {
 			executed = true
-			if err := updates.Update(ToolPresentation{
+			if err := run.Update(ToolPresentation{
 				Lines: []string{"written"},
 				Diff:  []ToolDiffLine{{Kind: ToolDiffLineAdded, NewLine: 1, Text: "written"}},
 			}); err != nil {
@@ -238,7 +227,7 @@ func TestEngineStreamsToolPresentationBeforeGenerationAndExecutionFinish(t *test
 	}
 
 	engine := newTestEngine(t, provider, toolbox, Options{Model: "test-model"})
-	if _, err := engine.Run(context.Background(), textParts("write"), func(event Event) error {
+	if _, err := engine.Run(context.Background(), TextContent("write"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	}); err != nil {
@@ -268,7 +257,7 @@ func TestEngineSerializesConcurrentToolSnapshots(t *testing.T) {
 			go func() {
 				defer wait.Done()
 				raw := `{"path":"` + id + `.txt"}`
-				if err := onToolCall(ToolCallSnapshot{ID: id, Name: "write", RawArguments: raw, Complete: true}); err != nil {
+				if err := onToolCall(ToolCallSnapshot{ID: id, Name: "write", RawArguments: raw}); err != nil {
 					t.Errorf("snapshot %s: %v", id, err)
 				}
 			}()
@@ -279,13 +268,13 @@ func TestEngineSerializesConcurrentToolSnapshots(t *testing.T) {
 			{ID: "two", Name: "write", Arguments: json.RawMessage(`{"path":"two.txt"}`)},
 		}}, nil
 	})
-	toolbox := &fakeToolbox{definitions: toolDefinitions("write"), executeWithUpdates: func(_ context.Context, call ToolCall, updates ToolUpdateSink) (ToolResult, error) {
+	toolbox := &fakeToolbox{definitions: toolDefinitions("write"), run: func(_ context.Context, call ToolCall, run ToolRun) (ToolResult, error) {
 		var wait sync.WaitGroup
 		for _, line := range []string{"first", "second"} {
 			wait.Add(1)
 			go func() {
 				defer wait.Done()
-				if err := updates.Update(ToolPresentation{Lines: []string{line}}); err != nil {
+				if err := run.Update(ToolPresentation{Lines: []string{line}}); err != nil {
 					t.Errorf("update %s: %v", call.Arguments, err)
 				}
 			}()
@@ -295,7 +284,7 @@ func TestEngineSerializesConcurrentToolSnapshots(t *testing.T) {
 	}}
 	var events []Event
 	engine := newTestEngine(t, provider, toolbox, Options{Model: "test-model"})
-	if _, err := engine.Run(context.Background(), textParts("write"), func(event Event) error {
+	if _, err := engine.Run(context.Background(), TextContent("write"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	}); err != nil {
@@ -323,7 +312,7 @@ func TestEngineClosesStreamedToolsInStartOrderOnProviderFailure(t *testing.T) {
 	})
 	var events []Event
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Model: "test-model"})
-	_, err := engine.Run(context.Background(), textParts("write"), func(event Event) error {
+	_, err := engine.Run(context.Background(), TextContent("write"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	})
@@ -377,7 +366,7 @@ func TestEngineExecutesMultipleCallsConcurrentlyAndReturnsResultsInProviderOrder
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("run both"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("run both"), func(event Event) error {
 			events = append(events, event)
 			return nil
 		})
@@ -457,12 +446,12 @@ func TestEngineCancelsParallelCallsOnUpdateFailureAndPreservesResults(t *testing
 	failUpdate := make(chan struct{})
 	finishSuccess := make(chan struct{})
 	waitCanceled := make(chan struct{})
-	toolbox := &fakeToolbox{definitions: toolDefinitions("update", "wait", "done"), executeWithUpdates: func(ctx context.Context, call ToolCall, updates ToolUpdateSink) (ToolResult, error) {
+	toolbox := &fakeToolbox{definitions: toolDefinitions("update", "wait", "done"), run: func(ctx context.Context, call ToolCall, run ToolRun) (ToolResult, error) {
 		started <- call.Name
 		switch call.Name {
 		case "update":
 			<-failUpdate
-			err := updates.Update(ToolPresentation{Lines: []string{"changed"}})
+			err := run.Update(ToolPresentation{Lines: []string{"changed"}})
 			return ToolResult{Output: "changed"}, err
 		case "wait":
 			<-ctx.Done()
@@ -479,7 +468,7 @@ func TestEngineCancelsParallelCallsOnUpdateFailureAndPreservesResults(t *testing
 	engine := newTestEngine(t, provider, toolbox, Options{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), textParts("run"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("run"), func(event Event) error {
 			if event.Kind == EventToolUpdate && event.Call.ID == "update" {
 				return updateFailure
 			}
@@ -512,7 +501,7 @@ func TestEngineCancelsParallelCallsOnUpdateFailureAndPreservesResults(t *testing
 		t.Fatal("update failure did not cancel sibling tool")
 	}
 
-	result, err := engine.Run(context.Background(), textParts("continue"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
 	if err != nil || result.Text != "recovered" {
 		t.Fatalf("continued result = %+v, error = %v", result, err)
 	}
@@ -534,7 +523,7 @@ func TestEngineReturnsUnknownToolsToProvider(t *testing.T) {
 		},
 	}}
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	result, err := engine.Run(context.Background(), textParts("recover"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("recover"), discardEvents)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -572,7 +561,7 @@ func TestEngineDoesNotLimitToolRounds(t *testing.T) {
 	}}
 
 	engine := newTestEngine(t, provider, toolbox, Options{})
-	result, err := engine.Run(context.Background(), textParts("loop"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("loop"), discardEvents)
 	if err != nil || result.Text != "done" {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}
@@ -606,7 +595,7 @@ func TestEngineHonorsCancellationDuringToolExecution(t *testing.T) {
 	done := make(chan error, 1)
 	var events []Event
 	go func() {
-		_, err := engine.Run(ctx, textParts("wait"), func(event Event) error {
+		_, err := engine.Run(ctx, TextContent("wait"), func(event Event) error {
 			events = append(events, event)
 			return nil
 		})
@@ -635,7 +624,7 @@ func TestEngineHonorsCancellationDuringToolExecution(t *testing.T) {
 	if !events[len(events)-1].Result.IsError {
 		t.Fatalf("canceled tool result = %+v", events[len(events)-1].Result)
 	}
-	result, err := engine.Run(context.Background(), textParts("continue"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
 	if err != nil {
 		t.Fatalf("Run() after cancellation error = %v", err)
 	}
@@ -661,7 +650,7 @@ func TestEngineTreatsToolLocalDeadlineAsRecoverable(t *testing.T) {
 	}}
 	engine := newTestEngine(t, provider, toolbox, Options{})
 
-	result, err := engine.Run(context.Background(), textParts("run"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("run"), discardEvents)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

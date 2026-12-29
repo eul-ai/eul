@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/backend"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/httpclient"
 )
 
 const (
@@ -41,7 +41,7 @@ type Manager struct {
 func NewManager(path string) *Manager {
 	return &Manager{
 		store:      &credentialStore{path: path},
-		httpClient: backendhttp.CloneNoRedirects(nil, httpTimeout),
+		httpClient: httpclient.CloneNoRedirects(nil, httpTimeout),
 	}
 }
 

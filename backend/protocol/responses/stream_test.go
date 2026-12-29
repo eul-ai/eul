@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/protocol"
 )
 
 func TestResponsesSSEOrdersCompletedItemsByOutputIndex(t *testing.T) {
@@ -64,10 +64,10 @@ func TestResponsesSSERetriesAfterDelivery(t *testing.T) {
 				},
 			}
 			_, err := readResponsesSSE(strings.NewReader(test.body), observer)
-			if deliveries != 1 || !errors.Is(err, backendhttp.ErrIncompleteStream) {
+			if deliveries != 1 || !errors.Is(err, protocol.ErrIncompleteStream) {
 				t.Fatalf("deliveries=%d error=%v", deliveries, err)
 			}
-			if _, retry := backendhttp.RetryGeneration(err, 1); !retry {
+			if _, retry := errors.AsType[*agent.RetryableError](err); !retry {
 				t.Fatal("partial response is not retryable")
 			}
 		})

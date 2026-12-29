@@ -57,7 +57,7 @@ func TestAuthorizeNetworkAnswersRequestsInOrder(t *testing.T) {
 	awaitPermissions(t, conversation, 1)
 	second := authorizeAsync(context.Background(), conversation, "ssh host")
 	requests := awaitPermissions(t, conversation, 2)
-	if requests[0].Subject != "bash" || requests[0].Detail != "git push" || requests[1].Detail != "ssh host" {
+	if requests[0].Command != "git push" || requests[1].Command != "ssh host" {
 		t.Fatalf("requests = %+v, %+v", requests[0], requests[1])
 	}
 
@@ -65,7 +65,7 @@ func TestAuthorizeNetworkAnswersRequestsInOrder(t *testing.T) {
 	if result := awaitAuthorization(t, first); !result.allowed || result.err != nil {
 		t.Fatalf("first = %+v", result)
 	}
-	if requests := conversation.Permissions(); len(requests) != 1 || requests[0].Detail != "ssh host" {
+	if requests := conversation.Permissions(); len(requests) != 1 || requests[0].Command != "ssh host" {
 		t.Fatalf("pending = %+v", requests)
 	}
 	conversation.ResolvePermission(PermissionDenyOnce)
@@ -106,7 +106,7 @@ func TestInterruptDeniesNetworkAccess(t *testing.T) {
 
 	pending := authorizeAsync(context.Background(), conversation, "git push")
 	awaitPermissions(t, conversation, 1)
-	if err := conversation.Send(textContent("prompt")); err != nil {
+	if err := conversation.Send(agent.TextContent("prompt")); err != nil {
 		t.Fatal(err)
 	}
 	<-started

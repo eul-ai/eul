@@ -1,8 +1,6 @@
 package opencodego
 
 import (
-	"slices"
-
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 )
@@ -45,14 +43,14 @@ const (
 
 type thinkingConfig struct {
 	mode            thinkingMode
-	levels          []agent.ThinkingLevel
-	efforts         agent.ThinkingLevelMap
+	levels          agent.ThinkingLevelMap
 	maxBudgetTokens int
 }
 
 type modelInfo struct {
-	contextWindow             int64
-	thinking                  thinkingConfig
+	backend.ModelMetadata
+	thinkingMode              thinkingMode
+	maxBudgetTokens           int
 	protocol                  wireProtocol
 	maxOutputTokens           int
 	lowTextVerbosity          bool
@@ -120,8 +118,12 @@ func buildModelInfo(defaultNPM, id string, model catalogModel) (modelInfo, bool)
 	}
 
 	info := modelInfo{
-		contextWindow:   model.Limit.Context,
-		thinking:        thinking,
+		ModelMetadata: backend.ModelMetadata{
+			ContextWindow:  model.Limit.Context,
+			ThinkingLevels: thinking.levels,
+		},
+		thinkingMode:    thinking.mode,
+		maxBudgetTokens: thinking.maxBudgetTokens,
 		maxOutputTokens: model.Limit.Output,
 	}
 	switch npm {
@@ -151,7 +153,7 @@ func buildModelInfo(defaultNPM, id string, model catalogModel) (modelInfo, bool)
 
 func modelThinking(model catalogModel) (thinkingConfig, bool) {
 	if !model.Reasoning {
-		return thinkingConfig{mode: thinkingFixed, levels: []agent.ThinkingLevel{agent.ThinkingOff}}, true
+		return thinkingConfig{mode: thinkingFixed, levels: agent.ThinkingLevelMap{agent.ThinkingOff: ""}}, true
 	}
 	if model.ReasoningOptions == nil {
 		return thinkingConfig{}, false
@@ -170,9 +172,8 @@ func modelThinking(model catalogModel) (thinkingConfig, bool) {
 				values[index] = *value
 			}
 		}
-		efforts := backend.ThinkingEfforts(values)
-		levels := efforts.SupportedLevels()
-		return thinkingConfig{mode: thinkingEffort, levels: levels, efforts: efforts}, len(levels) > 0
+		levels := backend.ThinkingEfforts(values)
+		return thinkingConfig{mode: thinkingEffort, levels: levels}, len(levels) > 0
 	}
 
 	for _, option := range options {
@@ -185,7 +186,7 @@ func modelThinking(model catalogModel) (thinkingConfig, bool) {
 		}
 		return thinkingConfig{
 			mode:            thinkingBudget,
-			levels:          []agent.ThinkingLevel{agent.ThinkingHigh, agent.ThinkingMax},
+			levels:          agent.ThinkingLevelMap{agent.ThinkingHigh: "", agent.ThinkingMax: ""},
 			maxBudgetTokens: maximum,
 		}, true
 	}
@@ -193,12 +194,12 @@ func modelThinking(model catalogModel) (thinkingConfig, bool) {
 		if option.Type == reasoningOptionTypeToggle {
 			return thinkingConfig{
 				mode:   thinkingAdaptive,
-				levels: []agent.ThinkingLevel{agent.ThinkingOff, agent.ThinkingHigh},
+				levels: agent.ThinkingLevelMap{agent.ThinkingOff: "", agent.ThinkingHigh: ""},
 			}, true
 		}
 	}
 	if len(options) == 0 {
-		return thinkingConfig{mode: thinkingFixed, levels: []agent.ThinkingLevel{agent.ThinkingHigh}}, true
+		return thinkingConfig{mode: thinkingFixed, levels: agent.ThinkingLevelMap{agent.ThinkingHigh: ""}}, true
 	}
 	return thinkingConfig{}, false
 }
@@ -206,10 +207,7 @@ func modelThinking(model catalogModel) (thinkingConfig, bool) {
 func metadata(models map[string]modelInfo) map[string]backend.ModelMetadata {
 	metadata := make(map[string]backend.ModelMetadata, len(models))
 	for id, info := range models {
-		metadata[id] = backend.ModelMetadata{
-			ContextWindow:  info.contextWindow,
-			ThinkingLevels: slices.Clone(info.thinking.levels),
-		}
+		metadata[id] = info.ModelMetadata
 	}
 	return metadata
 }

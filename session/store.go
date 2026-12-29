@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/atomicfile"
 )
 
 const (
@@ -187,11 +188,11 @@ func (handle *Handle) save(next state, active bool, thinkingLevel agent.Thinking
 	if err != nil {
 		return fmt.Errorf("encode session metadata: %w", err)
 	}
-	if err := writeFile(filepath.Join(handle.path, stateFileName), encodedState); err != nil {
-		return err
+	if err := atomicfile.Write(filepath.Join(handle.path, stateFileName), encodedState, 0o600); err != nil {
+		return fmt.Errorf("write session file: %w", err)
 	}
-	if err := writeFile(filepath.Join(handle.path, metadataFileName), encodedMetadata); err != nil {
-		return err
+	if err := atomicfile.Write(filepath.Join(handle.path, metadataFileName), encodedMetadata, 0o600); err != nil {
+		return fmt.Errorf("write session file: %w", err)
 	}
 	handle.persisted = true
 	return nil
@@ -232,23 +233,6 @@ func readFile(path string, value any) error {
 	}
 	if err := json.Unmarshal(encoded, value); err != nil {
 		return fmt.Errorf("decode %s: %w", filepath.Base(path), err)
-	}
-	return nil
-}
-
-func writeFile(path string, encoded []byte) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".session-*")
-	if err != nil {
-		return fmt.Errorf("create session file: %w", err)
-	}
-	_, err = temporary.Write(encoded)
-	err = errors.Join(err, temporary.Sync(), temporary.Close())
-	if err == nil {
-		err = os.Rename(temporary.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(temporary.Name())
-		return fmt.Errorf("write session file: %w", err)
 	}
 	return nil
 }

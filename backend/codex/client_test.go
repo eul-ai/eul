@@ -206,30 +206,3 @@ func TestClientCompactsAndReplaysSharedState(t *testing.T) {
 		t.Fatalf("response=%+v error=%v calls=%d", response, err, calls)
 	}
 }
-
-func TestClientShouldCompact(t *testing.T) {
-	client := newProvider(nil, nil)
-	state := []byte(`{"version":1}`)
-	limit := models[modelMain].contextWindow * 9 / 10
-	tests := []struct {
-		name    string
-		request agent.Request
-		usage   agent.Usage
-		want    bool
-	}{
-		{name: "no state", request: agent.Request{Model: modelMain}, usage: agent.Usage{TotalTokens: limit}, want: false},
-		{name: "no usage", request: agent.Request{Model: modelMain, State: state}, want: false},
-		{name: "unknown model", request: agent.Request{Model: "unknown", State: state}, usage: agent.Usage{TotalTokens: limit}, want: false},
-		{name: "below limit", request: agent.Request{Model: modelMain, State: state}, usage: agent.Usage{TotalTokens: limit - 1}, want: false},
-		{name: "at limit", request: agent.Request{Model: modelBalanced, State: state}, usage: agent.Usage{TotalTokens: limit}, want: true},
-		{name: "pending input crosses limit", request: agent.Request{Model: modelFast, State: state, Inputs: []agent.Input{agent.NewTextInput("12345678")}}, usage: agent.Usage{TotalTokens: limit - 2}, want: true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := client.ShouldCompact(test.request, test.usage); got != test.want {
-				t.Fatalf("ShouldCompact() = %v, want %v", got, test.want)
-			}
-		})
-	}
-}

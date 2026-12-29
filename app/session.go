@@ -47,10 +47,11 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 	tools, subagents := newSessionTools(config, provider, metadata, settings, authorizeNetwork, goal, record.Subagent)
 	conversation.Start(agent.New(provider, tools, agent.Options{
 		Model:         config.Models.Main,
+		ContextWindow: main.ContextWindow,
 		Instructions:  systemPrompt(config),
 		SessionID:     record.ID,
 		Checkpoint:    record.Agent,
-		Checkpointing: true,
+		Save:          conversation.SaveCheckpoint,
 		Inbox:         tool.NewSubagentInbox(subagents),
 		Settings:      settings,
 		Goal:          goal,
@@ -77,7 +78,7 @@ func newSessionTools(
 	manager := subagent.NewManager(runner.run, checkpoint)
 	thinkingLevels := make(map[subagent.Profile][]agent.ThinkingLevel, len(metadata))
 	for profile, model := range metadata {
-		thinkingLevels[profile] = model.ThinkingLevels
+		thinkingLevels[profile] = model.ThinkingLevels.SupportedLevels()
 	}
 	tools := buildToolset(
 		config.WorkingDirectory,

@@ -9,18 +9,17 @@ import (
 	"strings"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 	"github.com/eul-ai/eul/backend/protocol"
 )
 
 type streamEvent struct {
-	Type         string                `json:"type"`
-	Index        int                   `json:"index,omitempty"`
-	Message      *streamMessage        `json:"message,omitempty"`
-	ContentBlock json.RawMessage       `json:"content_block,omitempty"`
-	Delta        streamDelta           `json:"delta,omitempty"`
-	Usage        *wireUsage            `json:"usage,omitempty"`
-	Error        *backendhttp.APIError `json:"error,omitempty"`
+	Type         string             `json:"type"`
+	Index        int                `json:"index,omitempty"`
+	Message      *streamMessage     `json:"message,omitempty"`
+	ContentBlock json.RawMessage    `json:"content_block,omitempty"`
+	Delta        streamDelta        `json:"delta,omitempty"`
+	Usage        *wireUsage         `json:"usage,omitempty"`
+	Error        *protocol.APIError `json:"error,omitempty"`
 }
 
 type streamMessage struct {
@@ -53,7 +52,7 @@ type usageAccumulator struct {
 }
 
 type streamDecoder struct {
-	observer   backendhttp.Observer
+	observer   protocol.Observer
 	blocks     map[int]*blockAccumulator
 	usage      usageAccumulator
 	stopReason string
@@ -61,13 +60,13 @@ type streamDecoder struct {
 }
 
 func readMessagesSSE(reader io.Reader, observer agent.StreamObserver) (protocol.Result, error) {
-	decoder := streamDecoder{observer: backendhttp.NewObserver(observer), blocks: make(map[int]*blockAccumulator)}
-	done, err := backendhttp.ReadSSE(reader, decoder.handleData)
+	decoder := streamDecoder{observer: protocol.NewObserver(observer), blocks: make(map[int]*blockAccumulator)}
+	done, err := protocol.ReadSSE(reader, decoder.handleData)
 	if err != nil {
 		return protocol.Result{}, fmt.Errorf("read Anthropic Messages SSE: %w", err)
 	}
 	if !done {
-		return protocol.Result{}, backendhttp.ErrIncompleteStream
+		return protocol.Result{}, protocol.ErrIncompleteStream
 	}
 	return decoder.finish()
 }
@@ -82,11 +81,11 @@ func (decoder *streamDecoder) handleData(data []byte) (bool, error) {
 		return false, fmt.Errorf("decode Anthropic Messages SSE event: %w", err)
 	}
 	if event.Type == "error" {
-		detail := backendhttp.APIError{}
+		detail := protocol.APIError{}
 		if event.Error != nil {
 			detail = *event.Error
 		}
-		return false, backendhttp.NewFailureError("anthropic messages SSE error", detail)
+		return false, protocol.StreamError("anthropic messages SSE error", detail)
 	}
 
 	switch event.Type {
@@ -127,7 +126,7 @@ func (decoder *streamDecoder) startBlock(index int, raw json.RawMessage) error {
 		return err
 	}
 	decoder.blocks[index] = block
-	return decoder.deliverBlockUpdate(block, update, false)
+	return decoder.deliverBlockUpdate(block, update)
 }
 
 func (decoder *streamDecoder) updateBlock(index int, delta streamDelta) error {
@@ -140,7 +139,7 @@ func (decoder *streamDecoder) updateBlock(index int, delta streamDelta) error {
 	if err != nil {
 		return err
 	}
-	return decoder.deliverBlockUpdate(block, update, false)
+	return decoder.deliverBlockUpdate(block, update)
 }
 
 func (decoder *streamDecoder) stopBlock(index int) error {
@@ -149,14 +148,10 @@ func (decoder *streamDecoder) stopBlock(index int) error {
 		return fmt.Errorf("anthropic content block %d stopped before start", index)
 	}
 
-	update, err := block.stop()
-	if err != nil {
-		return err
-	}
-	return decoder.deliverBlockUpdate(block, update, true)
+	return block.stop()
 }
 
-func (decoder *streamDecoder) deliverBlockUpdate(block *blockAccumulator, update blockUpdate, complete bool) error {
+func (decoder *streamDecoder) deliverBlockUpdate(block *blockAccumulator, update blockUpdate) error {
 	if err := decoder.observer.Text(update.text); err != nil {
 		return err
 	}
@@ -164,19 +159,19 @@ func (decoder *streamDecoder) deliverBlockUpdate(block *blockAccumulator, update
 		return err
 	}
 	if update.tool {
-		return decoder.observer.ToolCall(block.toolID, block.toolName, block.toolArguments(), complete)
+		return decoder.observer.ToolCall(block.toolID, block.toolName, block.toolArguments())
 	}
 	return nil
 }
 
 func (decoder *streamDecoder) finish() (protocol.Result, error) {
 	if !decoder.stopped || decoder.stopReason == "" {
-		return protocol.Result{}, backendhttp.ErrIncompleteStream
+		return protocol.Result{}, protocol.ErrIncompleteStream
 	}
 	switch decoder.stopReason {
 	case "end_turn", "stop_sequence", "tool_use", "refusal":
 	case "model_context_window_exceeded":
-		return protocol.Result{}, backendhttp.ErrContextLimit
+		return protocol.Result{}, agent.ErrContextLimit
 	case "max_tokens", "pause_turn":
 		return protocol.Result{}, fmt.Errorf("anthropic message stopped with reason %q", decoder.stopReason)
 	default:

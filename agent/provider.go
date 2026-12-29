@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"time"
 )
 
 type ToolCall struct {
@@ -16,7 +15,6 @@ type ToolCallSnapshot struct {
 	ID           string
 	Name         string
 	RawArguments string
-	Complete     bool
 }
 
 type Usage struct {
@@ -62,13 +60,9 @@ type StreamObserver struct {
 	ToolCall  ToolCallSink
 }
 
+// Provider reports failures that have a known remedy as a RetryableError or
+// ErrContextLimit.
 type Provider interface {
 	Generate(context.Context, Request, StreamObserver) (Response, error)
-	// RetryGeneration decides whether a failed generation attempt should be retried.
-	// failedAttempts includes the attempt that returned err.
-	RetryGeneration(err error, failedAttempts int) (time.Duration, bool)
-	ShouldCompact(Request, Usage) bool
 	Compact(context.Context, Request) (CompactResponse, error)
-	// ShouldCompactAfterError decides whether a failed generation should be retried after compacting its request.
-	ShouldCompactAfterError(Request, error) bool
 }

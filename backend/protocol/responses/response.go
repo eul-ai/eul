@@ -8,13 +8,12 @@ import (
 	"strings"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
 	"github.com/eul-ai/eul/backend/protocol"
 )
 
 type createResponseEnvelope struct {
 	Status            string                     `json:"status"`
-	Error             *backendhttp.APIError      `json:"error"`
+	Error             *protocol.APIError         `json:"error"`
 	IncompleteDetails *incompleteResponseDetails `json:"incomplete_details"`
 	Output            []json.RawMessage          `json:"output"`
 	Usage             *responseUsage             `json:"usage"`
@@ -56,7 +55,7 @@ func (createResponseRequest) Read(body io.Reader, observer agent.StreamObserver)
 		return protocol.Result{}, err
 	}
 	if !stream.sawTextDelta {
-		if err := backendhttp.NewObserver(observer).Text(result.Text); err != nil {
+		if err := protocol.NewObserver(observer).Text(result.Text); err != nil {
 			return protocol.Result{}, err
 		}
 	}
@@ -96,7 +95,7 @@ func normalizeResponse(response createResponseEnvelope) (protocol.Result, error)
 
 func validateCompletedResponse(response createResponseEnvelope) error {
 	if response.Error != nil {
-		return backendhttp.NewFailureError("response failed", *response.Error)
+		return protocol.StreamError("response failed", *response.Error)
 	}
 
 	if response.Status != "completed" {

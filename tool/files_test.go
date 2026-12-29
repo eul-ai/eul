@@ -12,13 +12,12 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
-type toolUpdateSinkFunc func(agent.ToolPresentation) error
-
-func (update toolUpdateSinkFunc) Update(presentation agent.ToolPresentation) error {
-	return update(presentation)
+func testRun(arguments string) agent.ToolRun {
+	return agent.ToolRun{
+		Arguments: json.RawMessage(arguments),
+		Update:    func(agent.ToolPresentation) error { return nil },
+	}
 }
-
-var discardUpdates = toolUpdateSinkFunc(func(agent.ToolPresentation) error { return nil })
 
 func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 	cwd := t.TempDir()
@@ -144,7 +143,7 @@ func TestFilesystemToolsHonorPreCanceledContext(t *testing.T) {
 		{editTool, `{"path":"file","old_text":"old","new_text":"new","all":false}`},
 	}
 	for _, call := range calls {
-		_, err := call.tool.Execute(ctx, json.RawMessage(call.args), discardUpdates)
+		_, err := call.tool.Execute(ctx, testRun(call.args))
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("%s cancellation error = %v", call.tool.Definition().Name, err)
 		}
@@ -161,7 +160,7 @@ func executeJSON(t *testing.T, current agent.Tool, arguments any) agent.ToolResu
 		t.Fatal(err)
 	}
 
-	result, err := current.Execute(context.Background(), encoded, discardUpdates)
+	result, err := current.Execute(context.Background(), testRun(string(encoded)))
 	if err != nil {
 		t.Fatalf("%s.Execute() error = %v", current.Definition().Name, err)
 	}

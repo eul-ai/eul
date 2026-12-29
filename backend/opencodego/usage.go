@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/backend"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/httpclient"
 )
 
 type usageResponse struct {
@@ -56,6 +56,6 @@ func (account account) usage(ctx context.Context) (backend.AccountUsage, error) 
 
 func (account account) loadUsage(ctx context.Context) (usageResponse, error) {
 	var result usageResponse
-	err := backendhttp.GetJSON(ctx, account.client, account.baseURL+"/usage", account.authorize, &result)
+	err := httpclient.GetJSON(ctx, account.client, account.baseURL+"/usage", account.authorize, &result)
 	return result, err
 }

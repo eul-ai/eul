@@ -13,28 +13,16 @@ const (
 	PermissionAllowSession
 )
 
+// PermissionRequest asks to run a command with network access.
 type PermissionRequest struct {
-	Title        string
-	Subject      string
-	Description  string
-	Detail       string
-	DetailPrefix string
-	Notice       string
-	response     chan bool
+	Command  string
+	response chan bool
 }
 
 // AuthorizeNetwork asks the user whether command may use the network. It
 // matches tool.NetworkAuthorizer.
 func (s *Session) AuthorizeNetwork(ctx context.Context, command string) (bool, error) {
-	request := &PermissionRequest{
-		Title:        "Network access requested",
-		Subject:      "bash",
-		Description:  "needs access to the network",
-		Detail:       command,
-		DetailPrefix: "$ ",
-		Notice:       "This command and its descendants will have network access.",
-		response:     make(chan bool, 1),
-	}
+	request := &PermissionRequest{Command: command, response: make(chan bool, 1)}
 
 	s.mu.Lock()
 	switch {

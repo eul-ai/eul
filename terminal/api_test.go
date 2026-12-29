@@ -25,11 +25,12 @@ type fakeSession struct {
 	calls       chan string
 	running     bool
 	interrupted bool
-	queue       [][]agent.ContentPart
-	sent        [][]agent.ContentPart
+	queue       []agent.Content
+	sent        []agent.Content
 	compactions int
 	startErr    error
-	save        func(session.Draft) error
+	draft       session.Draft
+	saves       int
 	permissions []*session.PermissionRequest
 	decisions   []session.PermissionDecision
 	thinkingErr error
@@ -102,7 +103,7 @@ func (s *fakeSession) Updates() <-chan session.Update {
 	return s.updates
 }
 
-func (s *fakeSession) Send(content []agent.ContentPart) error {
+func (s *fakeSession) Send(content agent.Content) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.running {
@@ -141,7 +142,7 @@ func (s *fakeSession) notify(call string) {
 	}
 }
 
-func (s *fakeSession) Interrupt() [][]agent.ContentPart {
+func (s *fakeSession) Interrupt() []agent.Content {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.interrupted = s.running
@@ -150,19 +151,19 @@ func (s *fakeSession) Interrupt() [][]agent.ContentPart {
 	return s.takeLocked()
 }
 
-func (s *fakeSession) TakeQueued() [][]agent.ContentPart {
+func (s *fakeSession) TakeQueued() []agent.Content {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.takeLocked()
 }
 
-func (s *fakeSession) takeLocked() [][]agent.ContentPart {
+func (s *fakeSession) takeLocked() []agent.Content {
 	queue := s.queue
 	s.queue = nil
 	return queue
 }
 
-func (s *fakeSession) Queued() [][]agent.ContentPart {
+func (s *fakeSession) Queued() []agent.Content {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.queue)
@@ -203,13 +204,16 @@ func (s *fakeSession) Append(kind session.EntryKind, text string) {
 	s.transcript.Append(kind, text)
 }
 
-func (s *fakeSession) SetDraft(session.Draft) {}
+func (s *fakeSession) SetDraft(draft session.Draft) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.draft = draft
+}
 
 func (s *fakeSession) SaveDraft(draft session.Draft) error {
-	if s.save == nil {
-		return nil
-	}
-	return s.save(draft)
+	s.SetDraft(draft)
+	s.saves++
+	return nil
 }
 
 func (s *fakeSession) Remember(prompt string) error {
@@ -258,12 +262,8 @@ func (s *fakeSession) settle(err error) session.Update {
 	return session.Update{Kind: session.UpdateSettled, Err: err}
 }
 
-func sessionEvent(update session.Update) tuiEvent {
-	return tuiEvent{kind: tuiEventSession, update: update}
-}
-
 // newTestModel shows fake, or an empty session when fake is nil.
-func newTestModel(width, height int, fake *fakeSession) *tuiModel {
+func newTestModel(width, height int, fake *fakeSession) (*tuiModel, *fakeSession) {
 	if fake == nil {
 		fake = newFakeSession()
 	}
@@ -273,45 +273,13 @@ func newTestModel(width, height int, fake *fakeSession) *tuiModel {
 	if fake.settings.ThinkingLevel == "" {
 		fake.settings.ThinkingLevel = agent.DefaultThinkingLevel
 	}
-	return newTUIModel(width, height, fake)
+	return newTUIModel(width, height, fake, &fakeFileSearch{}), fake
 }
 
-func testSession(model *tuiModel) *fakeSession {
-	return model.session.(*fakeSession)
-}
-
-func setRunning(model *tuiModel) {
-	model.running = true
-	testSession(model).running = true
-}
-
-func setQueue(model *tuiModel, queue ...[]agent.ContentPart) {
-	testSession(model).queue = queue
-	model.syncQueue()
-}
-
-func onSave(model *tuiModel, save func(session.Draft) error) {
-	testSession(model).save = save
-}
-
-func applyEvent(model *tuiModel, event agent.Event) {
-	testSession(model).event(event)
-	model.applyAgentEvent(event)
-}
-
-func streamAssistantText(model *tuiModel, text string) {
-	testSession(model).event(agent.Event{Kind: agent.EventAssistantText, Text: text})
-	model.syncConversation()
-}
-
-func testTextContent(text string) []agent.ContentPart {
-	return []agent.ContentPart{{Kind: agent.ContentPartText, Text: text}}
-}
-
-func contentTexts(messages [][]agent.ContentPart) []string {
+func contentTexts(messages []agent.Content) []string {
 	texts := make([]string, len(messages))
 	for index, content := range messages {
-		texts[index] = contentText(content)
+		texts[index] = content.Text()
 	}
 	return texts
 }

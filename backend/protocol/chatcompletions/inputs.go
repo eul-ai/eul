@@ -36,7 +36,7 @@ func encodeInputs(inputs []agent.Input) ([]json.RawMessage, error) {
 	return messages, nil
 }
 
-func encodeUserContent(content []agent.ContentPart) (any, error) {
+func encodeUserContent(content agent.Content) (any, error) {
 	var text strings.Builder
 	parts := make([]contentPart, 0, len(content))
 	hasImage := false

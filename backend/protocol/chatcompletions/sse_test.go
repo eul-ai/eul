@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/eul-ai/eul/agent"
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/protocol"
 )
 
 type fragmentedReader struct {
@@ -68,7 +68,7 @@ func TestReadCompletionSSEStreamsAndNormalizes(t *testing.T) {
 	if len(result.ToolCalls) != 2 || result.ToolCalls[0].ID != "call_1" || result.ToolCalls[0].Name != "read" || string(result.ToolCalls[0].Arguments) != `{"p":"a"}` || result.ToolCalls[1].ID != "call_2" || string(result.ToolCalls[1].Arguments) != `{"p":"b"}` {
 		t.Fatalf("calls = %+v", result.ToolCalls)
 	}
-	if len(snapshots) != 5 || !snapshots[len(snapshots)-1].Complete {
+	if len(snapshots) != 3 || snapshots[2].ID != "call_2" || snapshots[2].RawArguments != `{"p":"b"}` {
 		t.Fatalf("snapshots = %+v", snapshots)
 	}
 	if !strings.Contains(string(result.Output[0]), `"reasoning_content":"think "`) || !strings.Contains(string(result.Output[0]), `"tool_calls"`) {
@@ -112,7 +112,7 @@ func TestReadCompletionSSEAcceptsSplitToolMetadata(t *testing.T) {
 	if len(result.ToolCalls) != 1 || result.ToolCalls[0].ID != "call_1" || result.ToolCalls[0].Name != "read" || string(result.ToolCalls[0].Arguments) != `{"path":"a"}` {
 		t.Fatalf("calls = %+v", result.ToolCalls)
 	}
-	if len(snapshots) != 2 || snapshots[0].Complete || !snapshots[1].Complete {
+	if len(snapshots) != 1 || snapshots[0].RawArguments != `{"path":"a"}` {
 		t.Fatalf("snapshots = %+v", snapshots)
 	}
 }
@@ -153,10 +153,10 @@ func TestReadCompletionSSESerializesEmptyReasoningContentWhenRequested(t *testin
 
 func TestReadCompletionSSERequiresFinishReason(t *testing.T) {
 	_, err := readCompletionSSE(strings.NewReader("data: {\"choices\":[]}\n\ndata: [DONE]\n\n"), agent.StreamObserver{}, false)
-	if !errors.Is(err, backendhttp.ErrIncompleteStream) {
+	if !errors.Is(err, protocol.ErrIncompleteStream) {
 		t.Fatalf("error = %v", err)
 	}
-	if _, retry := backendhttp.RetryGeneration(err, 1); !retry {
+	if _, retry := errors.AsType[*agent.RetryableError](err); !retry {
 		t.Fatal("incomplete stream is not retryable")
 	}
 }
@@ -164,10 +164,10 @@ func TestReadCompletionSSERequiresFinishReason(t *testing.T) {
 func TestReadCompletionSSERetriesAfterDelivery(t *testing.T) {
 	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n"
 	_, err := readCompletionSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(string) error { return nil }}, false)
-	if !errors.Is(err, backendhttp.ErrIncompleteStream) {
+	if !errors.Is(err, protocol.ErrIncompleteStream) {
 		t.Fatalf("error = %v", err)
 	}
-	if _, retry := backendhttp.RetryGeneration(err, 1); !retry {
+	if _, retry := errors.AsType[*agent.RetryableError](err); !retry {
 		t.Fatal("partial stream is not retryable")
 	}
 }

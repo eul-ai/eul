@@ -1,35 +1,245 @@
 package terminal
 
 import (
+	"context"
 	"errors"
 	"os"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/eul-ai/eul/clip"
 	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/terminal/keys"
+	"github.com/eul-ai/eul/terminal/text"
 )
 
-type filePickerState struct {
-	pickerList[filesearch.Match]
-	matchesCurrent bool
-	query          string
-	tokenStart     int
-	tokenEnd       int
-	requestID      uint64
-	pending        *filesearch.Request
-	state          filesearch.State
-	err            string
-	enabled        bool
-	active         bool
-	dismissed      bool
-	cancelSearch   bool
+type fileSearcher interface {
+	Search(context.Context, filesearch.Request)
+	Cancel()
 }
 
-type fileSearchCommand struct {
-	request *filesearch.Request
-	cancel  bool
+// filePicker completes the @ reference at the cursor. It keeps showing the
+// matches for the previous query until those for the current one arrive.
+type filePicker struct {
+	pickerList[filesearch.Match]
+	searcher       fileSearcher
+	requestID      uint64
+	query          string
+	start          int
+	end            int
+	matchesCurrent bool
+	state          filesearch.State
+	err            string
+	active         bool
+}
+
+// refresh follows the reference at the cursor. Only reopen shows a picker that
+// is closed.
+func (p *filePicker) refresh(ctx context.Context, input *editor, reopen bool) {
+	start, end, query, ok := fileReferenceToken(input.references(), input.cursor)
+	switch {
+	case !ok:
+		p.clear()
+		return
+	case !p.active && !reopen:
+		return
+	}
+
+	opening := !p.active
+	p.active = true
+	p.start, p.end = start, end
+	if !opening && query == p.query {
+		return
+	}
+
+	p.query = query
+	p.matchesCurrent = false
+	p.requestID++
+	p.searcher.Search(ctx, filesearch.Request{ID: p.requestID, Query: query, Refresh: opening})
+}
+
+func (p *filePicker) clear() {
+	if p.active {
+		p.searcher.Cancel()
+	}
+	*p = filePicker{searcher: p.searcher, requestID: p.requestID}
+}
+
+// show reports whether result is for the current query.
+func (p *filePicker) show(result filesearch.Result) bool {
+	if !p.active || result.ID != p.requestID {
+		return false
+	}
+
+	selected, hadSelection := p.current()
+	p.items = slices.Clone(result.Matches)
+	p.selected = 0
+	if hadSelection {
+		p.selected = max(0, slices.IndexFunc(p.items, func(match filesearch.Match) bool {
+			return fileSearchMatchIdentity(match) == fileSearchMatchIdentity(selected)
+		}))
+	}
+	p.matchesCurrent = true
+	p.state = result.State
+	p.err = ""
+	if result.Err != nil {
+		p.err = result.Err.Error()
+	}
+	return true
+}
+
+func (p *filePicker) handleKey(ctx context.Context, key keys.Event, input *editor) (bool, error) {
+	switch key.Code {
+	case keys.Up, keys.Down, keys.Enter, keys.Tab, keys.Right:
+	default:
+		return false, nil
+	}
+
+	match, ok := p.current()
+	switch {
+	case !p.matchesCurrent || !ok && p.state == filesearch.StateDiscovering:
+		return true, nil
+	case !ok:
+		return false, nil
+	case key.Code == keys.Up:
+		p.move(-1)
+	case key.Code == keys.Down:
+		p.move(1)
+	case match.IsDir && key.Code != keys.Enter:
+		return true, p.browse(ctx, match, input)
+	case key.Code == keys.Right:
+		return false, nil
+	default:
+		return true, p.choose(match, input)
+	}
+	return true, nil
+}
+
+func (p *filePicker) choose(match filesearch.Match, input *editor) error {
+	if err := validateFileSearchMatch(match); err != nil {
+		p.items = slices.Delete(p.items, p.selected, p.selected+1)
+		p.selected = min(p.selected, max(0, len(p.items)-1))
+		return err
+	}
+
+	reference := formatFileReference(match.Reference)
+	if !input.spaceAt(p.end) {
+		reference += " "
+	}
+	if err := input.replace(p.start, p.end, reference); err != nil {
+		return err
+	}
+	p.clear()
+	return nil
+}
+
+// browse lists the contents of a directory.
+func (p *filePicker) browse(ctx context.Context, directory filesearch.Match, input *editor) error {
+	if err := validateFileSearchMatch(directory); err != nil {
+		return err
+	}
+	if err := input.replace(p.start, p.end, formatFileReference(directory.BrowseQuery)); err != nil {
+		return err
+	}
+	p.refresh(ctx, input, true)
+	return nil
+}
+
+func (p *filePicker) height() int {
+	return pickerMaxVisible
+}
+
+func (p *filePicker) render(width, height int) []styledLine {
+	if len(p.items) == 0 {
+		return []styledLine{{text: "  " + p.emptyText(), style: lineStyle{foreground: currentTheme.muted}}}
+	}
+
+	status := p.status()
+	return renderPickerRows(p.pickerList, height, func(match filesearch.Match, index int) styledLine {
+		parent := filePickerParent(match.Display)
+		if index == 0 && status != "" {
+			if parent != "" {
+				parent += " · "
+			}
+			parent += status
+		}
+		return styledLine{
+			spans:           filePickerNameSpans(match),
+			rightText:       text.Truncate(parent, max(0, width/2), true),
+			rightForeground: &currentTheme.muted,
+			style:           lineStyle{foreground: currentTheme.foreground},
+		}
+	})
+}
+
+func (p *filePicker) emptyText() string {
+	switch {
+	case !p.matchesCurrent || p.state == filesearch.StateDiscovering:
+		return "searching files…"
+	case p.state == filesearch.StateLimited:
+		return "no matching files · search limited"
+	case p.state == filesearch.StateFailed && p.err != "":
+		return "file search failed: " + clip.SingleLine(p.err, 120)
+	case p.state == filesearch.StateFailed:
+		return "file search failed"
+	default:
+		return "no matching files"
+	}
+}
+
+func (p *filePicker) status() string {
+	if !p.matchesCurrent {
+		return "updating…"
+	}
+	switch p.state {
+	case filesearch.StateDiscovering:
+		return "searching…"
+	case filesearch.StateLimited:
+		return "search limited"
+	case filesearch.StateFailed:
+		return "refresh failed"
+	default:
+		return ""
+	}
+}
+
+func filePickerParent(display string) string {
+	trimmed := strings.TrimSuffix(display, "/")
+	index := strings.LastIndex(trimmed, "/")
+	if index < 0 {
+		return ""
+	}
+	if index == 0 {
+		return "/"
+	}
+	return trimmed[:index]
+}
+
+func filePickerNameSpans(match filesearch.Match) []text.Span {
+	name := match.Name
+	if match.IsDir {
+		name += "/"
+	}
+	trimmed := strings.TrimSuffix(match.Display, "/")
+	baseOffset := utf8.RuneCountInString(trimmed) - utf8.RuneCountInString(match.Name)
+	matched := make(map[int]struct{}, len(match.MatchPositions))
+	for _, position := range match.MatchPositions {
+		if position >= baseOffset {
+			matched[position-baseOffset] = struct{}{}
+		}
+	}
+
+	spans := make([]text.Span, 0, len([]rune(name)))
+	for index, character := range []rune(name) {
+		style := text.Style{}
+		if _, ok := matched[index]; ok {
+			style = text.Style{Bold: true, Foreground: text.ForegroundAccent}
+		}
+		spans = text.AppendSpan(spans, string(character), style)
+	}
+	return spans
 }
 
 func fileReferenceToken(input []rune, cursor int) (int, int, string, bool) {
@@ -119,129 +329,6 @@ func hasUnescapedClosingQuote(value string) bool {
 	return backslashes%2 == 0
 }
 
-func (m *tuiModel) refreshFilePicker(reopen bool) {
-	if !m.filePicker.enabled {
-		m.clearFilePicker()
-		return
-	}
-	start, end, query, ok := fileReferenceToken(m.inputReferenceRunes(), m.cursor)
-	if !ok {
-		m.clearFilePicker()
-		return
-	}
-	if reopen {
-		m.filePicker.dismissed = false
-	}
-	if m.filePicker.dismissed || !m.filePicker.active && !reopen {
-		return
-	}
-
-	wasActive := m.filePicker.active
-	previousQuery := m.filePicker.query
-	m.filePicker.active = true
-	m.filePicker.tokenStart = start
-	m.filePicker.tokenEnd = end
-	if wasActive && query == previousQuery {
-		return
-	}
-
-	m.filePicker.query = query
-	if !wasActive {
-		m.filePicker.pickerList = pickerList[filesearch.Match]{}
-		m.filePicker.state = filesearch.StateDiscovering
-		m.filePicker.err = ""
-	}
-	m.filePicker.matchesCurrent = false
-	m.filePicker.requestID++
-	request := filesearch.Request{ID: m.filePicker.requestID, Query: query, Refresh: !wasActive}
-	m.filePicker.pending = &request
-}
-
-func (m *tuiModel) takeFileSearchCommand() fileSearchCommand {
-	command := fileSearchCommand{cancel: m.filePicker.cancelSearch}
-	m.filePicker.cancelSearch = false
-	if m.filePicker.pending != nil {
-		request := *m.filePicker.pending
-		command.request = &request
-		m.filePicker.pending = nil
-	}
-	return command
-}
-
-func (m *tuiModel) applyFileSearchResult(result filesearch.Result) bool {
-	if result.ID != m.filePicker.requestID || !m.filePicker.active {
-		return false
-	}
-	selected, hadSelection := m.filePicker.current()
-	m.filePicker.state = result.State
-	m.filePicker.err = ""
-	if result.Err != nil {
-		m.filePicker.err = result.Err.Error()
-	}
-	m.filePicker.items = append([]filesearch.Match(nil), result.Matches...)
-	m.filePicker.matchesCurrent = true
-	m.filePicker.selected = 0
-	if hadSelection {
-		m.filePicker.selected = max(0, slices.IndexFunc(m.filePicker.items, func(match filesearch.Match) bool {
-			return fileSearchMatchIdentity(match) == fileSearchMatchIdentity(selected)
-		}))
-	}
-	return true
-}
-
-func (m *tuiModel) clearFilePicker() {
-	enabled := m.filePicker.enabled
-	cancelSearch := m.filePicker.active || m.filePicker.pending != nil
-	requestID := m.filePicker.requestID + 1
-	m.filePicker = filePickerState{
-		enabled:      enabled,
-		requestID:    requestID,
-		cancelSearch: cancelSearch,
-	}
-}
-
-func (m *tuiModel) dismissFilePicker() {
-	m.filePicker.active = false
-	m.filePicker.items = nil
-	m.filePicker.pending = nil
-	m.filePicker.dismissed = true
-	m.filePicker.requestID++
-	m.filePicker.cancelSearch = true
-}
-
-func (m *tuiModel) filePickerVisible() bool {
-	return maximumPickerHeight(m.height) > 0 && m.filePicker.active
-}
-
-func (m *tuiModel) applyFilePickerSelection() error {
-	picker := &m.filePicker
-	match, ok := picker.current()
-	if !picker.matchesCurrent || !ok {
-		return nil
-	}
-	if err := validateFileSearchMatch(match); err != nil {
-		picker.items = slices.Delete(picker.items, picker.selected, picker.selected+1)
-		picker.selected = min(picker.selected, max(0, len(picker.items)-1))
-		return err
-	}
-
-	reference := formatFileReference(match.Reference)
-	if picker.tokenEnd >= len(m.input) || m.input[picker.tokenEnd].kind != editorItemRune || !unicode.IsSpace(m.input[picker.tokenEnd].character) {
-		reference += " "
-	}
-	removedBytes := len(editorText(m.input[picker.tokenStart:picker.tokenEnd]))
-	if len(m.inputText())-removedBytes+len(reference) > maxInputBytes {
-		return keys.ErrInputTooLong
-	}
-
-	m.leaveHistory()
-	if !m.replaceItemRange(picker.tokenStart, picker.tokenEnd, reference) {
-		return nil
-	}
-	m.clearFilePicker()
-	return nil
-}
-
 func validateFileSearchMatch(match filesearch.Match) error {
 	if match.Path == "" {
 		return nil
@@ -252,30 +339,6 @@ func validateFileSearchMatch(match filesearch.Match) error {
 		}
 		return err
 	}
-	return nil
-}
-
-func (m *tuiModel) drillIntoFilePickerDirectory() error {
-	picker := &m.filePicker
-	match, ok := picker.current()
-	if !picker.matchesCurrent || !ok || !match.IsDir {
-		return nil
-	}
-	if err := validateFileSearchMatch(match); err != nil {
-		return err
-	}
-
-	reference := formatFileReference(match.BrowseQuery)
-	removedBytes := len(editorText(m.input[picker.tokenStart:picker.tokenEnd]))
-	if len(m.inputText())-removedBytes+len(reference) > maxInputBytes {
-		return keys.ErrInputTooLong
-	}
-
-	m.leaveHistory()
-	if !m.replaceItemRange(picker.tokenStart, picker.tokenEnd, reference) {
-		return nil
-	}
-	m.refreshFilePicker(true)
 	return nil
 }
 

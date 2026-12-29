@@ -1,35 +1,61 @@
 package terminal
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/eul-ai/eul/session"
+	"github.com/eul-ai/eul/terminal/keys"
 )
 
-type resumePickerState struct {
+// resumePicker lists the saved sessions.
+type resumePicker struct {
 	pickerList[session.Summary]
 	active bool
 }
 
-func (m *tuiModel) openResumePicker(summaries []session.Summary) {
-	summaries = append([]session.Summary(nil), summaries...)
-	slices.SortFunc(summaries, func(left, right session.Summary) int {
-		if order := right.UpdatedAt.Compare(left.UpdatedAt); order != 0 {
-			return order
+func (p *resumePicker) open(summaries []session.Summary) {
+	*p = resumePicker{pickerList: pickerList[session.Summary]{items: summaries}, active: true}
+}
+
+func (p *resumePicker) clear() {
+	*p = resumePicker{}
+}
+
+// handleKey also returns the ID of the session to resume once one is chosen.
+func (p *resumePicker) handleKey(key keys.Event) (string, bool) {
+	switch key.Code {
+	case keys.Up:
+		p.move(-1)
+	case keys.Down:
+		p.move(1)
+	case keys.Enter:
+		summary, _ := p.current()
+		return summary.ID, true
+	case keys.Escape:
+		p.clear()
+	case keys.EOF, keys.CtrlC, keys.CtrlD:
+		return "", false
+	}
+	return "", true
+}
+
+func (p *resumePicker) height() int {
+	return max(1, min(pickerMaxVisible, len(p.items)))
+}
+
+func (p *resumePicker) render(_, height int) []styledLine {
+	style := lineStyle{foreground: currentTheme.muted}
+	if len(p.items) == 0 {
+		return []styledLine{{text: "  no saved sessions", style: style}}
+	}
+
+	return renderPickerRows(p.pickerList, height, func(summary session.Summary, _ int) styledLine {
+		detail := summary.ID + " · " + summary.UpdatedAt.Local().Format("Jan 2 15:04")
+		if summary.Active {
+			detail += " · interrupted"
 		}
-		return strings.Compare(left.ID, right.ID)
+		return styledLine{text: resumeSummaryLabel(summary), rightText: detail, style: style}
 	})
-	m.clearInputPickers()
-	m.resumePicker = resumePickerState{pickerList: pickerList[session.Summary]{items: summaries}, active: true}
-}
-
-func (m *tuiModel) dismissResumePicker() {
-	m.resumePicker = resumePickerState{}
-}
-
-func (m *tuiModel) resumePickerVisible() bool {
-	return maximumPickerHeight(m.height) > 0 && m.resumePicker.active
 }
 
 func resumeSummaryLabel(summary session.Summary) string {

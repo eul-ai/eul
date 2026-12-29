@@ -33,15 +33,16 @@ type childRunner struct {
 func (runner childRunner) run(ctx context.Context, task subagent.Task, progress func(agent.Usage)) (string, error) {
 	tools := buildToolset(runner.config.WorkingDirectory, subagentToolAccess, runner.authorizeNetwork)
 	_, fastMode := runner.settings.Snapshot()
-	fastMode = fastMode && runner.models[task.ModelProfile].FastMode
+	model := runner.models[task.ModelProfile]
 	child := agent.New(runner.provider, tools, agent.Options{
-		Model:        modelForProfile(runner.config.Models, task.ModelProfile),
-		Settings:     agent.NewSettings(task.ThinkingLevel, fastMode),
-		Instructions: systemPrompt(runner.config) + "\n\n" + childAgentInstructions,
+		Model:         modelForProfile(runner.config.Models, task.ModelProfile),
+		ContextWindow: model.ContextWindow,
+		Settings:      agent.NewSettings(task.ThinkingLevel, fastMode && model.FastMode),
+		Instructions:  systemPrompt(runner.config) + "\n\n" + childAgentInstructions,
 	})
 
 	var usage agent.Usage
-	result, err := child.Run(ctx, []agent.ContentPart{{Kind: agent.ContentPartText, Text: task.Prompt}}, func(event agent.Event) error {
+	result, err := child.Run(ctx, agent.TextContent(task.Prompt), func(event agent.Event) error {
 		switch event.Kind {
 		case agent.EventCompactionEnd, agent.EventContextUsage:
 			usage.InputTokens += event.Usage.InputTokens

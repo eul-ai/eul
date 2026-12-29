@@ -126,12 +126,6 @@ type ToolPresentation struct {
 	Timeout        time.Duration  `json:"timeout"`
 }
 
-func (presentation ToolPresentation) Clone() ToolPresentation {
-	presentation.Lines = slices.Clone(presentation.Lines)
-	presentation.Diff = slices.Clone(presentation.Diff)
-	return presentation
-}
-
 func (presentation ToolPresentation) Equal(other ToolPresentation) bool {
 	return presentation.Arguments == other.Arguments &&
 		presentation.LinesTruncated == other.LinesTruncated &&
@@ -144,11 +138,6 @@ func (presentation ToolPresentation) Equal(other ToolPresentation) bool {
 		slices.Equal(presentation.Diff, other.Diff)
 }
 
-// ToolUpdateSink may be called concurrently before Execute returns.
-type ToolUpdateSink interface {
-	Update(ToolPresentation) error
-}
-
 type ToolResult struct {
 	CallID       string
 	Tool         string
@@ -157,11 +146,21 @@ type ToolResult struct {
 	Presentation *ToolPresentation
 }
 
+// ToolRun is one execution of a tool.
+type ToolRun struct {
+	Arguments json.RawMessage
+	// Update shows the progress of the run. It may be called concurrently until
+	// Execute returns.
+	Update func(ToolPresentation) error
+	// Steered is closed when the user sends input that waits for the run to end.
+	Steered <-chan struct{}
+}
+
 // Tool is a tool the model can call. Execute may be called concurrently for
 // calls from the same provider response. An error from Execute is reported to
-// the model as an error result, unless ctx is done, which ends the turn.
+// the model as an error result, unless the context is done, which ends the turn.
 type Tool interface {
 	Definition() ToolDefinition
 	Presentation(rawArguments string) ToolPresentation
-	Execute(ctx context.Context, arguments json.RawMessage, updates ToolUpdateSink) (ToolResult, error)
+	Execute(context.Context, ToolRun) (ToolResult, error)
 }

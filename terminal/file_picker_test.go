@@ -2,22 +2,54 @@ package terminal
 
 import (
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/session"
+	"github.com/eul-ai/eul/terminal/keys"
 )
+
+func testFileSearchMatches(values ...string) []filesearch.Match {
+	matches := make([]filesearch.Match, 0, len(values))
+	for _, value := range values {
+		matches = append(matches, filesearch.Match{
+			Display:     value,
+			Reference:   value,
+			BrowseQuery: value,
+			Name:        path.Base(value),
+			IsDir:       strings.HasSuffix(value, "/"),
+		})
+	}
+	return matches
+}
+
+func requireSent(t *testing.T, terminal *testTerminal, want agent.Content) {
+	t.Helper()
+	sent := terminal.session.sent
+	if len(sent) != 1 || !equalContent(sent[0], want) {
+		t.Fatalf("sent = %+v, want %+v", sent, want)
+	}
+}
+
+func equalContent(left, right agent.Content) bool {
+	return slices.EqualFunc(left, right, func(left, right agent.ContentPart) bool {
+		if left.Kind != right.Kind || left.Text != right.Text || (left.Image == nil) != (right.Image == nil) {
+			return false
+		}
+		return left.Image == nil || left.Image.MediaType == right.Image.MediaType && slices.Equal(left.Image.Data, right.Image.Data)
+	})
+}
 
 func TestFilePickerKeepsSearchQueriesLiteral(t *testing.T) {
 	for _, query := range []string{"~", "~/Code", "/var/log", "../other"} {
-		model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-		if err := model.insertInput("@" + query); err != nil {
-			t.Fatal(err)
-		}
-		request := takePickerRequest(t, model)
-		if request.Query != query || !request.Refresh {
+		terminal := newTestTerminal(t, 80, 24, nil)
+		terminal.typeText("@" + query)
+		if request := terminal.lastSearch(); request.Query != query || !request.Refresh {
 			t.Fatalf("request = %+v, want initial query %q with refresh", request, query)
 		}
 	}
@@ -49,149 +81,165 @@ func TestFileReferenceTokenParsesCompleteAndQuotedToken(t *testing.T) {
 	}
 }
 
-func TestFilePickerRequestsNavigatesAndAppliesSelection(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("inspect @tui"); err != nil {
-		t.Fatal(err)
+func TestFilePickerAppliesSelection(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("inspect @tui")
+	if query := terminal.lastSearch().Query; query != "tui" {
+		t.Fatalf("query = %q", query)
 	}
-	request := takePickerRequest(t, model)
-	if request.Query != "tui" || !model.filePickerVisible() {
-		t.Fatalf("request = %+v picker = %+v", request, model.filePicker)
-	}
-	if !model.applyFileSearchResult(testFileSearchResult(request.ID, "terminal/tui.go", "terminal/tui_model.go")) {
-		t.Fatal("current search result was rejected")
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("terminal/tui.go", "terminal/tui_model.go")...)
+	if picker := terminal.pickerRows(); !strings.HasPrefix(picker[0], "> tui.go") || !strings.HasPrefix(picker[1], "  tui_model.go") {
+		t.Fatalf("picker = %q", picker)
 	}
 
-	model.filePicker.move(1)
-	selected := model.filePicker.items[model.filePicker.selected]
-	if err := model.applyFilePickerSelection(); err != nil {
-		t.Fatal(err)
+	terminal.press(keys.Down, keys.Enter)
+	terminal.requireInput("inspect @terminal/tui_model.go ")
+	if draft := terminal.session.draft; draft.Cursor != len(draft.Input) || terminal.pickerRows() != nil || len(terminal.session.sent) != 0 {
+		t.Fatalf("draft=%+v picker=%q sent=%+v", draft, terminal.pickerRows(), terminal.session.sent)
 	}
-	if got, want := model.inputText(), "inspect @"+selected.Reference+" "; got != want {
-		t.Fatalf("input = %q, want %q", got, want)
+	if terminal.search.canceled == 0 {
+		t.Fatal("search kept running after the selection")
 	}
-	if model.filePickerVisible() || model.cursor != len(model.input) {
-		t.Fatalf("picker remained open or cursor misplaced: picker=%+v cursor=%d", model.filePicker, model.cursor)
+}
+
+func TestFilePickerRemainsUsableWhileRunning(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.startTurn()
+	terminal.typeText("@")
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("a.go", "b.go")...)
+	terminal.press(keys.Down, keys.Tab)
+	terminal.requireInput("@b.go ")
+	if len(terminal.session.queue) != 0 {
+		t.Fatalf("queue = %+v", terminal.session.queue)
 	}
 }
 
 func TestFilePickerPreservesSelectionAcrossSearchUpdates(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("@"); err != nil {
-		t.Fatal(err)
-	}
-	request := takePickerRequest(t, model)
-	model.applyFileSearchResult(filesearch.Result{ID: request.ID, Matches: testFileSearchMatches("a.go", "b.go"), State: filesearch.StateDiscovering})
-	model.filePicker.move(1)
-	selected := fileSearchMatchIdentity(model.filePicker.items[model.filePicker.selected])
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("@")
+	terminal.answerSearch(filesearch.StateDiscovering, testFileSearchMatches("a.go", "b.go")...)
+	terminal.press(keys.Down)
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("b.go", "c.go")...)
+	terminal.press(keys.Enter)
+	terminal.requireInput("@b.go ")
+}
 
-	model.applyFileSearchResult(filesearch.Result{ID: request.ID, Matches: testFileSearchMatches("b.go", "c.go"), State: filesearch.StateComplete})
-	if got := fileSearchMatchIdentity(model.filePicker.items[model.filePicker.selected]); got != selected {
-		t.Fatalf("selected match = %q, want %q", got, selected)
+func TestFilePickerKeepsCurrentResultsSelectableDuringRefresh(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("@")
+	terminal.answerSearch(filesearch.StateDiscovering, testFileSearchMatches("a.go", "b.go", "c.go")...)
+	terminal.press(keys.Enter)
+	terminal.requireInput("@a.go ")
+}
+
+func TestFilePickerDoesNotApplyPreviousQueryResults(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("@")
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("a.go", "b.go")...)
+	terminal.typeText("missing")
+	terminal.requireScreen("a.go", "b.go")
+
+	terminal.press(keys.Enter, keys.Tab, keys.Right, keys.Up, keys.Down)
+	terminal.requireInput("@missing")
+	if len(terminal.session.sent) != 0 {
+		t.Fatalf("sent = %+v", terminal.session.sent)
+	}
+}
+
+func TestFilePickerShowsEmptyResultsUpdatingWhileRescoring(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("@missing")
+	searching := terminal.pickerRows()
+	terminal.answerSearch(filesearch.StateComplete)
+	settled := terminal.pickerRows()
+	terminal.typeText("x")
+	if pending := terminal.pickerRows(); !slices.Equal(pending, searching) || slices.Equal(pending, settled) {
+		t.Fatalf("searching=%q settled=%q pending=%q", searching, settled, pending)
 	}
 }
 
 func TestFilePickerReplacesWholeTokenFromMiddle(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("inspect @foo.go next"); err != nil {
-		t.Fatal(err)
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("inspect @f.go next")
+	for range len(".go next") {
+		terminal.press(keys.Left)
 	}
-	model.cursor = len([]rune("inspect @fo"))
-	model.refreshFilePicker(true)
-	request := takePickerRequest(t, model)
-	model.applyFileSearchResult(testFileSearchResult(request.ID, "foo_test.go"))
-	if err := model.applyFilePickerSelection(); err != nil {
-		t.Fatal(err)
+	terminal.typeText("oo")
+	if query := terminal.lastSearch().Query; query != "foo.go" {
+		t.Fatalf("query = %q", query)
 	}
-	if got, want := model.inputText(), "inspect @foo_test.go next"; got != want {
-		t.Fatalf("input = %q, want %q", got, want)
-	}
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("foo_test.go")...)
+	terminal.press(keys.Enter)
+	terminal.requireInput("inspect @foo_test.go next")
 }
 
 func TestFilePickerDrillsIntoDirectory(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("@../ot"); err != nil {
-		t.Fatal(err)
-	}
-	request := takePickerRequest(t, model)
-	match := testFileSearchMatches("../other/")[0]
-	match.Reference = "/tmp/other/"
-	model.applyFileSearchResult(filesearch.Result{ID: request.ID, Matches: []filesearch.Match{match}, State: filesearch.StateComplete})
+	for _, code := range []keys.Code{keys.Tab, keys.Right} {
+		terminal := newTestTerminal(t, 80, 24, nil)
+		terminal.typeText("@../ot")
+		match := testFileSearchMatches("../other/")[0]
+		match.Reference = "/tmp/other/"
+		terminal.answerSearch(filesearch.StateComplete, match)
 
-	if err := model.drillIntoFilePickerDirectory(); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := model.inputText(), "@../other/"; got != want {
-		t.Fatalf("input = %q, want %q", got, want)
-	}
-	next := takePickerRequest(t, model)
-	if next.Query != "../other/" || next.Refresh {
-		t.Fatalf("drill request = %+v", next)
+		terminal.press(code)
+		terminal.requireInput("@../other/")
+		if next := terminal.lastSearch(); next.Query != "../other/" || next.Refresh {
+			t.Fatalf("drill request = %+v", next)
+		}
 	}
 }
 
 func TestFilePickerRemovesStaleSelection(t *testing.T) {
-	cwd := t.TempDir()
-	path := filepath.Join(cwd, "gone.go")
-	writePickerFile(t, path, "package gone")
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: cwd}})
-	if err := model.insertInput("@gone"); err != nil {
+	directory := t.TempDir()
+	gone := filepath.Join(directory, "gone.go")
+	if err := os.WriteFile(gone, []byte("package gone"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	request := takePickerRequest(t, model)
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: directory}})
+	terminal.typeText("@gone")
 	match := testFileSearchMatches("gone.go")[0]
-	match.Path = path
-	model.applyFileSearchResult(filesearch.Result{ID: request.ID, Matches: []filesearch.Match{match}, State: filesearch.StateComplete})
-	if err := os.Remove(path); err != nil {
+	match.Path = gone
+	terminal.answerSearch(filesearch.StateComplete, match)
+	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := model.applyFilePickerSelection(); err == nil {
-		t.Fatal("stale selection succeeded")
-	}
-	if len(model.filePicker.items) != 0 || model.inputText() != "@gone" {
-		t.Fatalf("stale picker = %+v input=%q", model.filePicker, model.inputText())
+	terminal.press(keys.Enter)
+	terminal.requireInput("@gone")
+	terminal.requireStatus("error")
+	if strings.Contains(strings.Join(terminal.pickerRows(), "\n"), "gone.go") {
+		t.Fatalf("picker = %q", terminal.pickerRows())
 	}
 }
 
 func TestFilePickerReplacementStopsBeforeImage(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("@tu"); err != nil {
-		t.Fatal(err)
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("@t")
+	terminal.pasteImage([]byte("image"))
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
 	}
-	if err := model.attachImage(agent.Image{MediaType: "image/png", Data: []byte("image")}); err != nil {
-		t.Fatal(err)
-	}
-	model.cursor = len(editorItemsFromText("@tu"))
-	model.refreshFilePicker(true)
-	request := takePickerRequest(t, model)
-	model.applyFileSearchResult(testFileSearchResult(request.ID, "terminal/tui.go"))
-
-	if err := model.applyFilePickerSelection(); err != nil {
-		t.Fatal(err)
-	}
-	content := editorContent(model.input)
-	if len(content) != 2 || content[0].Text != "@terminal/tui.go " || content[1].Kind != agent.ContentPartImage {
-		t.Fatalf("content = %+v", content)
-	}
+	terminal.press(keys.Left)
+	terminal.typeText("u")
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("terminal/tui.go")...)
+	terminal.press(keys.Enter, keys.Enter)
+	requireSent(t, terminal, agent.Content{
+		{Kind: agent.ContentPartText, Text: "@terminal/tui.go "},
+		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("image")}},
+	})
 }
 
 func TestFilePickerRejectsStaleSearchResults(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("@"); err != nil {
-		t.Fatal(err)
-	}
-	first := takePickerRequest(t, model)
-	if err := model.insertInput("term"); err != nil {
-		t.Fatal(err)
-	}
-	second := takePickerRequest(t, model)
-	if model.applyFileSearchResult(testFileSearchResult(first.ID, "stale.go")) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("@")
+	stale := terminal.lastSearch()
+	terminal.typeText("term")
+	terminal.findFiles(filesearch.Result{ID: stale.ID, Matches: testFileSearchMatches("stale.go")})
+	if strings.Contains(terminal.screen(), "stale.go") {
 		t.Fatal("stale search result was accepted")
 	}
-	if !model.applyFileSearchResult(testFileSearchResult(second.ID, "terminal/tui.go")) {
-		t.Fatal("current search result was rejected")
-	}
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("terminal/tui.go")...)
+	terminal.requireScreen("tui.go")
 }
 
 func TestFormatFileReferenceQuotesUnicodeWhitespaceAndBackslashes(t *testing.T) {
@@ -210,49 +258,49 @@ func TestFormatFileReferenceQuotesUnicodeWhitespaceAndBackslashes(t *testing.T) 
 	}
 }
 
-func TestFilePickerQuotesSpacesAndCanBeDismissed(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("@"); err != nil {
-		t.Fatal(err)
-	}
-	_ = takePickerRequest(t, model)
-	model.dismissFilePicker()
-	model.refreshFilePicker(false)
-	if model.filePickerVisible() {
-		t.Fatal("dismissed picker reopened without an edit")
+func TestFilePickerStaysDismissedUntilEdit(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("@m")
+	terminal.press(keys.Escape, keys.Left, keys.Right)
+	terminal.requireInput("@m")
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
 	}
 
-	if err := model.insertInput("my"); err != nil {
-		t.Fatal(err)
-	}
-	request := takePickerRequest(t, model)
-	model.applyFileSearchResult(testFileSearchResult(request.ID, "my folder/file.go"))
-	if !model.filePickerVisible() {
-		t.Fatal("picker did not reopen after editing")
-	}
-	if err := model.applyFilePickerSelection(); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := model.inputText(), `@"my folder/file.go" `; got != want {
-		t.Fatalf("input = %q, want %q", got, want)
+	terminal.typeText("y")
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("my folder/file.go")...)
+	terminal.press(keys.Enter)
+	terminal.requireInput(`@"my folder/file.go" `)
+}
+
+func TestHiddenFilePickerDoesNotInterceptEditorKeys(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 5, nil)
+	terminal.submit("@")
+	if sent := contentTexts(terminal.session.sent); !slices.Equal(sent, []string{"@"}) {
+		t.Fatalf("sent = %q", sent)
 	}
 }
 
-func takePickerRequest(t *testing.T, model *tuiModel) filesearch.Request {
-	t.Helper()
-	command := model.takeFileSearchCommand()
-	if command.request == nil {
-		t.Fatal("missing file search request")
+func TestFilePickerKeepsHeightWhileSearching(t *testing.T) {
+	terminal := newTestTerminal(t, 30, 12, nil)
+	terminal.typeText("@")
+	layout := terminal.frame().layout
+	if layout.conversationHeight != 3 || layout.inputRow != 5 || layout.bottomRuleRow != 6 || layout.pickerRow != 7 || layout.pickerHeight != 5 || layout.statusRow != 12 {
+		t.Fatalf("layout = %+v", layout)
 	}
-	return *command.request
-}
 
-func writePickerFile(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+	terminal.answerSearch(filesearch.StateComplete, testFileSearchMatches("a.go", "b.go", "c.go", "d.go", "e.go", "f.go")...)
+	if picker := terminal.pickerRows(); terminal.frame().layout != layout || picker[0] != "> a.go" || picker[4] != "  e.go" {
+		t.Fatalf("layout = %+v, picker = %q", terminal.frame().layout, picker)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+	terminal.press(keys.Up)
+	if picker := terminal.pickerRows(); picker[4] != "> f.go" {
+		t.Fatalf("picker = %q", picker)
+	}
+
+	terminal.typeText("missing")
+	terminal.answerSearch(filesearch.StateComplete)
+	if terminal.frame().layout != layout || terminal.frame().cursorRow != layout.inputRow {
+		t.Fatalf("layout = %+v", terminal.frame().layout)
 	}
 }

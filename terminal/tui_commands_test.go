@@ -1,7 +1,7 @@
 package terminal
 
 import (
-	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,227 +36,147 @@ func TestCommandReferenceRequiresCommandPositionAndTracksReplacement(t *testing.
 }
 
 func TestFastCommandOnlyAppearsWhenAvailable(t *testing.T) {
-	unavailable := newTestModel(80, 24, nil)
-	if err := unavailable.insertInput("/fast"); err != nil {
-		t.Fatal(err)
+	unavailable := newTestTerminal(t, 80, 24, nil)
+	unavailable.typeText("/fast")
+	if picker := unavailable.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
 	}
-	if unavailable.commandPickerVisible() {
-		t.Fatalf("unavailable picker = %+v", unavailable.commandPicker)
+	unavailable.press(keys.Enter)
+	if unavailable.session.Settings().FastMode {
+		t.Fatal("unavailable fast mode was enabled")
 	}
 
-	available := newTestModel(80, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{FastMode: true}}})
-	if err := available.insertInput("/fast"); err != nil {
-		t.Fatal(err)
-	}
-	action, err := reduceKey(available, keys.Event{Code: keys.Enter})
-	if err != nil || action.kind != tuiActionCommand || action.command.name != "/fast" {
-		t.Fatalf("action=%+v error=%v", action, err)
+	available := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{FastMode: true}}})
+	available.typeText("/fast")
+	if picker := available.pickerRows(); len(picker) != 1 || !strings.Contains(picker[0], "/fast") {
+		t.Fatalf("picker = %q", picker)
 	}
 }
 
 func TestCommandPickerFiltersCommandsAndSkills(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{
 		{Name: "review", Description: "Review code"},
+		{Name: "refactor"},
 		{Name: "Invalid Name", Description: "Cannot be invoked"},
 	}}})
-	if err := model.insertInput("/skill:r"); err != nil {
-		t.Fatal(err)
+	terminal.typeText("/skill:rev")
+	picker := terminal.pickerRows()
+	if len(picker) != 1 || !strings.HasPrefix(picker[0], "> /skill:review") || !strings.HasSuffix(picker[0], "Review code") {
+		t.Fatalf("picker = %q", picker)
 	}
 
-	if !model.commandPickerVisible() || len(model.commandPicker.items) != 1 {
-		t.Fatalf("picker = %+v", model.commandPicker)
-	}
-	match := model.commandPicker.items[0]
-	if match.text != "/skill:review" || match.description != "Review code" {
-		t.Fatalf("match = %+v", match)
+	terminal.press(keys.CtrlC)
+	terminal.typeText("/skill:I")
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
 	}
 }
 
-func TestCommandPickerEnterCompletesAndSubmits(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("/he"); err != nil {
-		t.Fatal(err)
-	}
-
-	action, err := reduceKey(model, keys.Event{Code: keys.Enter})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if action.command.name != "/help" || len(model.input) != 0 || len(model.history) != 1 || len(model.entries) != 0 {
-		t.Fatalf("submission action=%+v input=%q history=%q blocks=%+v", action, model.inputText(), model.history, model.entries)
-	}
-	controller := tuiController{model: model}
-	if _, err := controller.applyAction(context.Background(), action); err != nil {
-		t.Fatal(err)
-	}
-	if len(model.entries) != 1 || model.entries[0].Kind != session.EntryInfo {
-		t.Fatalf("help blocks = %+v", model.entries)
-	}
-}
-
-func TestCommandPickerLetsExactCommandSubmit(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("/new"); err != nil {
-		t.Fatal(err)
-	}
-
-	action, err := reduceKey(model, keys.Event{Code: keys.Enter})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if action.command.name != "/new" || len(model.input) != 0 || len(model.history) != 1 {
-		t.Fatalf("action=%+v input=%q history=%q", action, model.inputText(), model.history)
+func TestCommandPickerEnterRunsSelection(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		text string
+		keys []keys.Code
+		want string
+	}{
+		{name: "completes", text: "/co", want: "/compact"},
+		{name: "exact", text: "/compact", want: "/compact"},
+		{name: "arrows", text: "/", keys: []keys.Code{keys.Down, keys.Down, keys.Down}, want: "/compact"},
+		{name: "arrows wrap", text: "/", keys: []keys.Code{keys.Up, keys.Up, keys.Up}, want: "/compact"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			terminal := newTestTerminal(t, 80, 24, nil)
+			terminal.typeText(test.text)
+			terminal.press(test.keys...)
+			terminal.press(keys.Enter)
+			if terminal.session.compactions != 1 || !slices.Equal(terminal.session.remembered, []string{test.want}) {
+				t.Fatalf("compactions=%d remembered=%q", terminal.session.compactions, terminal.session.remembered)
+			}
+			terminal.requireInput("")
+		})
 	}
 }
 
-func TestCommandPickerEnterExecutesArrowSelection(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("/c"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reduceKey(model, keys.Event{Code: keys.Down}); err != nil {
-		t.Fatal(err)
-	}
-
-	action, err := reduceKey(model, keys.Event{Code: keys.Enter})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if action.command.name != "/compact" || len(model.input) != 0 || len(model.history) != 1 || model.history[0] != "/compact" {
-		t.Fatalf("action=%+v input=%q history=%q", action, model.inputText(), model.history)
-	}
-}
-
-func TestCommandPickerNavigationAndTabReplaceCommandFragment(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{{Name: "review"}, {Name: "refactor"}}}})
-	if err := model.insertInput("/skXX existing"); err != nil {
-		t.Fatal(err)
-	}
-	model.cursor = len([]rune("/sk"))
-	model.refreshCommandPicker(true)
-
-	if _, err := reduceKey(model, keys.Event{Code: keys.Down}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reduceKey(model, keys.Event{Code: keys.Tab}); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := model.inputText(), "/skill:refactor existing"; got != want {
-		t.Fatalf("input = %q, want %q", got, want)
+func TestCommandPickerTabReplacesCommandFragment(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{{Name: "review"}, {Name: "refactor"}}}})
+	terminal.typeText("XX existing")
+	terminal.press(keys.Home)
+	terminal.typeText("/sk")
+	terminal.press(keys.Down, keys.Tab)
+	terminal.requireInput("/skill:refactor existing")
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
 	}
 }
 
 func TestCommandPickerReplacementStopsBeforeImage(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("/he"); err != nil {
-		t.Fatal(err)
-	}
-	if err := model.attachImage(agent.Image{MediaType: "image/png", Data: []byte("image")}); err != nil {
-		t.Fatal(err)
-	}
-	model.cursor = len(editorItemsFromText("/he"))
-	model.refreshCommandPicker(true)
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("/h")
+	terminal.pasteImage([]byte("image"))
+	terminal.press(keys.Left)
+	terminal.typeText("e")
+	terminal.press(keys.Tab, keys.Enter)
 
-	if err := model.applyCommandPickerSelection(); err != nil {
-		t.Fatal(err)
+	want := agent.Content{
+		{Kind: agent.ContentPartText, Text: "/help"},
+		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("image")}},
 	}
-	content := editorContent(model.input)
-	if len(content) != 2 || content[0].Text != "/help" || content[1].Kind != agent.ContentPartImage {
-		t.Fatalf("content = %+v", content)
-	}
+	requireSent(t, terminal, want)
 }
 
-func TestCommandPickerEscapeDismissesUntilEdit(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	if err := model.insertInput("/"); err != nil {
-		t.Fatal(err)
+func TestCommandPickerStaysDismissedUntilEdit(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("/h")
+	terminal.press(keys.Escape)
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
 	}
-	if _, err := reduceKey(model, keys.Event{Code: keys.Escape}); err != nil {
-		t.Fatal(err)
+	terminal.press(keys.Left, keys.Right)
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker reopened without an edit: %q", picker)
 	}
-	if model.commandPickerVisible() {
-		t.Fatal("picker remained visible after escape")
-	}
-
-	model.moveRight()
-	if model.commandPickerVisible() {
-		t.Fatal("picker reopened without an edit")
-	}
-	if _, err := reduceKey(model, keys.Event{Code: keys.Text, Text: "h"}); err != nil {
-		t.Fatal(err)
-	}
-	if !model.commandPickerVisible() {
-		t.Fatal("picker did not reopen after an edit")
+	terminal.typeText("e")
+	if picker := terminal.pickerRows(); len(picker) != 1 {
+		t.Fatalf("picker = %q", picker)
 	}
 }
 
 func TestHiddenCommandPickerDoesNotInterceptEscape(t *testing.T) {
-	model := newTestModel(80, 5, nil)
-	setRunning(model)
-	if err := model.insertInput("/"); err != nil {
-		t.Fatal(err)
-	}
-
-	action, err := reduceKey(model, keys.Event{Code: keys.Escape})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if action.kind != tuiActionCancel || model.interrupted {
-		t.Fatalf("action=%+v interrupted=%t", action, model.interrupted)
+	terminal := newTestTerminal(t, 80, 5, nil)
+	terminal.startTurn()
+	terminal.typeText("/")
+	terminal.press(keys.Escape)
+	if !terminal.session.interrupted {
+		t.Fatal("escape did not reach the turn")
 	}
 }
 
-func TestCommandPickerOnlySuggestsRunnableCommandsDuringTurn(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	if err := model.insertInput("/"); err != nil {
-		t.Fatal(err)
+func TestCommandPickerFollowsAvailabilityDuringTurn(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.startTurn()
+	terminal.typeText("/")
+	if picker := terminal.pickerRows(); len(picker) != 2 || !strings.Contains(picker[0], "/help") || !strings.Contains(picker[1], "/goal") {
+		t.Fatalf("running picker = %q", picker)
 	}
 
-	var matches []string
-	for _, match := range model.commandPicker.items {
-		matches = append(matches, match.text)
-	}
-	if got, want := strings.Join(matches, ","), "/help,/goal"; got != want {
-		t.Fatalf("matches = %q, want %q", got, want)
-	}
-}
-
-func TestCommandPickerSuggestsRunnableCommandDuringTurn(t *testing.T) {
-	model := newTestModel(80, 24, nil)
-	setRunning(model)
-	if err := model.insertInput("/he"); err != nil {
-		t.Fatal(err)
-	}
-	if !model.commandPickerVisible() || len(model.commandPicker.items) != 1 || model.commandPicker.items[0].text != "/help" {
-		t.Fatalf("picker = %+v", model.commandPicker)
+	terminal.receive(terminal.session.settle(nil))
+	if picker := terminal.pickerRows(); len(picker) != pickerMaxVisible {
+		t.Fatalf("idle picker = %q", picker)
 	}
 }
 
 func TestFilePickerCanOpenInCommandArguments(t *testing.T) {
-	model := newTestModel(80, 24, &fakeSession{settings: session.Settings{WorkingDirectory: t.TempDir()}})
-	if err := model.insertInput("/goal inspect @"); err != nil {
-		t.Fatal(err)
-	}
-
-	if model.commandPickerVisible() || !model.filePickerVisible() {
-		t.Fatalf("command picker=%+v file picker=%+v", model.commandPicker, model.filePicker)
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("/goal inspect @")
+	if terminal.lastSearch().Query != "" || len(terminal.pickerRows()) != pickerMaxVisible {
+		t.Fatalf("search=%+v picker=%q", terminal.lastSearch(), terminal.pickerRows())
 	}
 }
 
-func TestRenderCommandPickerShowsSelectionAndDescription(t *testing.T) {
-	model := newTestModel(40, 12, nil)
-	if err := model.insertInput("/he"); err != nil {
-		t.Fatal(err)
-	}
-
-	lines := renderCommandPicker(model, model.pickerHeight())
-	if len(lines) != 1 || lines[0].text != "/help" || lines[0].prefixText != "> " || !lines[0].style.paintBackground {
-		t.Fatalf("lines = %+v", lines)
-	}
-
-	frame := buildTerminalFrame(model)
-	if frame.layout.pickerHeight != 1 || !strings.Contains(frame.plainRows[frame.layout.pickerRow-1], "/help") {
-		t.Fatalf("layout=%+v rows=%q", frame.layout, frame.plainRows)
+func TestCommandPickerHidesDescriptionsOnNarrowScreens(t *testing.T) {
+	terminal := newTestTerminal(t, 29, 12, nil)
+	terminal.typeText("/he")
+	if picker := terminal.pickerRows(); !slices.Equal(picker, []string{"> /help"}) {
+		t.Fatalf("picker = %q", picker)
 	}
 }

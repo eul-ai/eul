@@ -88,7 +88,7 @@ func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 		Provider: emptyProvider(),
 		Catalog: map[string]backend.ModelMetadata{"model": {
 			ContextWindow:  123_000,
-			ThinkingLevels: []agent.ThinkingLevel{agent.ThinkingOff, agent.ThinkingHigh},
+			ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingOff: "", agent.ThinkingHigh: ""},
 			FastMode:       true,
 		}},
 		Usage: func(context.Context) (backend.AccountUsage, error) {
@@ -185,9 +185,9 @@ func TestNewAgentSessionUsesMetadataForEachModelProfile(t *testing.T) {
 	}}
 	backendRuntime := caller.runtime()
 	backendRuntime.Catalog = map[string]backend.ModelMetadata{
-		"main":     {ThinkingLevels: []agent.ThinkingLevel{agent.ThinkingHigh}},
-		"fast":     {ThinkingLevels: []agent.ThinkingLevel{agent.ThinkingOff}},
-		"balanced": {ThinkingLevels: []agent.ThinkingLevel{agent.ThinkingHigh}},
+		"main":     {ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingHigh: ""}},
+		"fast":     {ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingOff: ""}},
+		"balanced": {ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingHigh: ""}},
 	}
 	cwd := t.TempDir()
 	opened := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{

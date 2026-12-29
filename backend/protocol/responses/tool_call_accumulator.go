@@ -1,14 +1,18 @@
 package responses
 
-import "encoding/json"
+import (
+	"cmp"
+	"encoding/json"
+)
 
 type streamedToolCall struct {
 	id        string
 	name      string
 	arguments string
-	complete  bool
 }
 
+// toolCallAccumulator collects streamed function calls by output index. Each
+// method returns the updated call and whether it changed.
 type toolCallAccumulator struct {
 	streams map[int]streamedToolCall
 }
@@ -18,69 +22,49 @@ func newToolCallAccumulator() toolCallAccumulator {
 }
 
 func (calls *toolCallAccumulator) start(index int, raw json.RawMessage) (streamedToolCall, bool) {
-	var item outputItem
-	if len(raw) == 0 || json.Unmarshal(raw, &item) != nil || item.Type != "function_call" {
-		return streamedToolCall{}, false
-	}
-	if item.CallID == "" || item.Name == "" {
+	item, ok := decodeFunctionCall(raw)
+	if !ok || item.CallID == "" || item.Name == "" {
 		return streamedToolCall{}, false
 	}
 
-	streamed := streamedToolCall{id: item.CallID, name: item.Name, arguments: item.Arguments}
-	calls.streams[index] = streamed
-	return streamed, true
+	call := streamedToolCall{id: item.CallID, name: item.Name, arguments: item.Arguments}
+	calls.streams[index] = call
+	return call, true
 }
 
-func (calls *toolCallAccumulator) update(index int, delta, arguments string, complete bool) (streamedToolCall, bool) {
-	streamed, exists := calls.streams[index]
-	if !exists {
+func (calls *toolCallAccumulator) extend(index int, delta string) (streamedToolCall, bool) {
+	return calls.replace(index, calls.streams[index].arguments+delta)
+}
+
+func (calls *toolCallAccumulator) replace(index int, arguments string) (streamedToolCall, bool) {
+	call, exists := calls.streams[index]
+	if !exists || arguments == "" || arguments == call.arguments {
 		return streamedToolCall{}, false
 	}
 
-	previousArguments := streamed.arguments
-	if complete {
-		if arguments != "" {
-			streamed.arguments = arguments
-		}
-		if streamed.complete && streamed.arguments == previousArguments {
-			return streamedToolCall{}, false
-		}
-		streamed.complete = true
-	} else {
-		streamed.arguments += delta
-		if streamed.arguments == previousArguments {
-			return streamedToolCall{}, false
-		}
-	}
-	calls.streams[index] = streamed
-	return streamed, true
+	call.arguments = arguments
+	calls.streams[index] = call
+	return call, true
 }
 
 func (calls *toolCallAccumulator) finish(index int, raw json.RawMessage) (streamedToolCall, bool) {
-	var item outputItem
-	if json.Unmarshal(raw, &item) != nil || item.Type != "function_call" {
+	item, ok := decodeFunctionCall(raw)
+	if !ok {
 		return streamedToolCall{}, false
 	}
 
-	streamed, exists := calls.streams[index]
-	if !exists {
-		streamed = streamedToolCall{id: item.CallID, name: item.Name}
-	}
-	previousArguments := streamed.arguments
-	wasComplete := streamed.complete
-	if item.CallID != "" {
-		streamed.id = item.CallID
-	}
-	if item.Name != "" {
-		streamed.name = item.Name
-	}
-	if item.Arguments != "" {
-		streamed.arguments = item.Arguments
-	}
+	previous := calls.streams[index]
 	delete(calls.streams, index)
-
-	if streamed.id == "" || streamed.name == "" || wasComplete && streamed.arguments == previousArguments {
-		return streamedToolCall{}, false
+	call := streamedToolCall{
+		id:        cmp.Or(item.CallID, previous.id),
+		name:      cmp.Or(item.Name, previous.name),
+		arguments: cmp.Or(item.Arguments, previous.arguments),
 	}
-	return streamed, true
+	return call, call.id != "" && call.name != "" && call != previous
+}
+
+func decodeFunctionCall(raw json.RawMessage) (outputItem, bool) {
+	var item outputItem
+	err := json.Unmarshal(raw, &item)
+	return item, err == nil && item.Type == "function_call"
 }

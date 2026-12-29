@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -33,10 +34,10 @@ func TestEngineGenerationFailurePreservesPriorContextAndUserInput(t *testing.T) 
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
 	engine.conversation.state = []byte("stable")
 
-	if _, err := engine.Run(context.Background(), textParts("first question"), discardEvents); !errors.Is(err, failure) {
+	if _, err := engine.Run(context.Background(), TextContent("first question"), discardEvents); !errors.Is(err, failure) {
 		t.Fatalf("first Run() error = %v", err)
 	}
-	result, err := engine.Run(context.Background(), textParts("second question"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("second question"), discardEvents)
 	if err != nil || result.Text != "continued" {
 		t.Fatalf("continued result = %+v, error = %v", result, err)
 	}
@@ -45,60 +46,42 @@ func TestEngineGenerationFailurePreservesPriorContextAndUserInput(t *testing.T) 
 func TestEngineCompactionSinkFailuresPreservePhaseContinuation(t *testing.T) {
 	failure := errors.New("sink failed")
 	for _, test := range []struct {
-		name       string
-		failKind   EventKind
-		wantState  string
-		wantUsage  Usage
-		wantInputs []Input
+		name     string
+		failKind EventKind
+		want     conversationState
 	}{
 		{
-			name:      "start",
-			failKind:  EventCompactionStart,
-			wantState: "stable",
-			wantUsage: Usage{TotalTokens: 100},
-			wantInputs: []Input{
-				NewTextInput("first"),
-				NewTextInput("continue"),
+			name:     "start",
+			failKind: EventCompactionStart,
+			want: conversationState{
+				state:  []byte("stable"),
+				usage:  Usage{TotalTokens: 100},
+				inputs: []Input{NewTextInput("first")},
 			},
 		},
 		{
-			name:      "end",
-			failKind:  EventCompactionEnd,
-			wantState: "compact",
-			wantInputs: []Input{
-				NewTextInput("continue"),
-			},
+			name:     "end",
+			failKind: EventCompactionEnd,
+			want:     conversationState{state: []byte("compact")},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			generateCalls := 0
-			provider := streamingProviderFunc(func(_ context.Context, request Request, _ TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
-				generateCalls++
-				if string(request.State) != test.wantState || !reflect.DeepEqual(request.Inputs, test.wantInputs) {
-					t.Fatalf("continued request = %+v", request)
-				}
-				return Response{Text: "recovered", State: []byte("recovered")}, nil
-			})
-			compactChecks := 0
-			compacting := &compactingProvider{
-				Provider: provider,
-				shouldCompact: func(request Request, usage Usage) bool {
-					compactChecks++
-					if compactChecks > 1 && usage != test.wantUsage {
-						t.Fatalf("continued usage = %+v, want %+v", usage, test.wantUsage)
-					}
-					return compactChecks == 1
-				},
+			provider := &compactingProvider{
+				Provider: streamingProviderFunc(func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
+					generateCalls++
+					return Response{Text: "recovered", State: []byte("recovered")}, nil
+				}),
 				compact: func(context.Context, Request) (CompactResponse, error) {
 					return CompactResponse{State: []byte("compact"), Usage: Usage{TotalTokens: 42}}, nil
 				},
 			}
-			engine := newTestEngine(t, compacting, &fakeToolbox{}, Options{})
+			engine := newTestEngine(t, provider, &fakeToolbox{}, Options{ContextWindow: 100})
 			engine.conversation.state = []byte("stable")
 			engine.conversation.usage = Usage{TotalTokens: 100}
 
 			failed := false
-			_, err := engine.Run(context.Background(), textParts("first"), func(event Event) error {
+			_, err := engine.Run(context.Background(), TextContent("first"), func(event Event) error {
 				if event.Kind == test.failKind && !failed {
 					failed = true
 					return failure
@@ -108,7 +91,10 @@ func TestEngineCompactionSinkFailuresPreservePhaseContinuation(t *testing.T) {
 			if !errors.Is(err, failure) {
 				t.Fatalf("Run() error = %v, want sink failure", err)
 			}
-			result, err := engine.Run(context.Background(), textParts("continue"), discardEvents)
+			if !reflect.DeepEqual(engine.conversation, test.want) {
+				t.Fatalf("conversation = %+v, want %+v", engine.conversation, test.want)
+			}
+			result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
 			if err != nil || result.Text != "recovered" || generateCalls != 1 {
 				t.Fatalf("continued result = %+v, error = %v, generate calls = %d", result, err, generateCalls)
 			}
@@ -176,8 +162,8 @@ func TestEngineEventSinkFailuresPreserveResponseContinuation(t *testing.T) {
 			name:     "tool progress update",
 			failKind: EventToolUpdate,
 			response: Response{State: []byte("calls"), ToolCalls: []ToolCall{{ID: "one", Name: "write", Arguments: json.RawMessage(`{}`)}}},
-			toolbox: &fakeToolbox{executeWithUpdates: func(_ context.Context, _ ToolCall, updates ToolUpdateSink) (ToolResult, error) {
-				_ = updates.Update(ToolPresentation{Lines: []string{"changed"}})
+			toolbox: &fakeToolbox{run: func(_ context.Context, _ ToolCall, run ToolRun) (ToolResult, error) {
+				_ = run.Update(ToolPresentation{Lines: []string{"changed"}})
 				return ToolResult{Output: "changed"}, nil
 			}},
 			wantPending:  []Input{{Kind: InputToolResult, CallID: "one", Tool: "write", Text: "changed", IsError: true}},
@@ -216,11 +202,11 @@ func TestEngineEventSinkFailuresPreserveResponseContinuation(t *testing.T) {
 					return execute(ctx, call)
 				}
 			}
-			if test.toolbox.executeWithUpdates != nil {
-				execute := test.toolbox.executeWithUpdates
-				test.toolbox.executeWithUpdates = func(ctx context.Context, call ToolCall, updates ToolUpdateSink) (ToolResult, error) {
+			if test.toolbox.run != nil {
+				execute := test.toolbox.run
+				test.toolbox.run = func(ctx context.Context, call ToolCall, run ToolRun) (ToolResult, error) {
 					executed++
-					return execute(ctx, call, updates)
+					return execute(ctx, call, run)
 				}
 			}
 			provider := streamingProviderFunc(func(_ context.Context, request Request, _ TextSink, _ TextSink, onToolCall ToolCallSink) (Response, error) {
@@ -250,7 +236,7 @@ func TestEngineEventSinkFailuresPreserveResponseContinuation(t *testing.T) {
 			})
 			engine := newTestEngine(t, provider, test.toolbox, Options{})
 			failed := false
-			_, err := engine.Run(context.Background(), textParts("first"), func(event Event) error {
+			_, err := engine.Run(context.Background(), TextContent("first"), func(event Event) error {
 				if event.Kind == test.failKind && !failed {
 					failed = true
 					return failure
@@ -260,7 +246,7 @@ func TestEngineEventSinkFailuresPreserveResponseContinuation(t *testing.T) {
 			if !errors.Is(err, failure) {
 				t.Fatalf("Run() error = %v, want sink failure", err)
 			}
-			result, err := engine.Run(context.Background(), textParts("continue"), discardEvents)
+			result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
 			if err != nil || result.Text != "recovered" || executed != test.wantExecuted {
 				t.Fatalf("continued result = %+v, error = %v, executions = %d", result, err, executed)
 			}
@@ -291,7 +277,7 @@ func TestEngineCancellationAfterCompletedToolRoundPreservesResult(t *testing.T) 
 	}}
 	engine := newTestEngine(t, provider, toolbox, Options{})
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := engine.Run(ctx, textParts("first"), func(event Event) error {
+	_, err := engine.Run(ctx, TextContent("first"), func(event Event) error {
 		if event.Kind == EventToolEnd {
 			cancel()
 		}
@@ -300,7 +286,7 @@ func TestEngineCancellationAfterCompletedToolRoundPreservesResult(t *testing.T) 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
 	}
-	result, err := engine.Run(context.Background(), textParts("continue"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
 	if err != nil || result.Text != "recovered" || toolExecutions != 1 {
 		t.Fatalf("continued result = %+v, error = %v, executions = %d", result, err, toolExecutions)
 	}
@@ -322,9 +308,6 @@ func TestEngineCompactsBeforeNextUserGeneration(t *testing.T) {
 	compactCalls := 0
 	provider := &compactingProvider{
 		Provider: scripted,
-		shouldCompact: func(request Request, usage Usage) bool {
-			return string(request.State) == "full state" && usage.TotalTokens == 99
-		},
 		compact: func(_ context.Context, request Request) (CompactResponse, error) {
 			compactCalls++
 			if string(request.State) != "full state" {
@@ -334,13 +317,13 @@ func TestEngineCompactsBeforeNextUserGeneration(t *testing.T) {
 			return CompactResponse{State: []byte("compact state"), Usage: Usage{InputTokens: 100, OutputTokens: 5, TotalTokens: 105}}, nil
 		},
 	}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{ContextWindow: 100})
 
-	if _, err := engine.Run(context.Background(), textParts("first"), discardEvents); err != nil {
+	if _, err := engine.Run(context.Background(), TextContent("first"), discardEvents); err != nil {
 		t.Fatalf("first Run() error = %v", err)
 	}
 	var events []Event
-	result, err := engine.Run(context.Background(), textParts("next"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("next"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	})
@@ -379,9 +362,6 @@ func TestEngineCompactsToolContinuation(t *testing.T) {
 	}}
 	provider := &compactingProvider{
 		Provider: scripted,
-		shouldCompact: func(request Request, usage Usage) bool {
-			return string(request.State) == "tool call state" && usage.TotalTokens == 100
-		},
 		compact: func(_ context.Context, request Request) (CompactResponse, error) {
 			if len(request.Inputs) != 1 || request.Inputs[0].Kind != InputToolResult || request.Inputs[0].PlainText() != "contents" {
 				t.Fatalf("compact tool request = %+v", request)
@@ -392,16 +372,16 @@ func TestEngineCompactsToolContinuation(t *testing.T) {
 	toolbox := &fakeToolbox{definitions: toolDefinitions("read"), execute: func(context.Context, ToolCall) (ToolResult, error) {
 		return ToolResult{Output: "contents"}, nil
 	}}
-	engine := newTestEngine(t, provider, toolbox, Options{})
+	engine := newTestEngine(t, provider, toolbox, Options{ContextWindow: 100})
 
-	result, err := engine.Run(context.Background(), textParts("inspect"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("inspect"), discardEvents)
 	if err != nil || result.Text != "done" {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}
 }
 
 func TestEngineCompactsToolContinuationAfterGenerationError(t *testing.T) {
-	contextLimit := errors.New("context limit exceeded")
+	contextLimit := fmt.Errorf("prompt is too long: %w", ErrContextLimit)
 	generateCalls := 0
 	provider := streamingProviderFunc(func(_ context.Context, request Request, _ TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
 		generateCalls++
@@ -435,15 +415,6 @@ func TestEngineCompactsToolContinuationAfterGenerationError(t *testing.T) {
 	compactCalls := 0
 	compacting := &compactingProvider{
 		Provider: provider,
-		shouldCompact: func(Request, Usage) bool {
-			return false
-		},
-		shouldCompactAfterError: func(request Request, err error) bool {
-			if string(request.State) != "tool state" || len(request.Inputs) != 1 {
-				t.Fatalf("error compaction policy request = %+v", request)
-			}
-			return errors.Is(err, contextLimit)
-		},
 		compact: func(_ context.Context, request Request) (CompactResponse, error) {
 			compactCalls++
 			if string(request.State) != "tool state" || len(request.Inputs) != 1 || request.Inputs[0].Kind != InputToolResult || request.Inputs[0].PlainText() != "large tool output" {
@@ -460,7 +431,7 @@ func TestEngineCompactsToolContinuationAfterGenerationError(t *testing.T) {
 	}}
 	var events []Event
 	engine := newTestEngine(t, compacting, toolbox, Options{})
-	result, err := engine.Run(context.Background(), textParts("inspect"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("inspect"), func(event Event) error {
 		events = append(events, event)
 		return nil
 	})
@@ -481,7 +452,7 @@ func TestEngineCompactsToolContinuationAfterGenerationError(t *testing.T) {
 }
 
 func TestEngineAttemptsErrorCompactionOnce(t *testing.T) {
-	contextLimit := errors.New("context limit exceeded")
+	contextLimit := fmt.Errorf("prompt is too long: %w", ErrContextLimit)
 	generateCalls := 0
 	provider := streamingProviderFunc(func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
 		generateCalls++
@@ -490,9 +461,6 @@ func TestEngineAttemptsErrorCompactionOnce(t *testing.T) {
 	compactCalls := 0
 	compacting := &compactingProvider{
 		Provider: provider,
-		shouldCompactAfterError: func(Request, error) bool {
-			return true
-		},
 		compact: func(context.Context, Request) (CompactResponse, error) {
 			compactCalls++
 			return CompactResponse{State: []byte("compact state")}, nil
@@ -500,7 +468,7 @@ func TestEngineAttemptsErrorCompactionOnce(t *testing.T) {
 	}
 	engine := newTestEngine(t, compacting, &fakeToolbox{}, Options{})
 
-	_, err := engine.Run(context.Background(), textParts("hello"), discardEvents)
+	_, err := engine.Run(context.Background(), TextContent("hello"), discardEvents)
 	if !errors.Is(err, contextLimit) {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -510,16 +478,13 @@ func TestEngineAttemptsErrorCompactionOnce(t *testing.T) {
 }
 
 func TestEngineErrorCompactionFailurePreservesContinuation(t *testing.T) {
-	contextLimit := errors.New("context limit exceeded")
+	contextLimit := fmt.Errorf("prompt is too long: %w", ErrContextLimit)
 	compactFailure := errors.New("compact unavailable")
 	provider := streamingProviderFunc(func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
 		return Response{}, contextLimit
 	})
 	compacting := &compactingProvider{
 		Provider: provider,
-		shouldCompactAfterError: func(Request, error) bool {
-			return true
-		},
 		compact: func(context.Context, Request) (CompactResponse, error) {
 			return CompactResponse{}, compactFailure
 		},
@@ -528,7 +493,7 @@ func TestEngineErrorCompactionFailurePreservesContinuation(t *testing.T) {
 	engine.conversation.state = []byte("stable")
 	engine.conversation.usage = Usage{TotalTokens: 100}
 
-	_, err := engine.Run(context.Background(), textParts("hello"), discardEvents)
+	_, err := engine.Run(context.Background(), TextContent("hello"), discardEvents)
 	if !errors.Is(err, compactFailure) {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -551,35 +516,38 @@ func TestEngineCompactionFailureAfterToolPreservesContinuation(t *testing.T) {
 			}, nil
 		},
 		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			if string(request.State) != "tool call state" || len(request.Inputs) != 2 || request.Inputs[0].Kind != InputToolResult || request.Inputs[0].PlainText() != "changed file" || request.Inputs[1].Kind != InputUser || request.Inputs[1].PlainText() != "continue" {
-				t.Fatalf("preserved continuation request = %+v", request)
+			if string(request.State) != "compacted" || len(request.Inputs) != 0 {
+				t.Fatalf("continued request = %+v", request)
 			}
 			return Response{Text: "recovered", State: []byte("recovered")}, nil
 		},
 	}}
-	compactionAttempted := false
+	compactCalls := 0
 	provider := &compactingProvider{
 		Provider: scripted,
-		shouldCompact: func(request Request, _ Usage) bool {
-			return !compactionAttempted && string(request.State) == "tool call state"
-		},
-		compact: func(context.Context, Request) (CompactResponse, error) {
-			compactionAttempted = true
-			return CompactResponse{}, compactError
+		compact: func(_ context.Context, request Request) (CompactResponse, error) {
+			compactCalls++
+			if compactCalls == 1 {
+				return CompactResponse{}, compactError
+			}
+			if string(request.State) != "tool call state" || len(request.Inputs) != 2 || request.Inputs[0].Kind != InputToolResult || request.Inputs[0].PlainText() != "changed file" || request.Inputs[1].Kind != InputUser || request.Inputs[1].PlainText() != "continue" {
+				t.Fatalf("preserved continuation request = %+v", request)
+			}
+			return CompactResponse{State: []byte("compacted")}, nil
 		},
 	}
 	toolbox := &fakeToolbox{definitions: toolDefinitions("write"), execute: func(context.Context, ToolCall) (ToolResult, error) {
 		return ToolResult{Output: "changed file"}, nil
 	}}
-	engine := newTestEngine(t, provider, toolbox, Options{})
+	engine := newTestEngine(t, provider, toolbox, Options{ContextWindow: 100})
 	engine.conversation.state = []byte("stable")
 	engine.conversation.usage = Usage{TotalTokens: 50}
 
-	_, err := engine.Run(context.Background(), textParts("change"), discardEvents)
+	_, err := engine.Run(context.Background(), TextContent("change"), discardEvents)
 	if !errors.Is(err, compactError) {
 		t.Fatalf("Run() error = %v", err)
 	}
-	result, err := engine.Run(context.Background(), textParts("continue"), discardEvents)
+	result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
 	if err != nil || result.Text != "recovered" {
 		t.Fatalf("continued result = %+v, error = %v", result, err)
 	}
@@ -634,5 +602,32 @@ func TestEngineRejectsOnDemandCompactionWithoutContext(t *testing.T) {
 
 	if err := engine.Compact(context.Background(), discardEvents); err == nil {
 		t.Fatalf("Compact() error = %v", err)
+	}
+}
+
+func TestShouldCompact(t *testing.T) {
+	state := []byte("state")
+	image := NewUserInput(ContentPart{Kind: ContentPartImage, Image: &Image{MediaType: "image/png"}})
+	for _, test := range []struct {
+		name          string
+		request       Request
+		usage         Usage
+		contextWindow int64
+		want          bool
+	}{
+		{name: "no state", usage: Usage{TotalTokens: 900}, contextWindow: 1_000},
+		{name: "state too large", request: Request{State: make([]byte, maxStateBytes+1)}, want: true},
+		{name: "missing usage", request: Request{State: state}, contextWindow: 1_000},
+		{name: "unknown context window", request: Request{State: state}, usage: Usage{TotalTokens: 900}},
+		{name: "at threshold", request: Request{State: state}, usage: Usage{TotalTokens: 900}, contextWindow: 1_000, want: true},
+		{name: "pending text", request: Request{State: state, Inputs: []Input{NewTextInput("12345")}}, usage: Usage{TotalTokens: 898}, contextWindow: 1_000, want: true},
+		{name: "below threshold", request: Request{State: state, Inputs: []Input{NewTextInput("1234")}}, usage: Usage{TotalTokens: 898}, contextWindow: 1_000},
+		{name: "pending image", request: Request{State: state, Inputs: []Input{image}}, usage: Usage{TotalTokens: 100}, contextWindow: 1_248, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := shouldCompact(test.request, test.usage, test.contextWindow); got != test.want {
+				t.Fatalf("shouldCompact() = %t, want %t", got, test.want)
+			}
+		})
 	}
 }

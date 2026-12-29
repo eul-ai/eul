@@ -76,7 +76,7 @@ func TestParallelEditsToSameFileAllApply(t *testing.T) {
 	for _, word := range words {
 		arguments := fmt.Sprintf(`{"path":"sample.txt","old_text":%q,"new_text":%q,"all":false}`, word, strings.ToUpper(word))
 		edits.Go(func() {
-			result, err := editTool.Execute(context.Background(), json.RawMessage(arguments), discardUpdates)
+			result, err := editTool.Execute(context.Background(), testRun(arguments))
 			outcomes <- outcome{result: result, err: err}
 		})
 	}
@@ -101,11 +101,7 @@ func TestEditPublishesDiffAfterSuccessfulCommit(t *testing.T) {
 	mustWriteFile(t, path, original, 0o600)
 	editTool := NewEdit(cwd)
 
-	result, err := editTool.Execute(
-		context.Background(),
-		json.RawMessage(`{"path":"sample.txt","old_text":"old","new_text":"new","all":false}`),
-		discardUpdates,
-	)
+	result, err := editTool.Execute(context.Background(), testRun(`{"path":"sample.txt","old_text":"old","new_text":"new","all":false}`))
 	if err != nil || result.IsError || result.Presentation == nil {
 		t.Fatalf("replace result = %+v, error = %v", result, err)
 	}
@@ -249,7 +245,7 @@ func TestFailedEditsNeverModifyFile(t *testing.T) {
 			if marshalErr != nil {
 				t.Fatal(marshalErr)
 			}
-			result, executeErr := editTool.Execute(context.Background(), arguments, discardUpdates)
+			result, executeErr := editTool.Execute(context.Background(), testRun(string(arguments)))
 			if executeErr != nil {
 				t.Fatal(executeErr)
 			}
@@ -301,11 +297,7 @@ func TestEditNoOpBinaryAndSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := editTool.Execute(
-		context.Background(),
-		json.RawMessage(`{"path":"target.txt","old_text":"new","new_text":"new","all":false}`),
-		discardUpdates,
-	)
+	result, err := editTool.Execute(context.Background(), testRun(`{"path":"target.txt","old_text":"new","new_text":"new","all":false}`))
 	if err != nil || result.IsError || result.Presentation != nil {
 		t.Fatalf("no-op replace = %+v, error=%v", result, err)
 	}

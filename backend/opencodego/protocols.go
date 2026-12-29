@@ -2,9 +2,7 @@ package opencodego
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend/protocol"
@@ -24,7 +22,6 @@ func newProtocolClients(apiKey, baseURL string, httpClient *http.Client, models 
 				prepare(request)
 				return nil
 			},
-			ContextWindow: func(model string) int64 { return models[model].contextWindow },
 		})
 	}
 	bearer := func(request *http.Request) { setBearerHeaders(request, apiKey) }
@@ -59,7 +56,8 @@ func setAnthropicHeaders(request *http.Request, apiKey string) {
 }
 
 func responseRequestOptions(models map[string]modelInfo, request agent.Request) (responses.RequestOptions, error) {
-	info, err := validateRequestModel(models, request)
+	info := models[request.Model]
+	effort, err := info.Effort(request)
 	if err != nil {
 		return responses.RequestOptions{}, err
 	}
@@ -70,8 +68,8 @@ func responseRequestOptions(models map[string]modelInfo, request agent.Request) 
 		ToolChoice:        "auto",
 		ParallelToolCalls: true,
 	}
-	if info.thinking.mode == thinkingEffort {
-		reasoning := &responses.Reasoning{Effort: info.thinking.efforts[request.ThinkingLevel]}
+	if effort != "" {
+		reasoning := &responses.Reasoning{Effort: effort}
 		if request.ThinkingLevel != agent.ThinkingOff {
 			reasoning.Summary = "auto"
 		}
@@ -84,26 +82,24 @@ func responseRequestOptions(models map[string]modelInfo, request agent.Request) 
 }
 
 func chatRequestOptions(models map[string]modelInfo, request agent.Request) (chatcompletions.RequestOptions, error) {
-	info, err := validateRequestModel(models, request)
+	info := models[request.Model]
+	effort, err := info.Effort(request)
 	if err != nil {
 		return chatcompletions.RequestOptions{}, err
 	}
 
-	options := chatcompletions.RequestOptions{
+	return chatcompletions.RequestOptions{
 		MaxTokens:                 info.maxOutputTokens,
+		ReasoningEffort:           effort,
 		ToolChoice:                "auto",
 		ParallelToolCalls:         true,
 		SerializeReasoningContent: info.serializeReasoningContent,
-	}
-	if info.thinking.mode == thinkingEffort {
-		options.ReasoningEffort = info.thinking.efforts[request.ThinkingLevel]
-	}
-	return options, nil
+	}, nil
 }
 
 func anthropicRequestOptions(models map[string]modelInfo, request agent.Request) (anthropic.RequestOptions, error) {
-	info, err := validateRequestModel(models, request)
-	if err != nil {
+	info := models[request.Model]
+	if _, err := info.Effort(request); err != nil {
 		return anthropic.RequestOptions{}, err
 	}
 
@@ -111,11 +107,11 @@ func anthropicRequestOptions(models map[string]modelInfo, request agent.Request)
 		MaxTokens:  info.maxOutputTokens,
 		ToolChoice: &anthropic.ToolChoice{Type: "auto"},
 	}
-	switch info.thinking.mode {
+	switch info.thinkingMode {
 	case thinkingBudget:
 		budget := highThinkingBudgetTokens
 		if request.ThinkingLevel == agent.ThinkingMax {
-			budget = info.thinking.maxBudgetTokens
+			budget = info.maxBudgetTokens
 		}
 		options.Thinking = &anthropic.Thinking{Type: "enabled", BudgetTokens: budget}
 	case thinkingAdaptive:
@@ -126,15 +122,4 @@ func anthropicRequestOptions(models map[string]modelInfo, request agent.Request)
 		}
 	}
 	return options, nil
-}
-
-func validateRequestModel(models map[string]modelInfo, request agent.Request) (modelInfo, error) {
-	info, ok := models[request.Model]
-	if !ok {
-		return modelInfo{}, fmt.Errorf("model %q is not supported", request.Model)
-	}
-	if !slices.Contains(info.thinking.levels, request.ThinkingLevel) {
-		return modelInfo{}, fmt.Errorf("thinking level %q is not supported by model %q", request.ThinkingLevel, request.Model)
-	}
-	return info, nil
 }

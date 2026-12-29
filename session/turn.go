@@ -13,7 +13,7 @@ import (
 type operation func(context.Context, agent.EventSink) error
 
 // Send starts a turn with content, or queues it when a turn is running.
-func (s *Session) Send(content []agent.ContentPart) error {
+func (s *Session) Send(content agent.Content) error {
 	if s.enqueue(content) {
 		return nil
 	}
@@ -41,7 +41,7 @@ func (s *Session) Compact() error {
 
 // Interrupt cancels the running turn, denies the pending permission
 // requests and returns the queued prompts.
-func (s *Session) Interrupt() [][]agent.ContentPart {
+func (s *Session) Interrupt() []agent.Content {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.running {
@@ -53,13 +53,13 @@ func (s *Session) Interrupt() [][]agent.ContentPart {
 }
 
 // TakeQueued removes and returns the prompts the model has not received.
-func (s *Session) TakeQueued() [][]agent.ContentPart {
+func (s *Session) TakeQueued() []agent.Content {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.takeQueuedLocked()
 }
 
-func (s *Session) Queued() [][]agent.ContentPart {
+func (s *Session) Queued() []agent.Content {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.queue)
@@ -71,7 +71,7 @@ func (s *Session) Running() bool {
 	return s.running
 }
 
-func (s *Session) enqueue(content []agent.ContentPart) bool {
+func (s *Session) enqueue(content agent.Content) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.running {
@@ -88,7 +88,7 @@ func (s *Session) enqueue(content []agent.ContentPart) bool {
 // takeQueuedLocked trusts the engine about the steered prompts it has not
 // delivered. The others it already took from its queue, and the sink drops
 // them from s.queue when their delivery events arrive.
-func (s *Session) takeQueuedLocked() [][]agent.ContentPart {
+func (s *Session) takeQueuedLocked() []agent.Content {
 	undelivered := s.engine.ClearSteering()
 	delivering := s.steered - len(undelivered)
 	taken := append(undelivered, s.queue[s.steered:]...)
@@ -150,7 +150,7 @@ func (s *Session) settle(err error) (context.Context, operation, bool) {
 	return nil, nil, false
 }
 
-func (s *Session) prompt(content []agent.ContentPart) operation {
+func (s *Session) prompt(content agent.Content) operation {
 	return func(ctx context.Context, sink agent.EventSink) error {
 		content, err := expandSkill(content, s.info.Skills)
 		if err != nil {
@@ -162,10 +162,6 @@ func (s *Session) prompt(content []agent.ContentPart) operation {
 }
 
 func (s *Session) sink(event agent.Event) error {
-	if event.Kind == agent.EventCheckpoint {
-		return s.save(*event.Checkpoint, true)
-	}
-
 	s.mu.Lock()
 	s.transcript.Apply(event)
 	if event.Kind == agent.EventSteering {
@@ -177,17 +173,17 @@ func (s *Session) sink(event agent.Event) error {
 	return nil
 }
 
-func queuedInputs(queue [][]agent.ContentPart) []string {
+func queuedInputs(queue []agent.Content) []string {
 	var inputs []string
 	for _, content := range queue {
-		if text := contentText(content); strings.TrimSpace(text) != "" {
+		if text := content.Text(); strings.TrimSpace(text) != "" {
 			inputs = append(inputs, text)
 		}
 	}
 	return inputs
 }
 
-func expandSkill(content []agent.ContentPart, skills []skill.Skill) ([]agent.ContentPart, error) {
+func expandSkill(content agent.Content, skills []skill.Skill) (agent.Content, error) {
 	for index, part := range content {
 		switch {
 		case part.Kind == agent.ContentPartImage:

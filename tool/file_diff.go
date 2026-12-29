@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/clip"
 )
 
 const (
@@ -167,7 +168,7 @@ func (builder *fileDiffBuilder) append(line agent.ToolDiffLine) {
 
 	remainingBytes := bodyBytes - builder.bytes
 	if len(builder.lines) < defaultMaxLines-1 && remainingBytes > 0 {
-		line.Text = prefixBytes(line.Text, remainingBytes)
+		line.Text = clip.Prefix(line.Text, remainingBytes)
 		builder.lines = append(builder.lines, line)
 	}
 	builder.lines = append(builder.lines, agent.ToolDiffLine{Kind: agent.ToolDiffLineOmitted, Text: fileDiffTruncationMarker})

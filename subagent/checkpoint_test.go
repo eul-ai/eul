@@ -47,9 +47,6 @@ func TestCheckpointRoundTripRestoresPendingAndInterruptsActive(t *testing.T) {
 	if len(status.PendingCompletions) != 2 || status.PendingCompletions[0].Status != StateComplete || status.PendingCompletions[1].Status != StateInterrupted {
 		t.Fatalf("awaiting = %+v", status.PendingCompletions)
 	}
-	if status.PendingCompletions[1].MessageID <= status.PendingCompletions[0].MessageID {
-		t.Fatalf("message IDs = %d, %d", status.PendingCompletions[0].MessageID, status.PendingCompletions[1].MessageID)
-	}
 	jobs, err := restored.Start([]Task{{Description: "next", Prompt: "complete"}})
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +55,7 @@ func TestCheckpointRoundTripRestoresPendingAndInterruptsActive(t *testing.T) {
 		t.Fatalf("restored job ID = %q", jobs[0].ID)
 	}
 	completion := waitForStatus(t, restored, func(status Status) bool { return len(status.PendingCompletions) == 3 }).PendingCompletions[2]
-	if completion.MessageID <= status.PendingCompletions[1].MessageID {
-		t.Fatalf("new message ID = %d after %d", completion.MessageID, status.PendingCompletions[1].MessageID)
+	if completion.SubagentID != jobs[0].ID {
+		t.Fatalf("new completion = %+v", completion)
 	}
 }

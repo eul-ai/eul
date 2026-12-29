@@ -76,7 +76,7 @@ func bashPresentation(command string, timeout time.Duration) agent.ToolPresentat
 	return agent.ToolPresentation{Arguments: displayToolArgument(command), Timeout: timeout}
 }
 
-func (b bashTool) run(ctx context.Context, args bashArguments, updates agent.ToolUpdateSink) (agent.ToolResult, error) {
+func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun) (agent.ToolResult, error) {
 	if strings.TrimSpace(args.Command) == "" {
 		return agent.ToolResult{}, errors.New("command is required and must be nonempty")
 	}
@@ -109,7 +109,7 @@ func (b bashTool) run(ctx context.Context, args bashArguments, updates agent.Too
 		return result, nil
 	}
 	stop := streamBashOutput(capture, started, func(output string, elapsed time.Duration) error {
-		err := updates.Update(bashOutputPresentation(args.Command, output, "", elapsed, timeout))
+		err := run.Update(bashOutputPresentation(args.Command, output, "", elapsed, timeout))
 		if err != nil {
 			cancel()
 		}

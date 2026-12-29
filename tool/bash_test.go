@@ -69,7 +69,7 @@ func TestBashAcceptsIntegerAndNumericStringTimeout(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			bashTool := newTestBash(t.TempDir())
-			result, err := bashTool.Execute(context.Background(), test.arguments, discardUpdates)
+			result, err := bashTool.Execute(context.Background(), testRun(string(test.arguments)))
 			if err != nil || result.IsError || !strings.Contains(result.Output, "ok") {
 				t.Fatalf("result = %+v, err = %v", result, err)
 			}
@@ -101,7 +101,7 @@ func TestBashFinalPresentationShowsOutputTailAndDuration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := bashTool.Execute(context.Background(), arguments, discardUpdates)
+	result, err := bashTool.Execute(context.Background(), testRun(string(arguments)))
 	if err != nil || result.IsError || result.Presentation == nil {
 		t.Fatalf("result = %+v, err = %v", result, err)
 	}
@@ -134,10 +134,13 @@ func TestBashStreamsOutputBeforeCommandCompletes(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := bashTool.Execute(context.Background(), arguments, toolUpdateSinkFunc(func(update agent.ToolPresentation) error {
-			updates <- update
-			return nil
-		}))
+		result, err := bashTool.Execute(context.Background(), agent.ToolRun{
+			Arguments: arguments,
+			Update: func(update agent.ToolPresentation) error {
+				updates <- update
+				return nil
+			},
+		})
 		done <- outcome{result: result, err: err}
 	}()
 
@@ -165,11 +168,10 @@ func TestBashStreamsOutputBeforeCommandCompletes(t *testing.T) {
 func TestBashUpdateFailureCancelsCommand(t *testing.T) {
 	bashTool := newTestBash(t.TempDir())
 	started := time.Now()
-	result, err := bashTool.Execute(
-		context.Background(),
-		json.RawMessage(`{"command":"printf started; while :; do :; done","network":true}`),
-		toolUpdateSinkFunc(func(agent.ToolPresentation) error { return errors.New("update failed") }),
-	)
+	result, err := bashTool.Execute(context.Background(), agent.ToolRun{
+		Arguments: json.RawMessage(`{"command":"printf started; while :; do :; done","network":true}`),
+		Update:    func(agent.ToolPresentation) error { return errors.New("update failed") },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +229,7 @@ func TestBashTimeoutIsRecoverableAndRetainsOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	result, err := bashTool.Execute(context.Background(), arguments, discardUpdates)
+	result, err := bashTool.Execute(context.Background(), testRun(string(arguments)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +265,7 @@ func TestBashParentCancellationIsFatalAndReported(t *testing.T) {
 	done := make(chan outcome, 1)
 	go func() {
 		arguments := json.RawMessage(`{"command":"printf ready; (: > \"$EUL_CHILD_READY\"; while [ ! -e \"$EUL_CHILD_RELEASE\" ]; do sleep 0.01; done; : > \"$EUL_CHILD_SURVIVED\") & wait","network":true}`)
-		result, runErr := bashTool.Execute(ctx, arguments, discardUpdates)
+		result, runErr := bashTool.Execute(ctx, testRun(string(arguments)))
 		done <- outcome{result: result, err: runErr}
 	}()
 	waitForPath(t, readyPath)
@@ -311,7 +313,7 @@ func TestBashValidationAndStartFailuresAreRecoverableAndBounded(t *testing.T) {
 	bashTool := newTestBash(cwd)
 	t.Setenv("PATH", t.TempDir())
 
-	result, err := bashTool.Execute(context.Background(), json.RawMessage(`{"command":"echo no","network":true}`), discardUpdates)
+	result, err := bashTool.Execute(context.Background(), testRun(`{"command":"echo no","network":true}`))
 	if err != nil || !result.IsError || !strings.Contains(result.Output, "exit status: unavailable") {
 		t.Fatalf("start failure = %+v, err = %v", result, err)
 	}
@@ -330,7 +332,7 @@ func TestBashValidationAndStartFailuresAreRecoverableAndBounded(t *testing.T) {
 		{name: "wrong type", json: `{"command":3}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result, runErr := regular.Execute(context.Background(), json.RawMessage(test.json), discardUpdates)
+			result, runErr := regular.Execute(context.Background(), testRun(test.json))
 			if runErr != nil || !result.IsError {
 				t.Fatalf("validation result = %+v err=%v", result, runErr)
 			}
@@ -339,7 +341,7 @@ func TestBashValidationAndStartFailuresAreRecoverableAndBounded(t *testing.T) {
 
 	largeField := strings.Repeat("x", defaultMaxBytes*2)
 	encoded := fmt.Sprintf(`{"command":"echo no",%q:true}`, largeField)
-	result, err = regular.Execute(context.Background(), json.RawMessage(encoded), discardUpdates)
+	result, err = regular.Execute(context.Background(), testRun(encoded))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	backendhttp "github.com/eul-ai/eul/backend/httpclient"
+	"github.com/eul-ai/eul/backend/httpclient"
 )
 
 type liveModelsResponse struct {
@@ -15,7 +15,7 @@ type liveModelsResponse struct {
 
 func (account account) loadLiveModels(ctx context.Context) (map[string]struct{}, error) {
 	var result liveModelsResponse
-	if err := backendhttp.GetJSON(ctx, account.client, account.baseURL+"/models", account.authorize, &result); err != nil {
+	if err := httpclient.GetJSON(ctx, account.client, account.baseURL+"/models", account.authorize, &result); err != nil {
 		return nil, err
 	}
 

@@ -40,6 +40,6 @@ func open(ctx context.Context, home string) (*backend.Runtime, error) {
 		Usage: func(ctx context.Context) (backend.AccountUsage, error) {
 			return loadUsage(ctx, manager, nil)
 		},
-		Catalog: catalog(),
+		Catalog: models,
 	}, nil
 }

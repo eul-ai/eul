@@ -25,18 +25,8 @@ func (provider testProvider) Generate(ctx context.Context, request agent.Request
 	return provider.generate(ctx, request)
 }
 
-func (testProvider) RetryGeneration(error, int) (time.Duration, bool) { return 0, false }
-
-func (testProvider) ShouldCompact(agent.Request, agent.Usage) bool { return false }
-
 func (provider testProvider) Compact(ctx context.Context, request agent.Request) (agent.CompactResponse, error) {
 	return provider.compact(ctx, request)
-}
-
-func (testProvider) ShouldCompactAfterError(agent.Request, error) bool { return false }
-
-func textContent(text string) []agent.ContentPart {
-	return []agent.ContentPart{{Kind: agent.ContentPartText, Text: text}}
 }
 
 func createTestHandle(t *testing.T) *Handle {
@@ -145,16 +135,16 @@ func TestSessionSavesTurnCheckpointsWithLastDraft(t *testing.T) {
 	conversation := openTestSession(t, handle, nil)
 	defer conversation.Close()
 
-	conversation.transcript.AppendUser(textContent("prompt"))
+	conversation.transcript.AppendUser(agent.TextContent("prompt"))
 	conversation.SetDraft(Draft{Input: "draft"})
-	conversation.queue = [][]agent.ContentPart{
-		textContent("queued"),
+	conversation.queue = []agent.Content{
+		agent.TextContent("queued"),
 		{{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("png")}}},
 	}
 	if err := conversation.sink(agent.Event{Kind: agent.EventAssistantText, Text: "answer"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.sink(agent.Event{Kind: agent.EventCheckpoint, Checkpoint: &agent.Checkpoint{State: []byte("state")}}); err != nil {
+	if err := conversation.SaveCheckpoint(agent.Checkpoint{State: []byte("state")}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,12 +169,12 @@ func TestSendStartsTurnAfterSavingActiveSession(t *testing.T) {
 	defer conversation.Close()
 
 	handle.closed = true
-	if err := conversation.Send(textContent("prompt")); err == nil || conversation.Running() || len(userTexts(conversation)) != 0 {
+	if err := conversation.Send(agent.TextContent("prompt")); err == nil || conversation.Running() || len(userTexts(conversation)) != 0 {
 		t.Fatalf("error = %v, running = %v, prompts = %q", err, conversation.Running(), userTexts(conversation))
 	}
 	handle.closed = false
 
-	if err := conversation.Send(textContent("prompt")); err != nil {
+	if err := conversation.Send(agent.TextContent("prompt")); err != nil {
 		t.Fatal(err)
 	}
 	<-started
@@ -214,7 +204,7 @@ func TestPromptsQueuedDuringCompactionRunAsSeparateTurns(t *testing.T) {
 	})
 	defer conversation.Close()
 
-	if err := conversation.Send(textContent("first")); err != nil {
+	if err := conversation.Send(agent.TextContent("first")); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitSettled(t, conversation); err != nil {
@@ -225,7 +215,7 @@ func TestPromptsQueuedDuringCompactionRunAsSeparateTurns(t *testing.T) {
 	}
 	<-started
 	for _, prompt := range []string{"second", "third"} {
-		if err := conversation.Send(textContent(prompt)); err != nil {
+		if err := conversation.Send(agent.TextContent(prompt)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -249,24 +239,24 @@ func TestFailedTurnKeepsQueuedPrompts(t *testing.T) {
 	}})
 	defer conversation.Close()
 
-	if err := conversation.Send(textContent("first")); err != nil {
+	if err := conversation.Send(agent.TextContent("first")); err != nil {
 		t.Fatal(err)
 	}
 	<-started
-	if err := conversation.Send(textContent("retry this")); err != nil {
+	if err := conversation.Send(agent.TextContent("retry this")); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
 	if err := waitSettled(t, conversation); !errors.Is(err, failure) {
 		t.Fatalf("error = %v", err)
 	}
-	if queued := conversation.TakeQueued(); len(queued) != 1 || contentText(queued[0]) != "retry this" || conversation.Running() {
+	if queued := conversation.TakeQueued(); len(queued) != 1 || queued[0].Text() != "retry this" || conversation.Running() {
 		t.Fatalf("queued = %+v, running = %v", queued, conversation.Running())
 	}
 }
 
 func TestQueuedPromptReachesModelOrEditorOnce(t *testing.T) {
-	takes := map[string]func(*Session) [][]agent.ContentPart{
+	takes := map[string]func(*Session) []agent.Content{
 		"interrupt": (*Session).Interrupt,
 		"restore":   (*Session).TakeQueued,
 	}
@@ -283,11 +273,11 @@ func TestQueuedPromptReachesModelOrEditorOnce(t *testing.T) {
 				return agent.Response{}, ctx.Err()
 			}})
 
-			if err := conversation.Send(textContent("first")); err != nil {
+			if err := conversation.Send(agent.TextContent("first")); err != nil {
 				t.Fatal(err)
 			}
 			<-started
-			if err := conversation.Send(textContent("queued")); err != nil {
+			if err := conversation.Send(agent.TextContent("queued")); err != nil {
 				t.Fatal(err)
 			}
 			close(release)
@@ -321,7 +311,7 @@ func TestExpandSkillWithoutMovingImage(t *testing.T) {
 	}
 	skills, _ := skill.Load(filepath.Dir(filepath.Dir(path)))
 
-	content, err := expandSkill([]agent.ContentPart{
+	content, err := expandSkill(agent.Content{
 		{Kind: agent.ContentPartText, Text: "  "},
 		{Kind: agent.ContentPartText, Text: "/skill:review check tests"},
 		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("png")}},

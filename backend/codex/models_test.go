@@ -17,12 +17,11 @@ func TestThinkingLevelMappings(t *testing.T) {
 		agent.ThinkingXHigh,
 		agent.ThinkingMax,
 	}
-	catalog := catalog()
 	for _, model := range []string{modelFast, modelBalanced, modelMain} {
-		if got := catalog[model].ThinkingLevels; !slices.Equal(got, levels) {
+		if got := models[model].ThinkingLevels.SupportedLevels(); !slices.Equal(got, levels) {
 			t.Fatalf("%s levels = %v, want %v", model, got, levels)
 		}
-		if _, err := reasoningFor(model, agent.ThinkingMinimal); err == nil {
+		if _, err := reasoningFor(agent.Request{Model: model, ThinkingLevel: agent.ThinkingMinimal}); err == nil {
 			t.Fatalf("%s accepts minimal thinking", model)
 		}
 	}
@@ -38,7 +37,7 @@ func TestThinkingLevelMappings(t *testing.T) {
 		{level: agent.ThinkingXHigh, wantEffort: "xhigh", wantSummary: "auto"},
 		{level: agent.ThinkingMax, wantEffort: "max", wantSummary: "auto"},
 	} {
-		reasoning, err := reasoningFor(modelMain, test.level)
+		reasoning, err := reasoningFor(agent.Request{Model: modelMain, ThinkingLevel: test.level})
 		if err != nil {
 			t.Fatalf("reasoningFor(%q) error = %v", test.level, err)
 		}
@@ -47,7 +46,7 @@ func TestThinkingLevelMappings(t *testing.T) {
 		}
 	}
 
-	off, err := reasoningFor(modelMain, agent.ThinkingOff)
+	off, err := reasoningFor(agent.Request{Model: modelMain, ThinkingLevel: agent.ThinkingOff})
 	if err != nil {
 		t.Fatal(err)
 	}

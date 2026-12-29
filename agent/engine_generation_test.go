@@ -7,41 +7,37 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestEngineRetriesGenerationBeforeObservableEvents(t *testing.T) {
-	transient := errors.New("temporary provider failure")
+	transient := &RetryableError{Err: errors.New("temporary provider failure")}
 	generateCalls := 0
-	provider := &retryingProvider{
-		generate: func(_ context.Context, request Request, _ TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
-			generateCalls++
-			switch generateCalls {
-			case 1:
-				assertUserInput(t, request, "write the file")
-				return Response{}, transient
-			case 2:
-				assertUserInput(t, request, "write the file")
-				return Response{
-					State: []byte("tool-state"),
-					ToolCalls: []ToolCall{{
-						ID: "completed", Name: "write", Arguments: json.RawMessage(`{"path":"new.txt"}`),
-					}},
-				}, nil
-			case 3:
-				if string(request.State) != "tool-state" || len(request.Inputs) != 1 || request.Inputs[0].CallID != "completed" {
-					t.Fatalf("post-tool request = %+v", request)
-				}
-				return Response{Text: "done", State: []byte("done-state")}, nil
-			default:
-				t.Fatalf("unexpected provider call %d", generateCalls)
-				return Response{}, nil
+	provider := streamingProviderFunc(func(_ context.Context, request Request, _ TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
+		generateCalls++
+		switch generateCalls {
+		case 1:
+			assertUserInput(t, request, "write the file")
+			return Response{}, transient
+		case 2:
+			assertUserInput(t, request, "write the file")
+			return Response{
+				State: []byte("tool-state"),
+				ToolCalls: []ToolCall{{
+					ID: "completed", Name: "write", Arguments: json.RawMessage(`{"path":"new.txt"}`),
+				}},
+			}, nil
+		case 3:
+			if string(request.State) != "tool-state" || len(request.Inputs) != 1 || request.Inputs[0].CallID != "completed" {
+				t.Fatalf("post-tool request = %+v", request)
 			}
-		},
-		retry: func(err error, failedAttempts int) (time.Duration, bool) {
-			return 0, errors.Is(err, transient) && failedAttempts == 1
-		},
-	}
+			return Response{Text: "done", State: []byte("done-state")}, nil
+		default:
+			t.Fatalf("unexpected provider call %d", generateCalls)
+			return Response{}, nil
+		}
+	})
 
 	executions := 0
 	toolbox := &fakeToolbox{definitions: toolDefinitions("write"), execute: func(_ context.Context, call ToolCall) (ToolResult, error) {
@@ -53,7 +49,7 @@ func TestEngineRetriesGenerationBeforeObservableEvents(t *testing.T) {
 	}}
 	var events []Event
 	engine := newTestEngine(t, provider, toolbox, Options{})
-	result, err := engine.Run(context.Background(), textParts("write the file"), func(event Event) error {
+	result, err := runWithFakeTime(t, engine, "write the file", func(event Event) error {
 		events = append(events, event)
 		return nil
 	})
@@ -76,7 +72,7 @@ func TestEngineRetriesGenerationBeforeObservableEvents(t *testing.T) {
 }
 
 func TestEngineRetriesGenerationAfterObservableEvent(t *testing.T) {
-	transient := errors.New("temporary provider failure")
+	transient := &RetryableError{Err: errors.New("temporary provider failure")}
 	tests := []struct {
 		name string
 		emit func(TextSink, TextSink, ToolCallSink) error
@@ -104,31 +100,24 @@ func TestEngineRetriesGenerationAfterObservableEvent(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			generateCalls := 0
-			retryCalls := 0
-			provider := &retryingProvider{
-				generate: func(_ context.Context, _ Request, onText TextSink, onReasoning TextSink, onToolCall ToolCallSink) (Response, error) {
-					generateCalls++
-					if generateCalls == 2 {
-						return Response{Text: "done"}, nil
-					}
-					if err := test.emit(onText, onReasoning, onToolCall); err != nil {
-						return Response{}, err
-					}
-					return Response{}, transient
-				},
-				retry: func(error, int) (time.Duration, bool) {
-					retryCalls++
-					return 0, true
-				},
-			}
+			provider := streamingProviderFunc(func(_ context.Context, _ Request, onText TextSink, onReasoning TextSink, onToolCall ToolCallSink) (Response, error) {
+				generateCalls++
+				if generateCalls == 2 {
+					return Response{Text: "done"}, nil
+				}
+				if err := test.emit(onText, onReasoning, onToolCall); err != nil {
+					return Response{}, err
+				}
+				return Response{}, transient
+			})
 			var events []Event
 			engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-			result, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+			result, err := runWithFakeTime(t, engine, "start", func(event Event) error {
 				events = append(events, event)
 				return nil
 			})
-			if err != nil || result.Text != "done" || generateCalls != 2 || retryCalls != 1 {
-				t.Fatalf("result = %+v, generate calls = %d, retry calls = %d, error = %v", result, generateCalls, retryCalls, err)
+			if err != nil || result.Text != "done" || generateCalls != 2 {
+				t.Fatalf("result = %+v, generate calls = %d, error = %v", result, generateCalls, err)
 			}
 			if got := eventKinds(events); !slices.Equal(got, test.want) {
 				t.Fatalf("events = %v, want %v", got, test.want)
@@ -143,159 +132,120 @@ func TestEngineRetriesGenerationAfterObservableEvent(t *testing.T) {
 func TestEngineDoesNotRetryAfterVisibleSinkFailure(t *testing.T) {
 	sinkErr := errors.New("sink failed")
 	generateCalls := 0
-	retryCalls := 0
-	provider := &retryingProvider{
-		generate: func(_ context.Context, _ Request, onText TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
-			generateCalls++
-			if err := onText("partial"); err != nil {
-				return Response{}, err
-			}
-			return Response{}, errors.New("provider ignored sink failure")
-		},
-		retry: func(error, int) (time.Duration, bool) {
-			retryCalls++
-			return 0, true
-		},
-	}
+	provider := streamingProviderFunc(func(_ context.Context, _ Request, onText TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
+		generateCalls++
+		_ = onText("partial")
+		return Response{}, &RetryableError{Err: errors.New("provider ignored sink failure")}
+	})
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	_, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+	_, err := runWithFakeTime(t, engine, "start", func(event Event) error {
 		if event.Kind == EventAssistantText {
 			return sinkErr
 		}
 		return nil
 	})
-	if !errors.Is(err, sinkErr) || generateCalls != 1 || retryCalls != 0 {
-		t.Fatalf("generate calls = %d, retry calls = %d, error = %v", generateCalls, retryCalls, err)
+	if !errors.Is(err, sinkErr) || generateCalls != 1 {
+		t.Fatalf("generate calls = %d, error = %v", generateCalls, err)
 	}
 }
 
-func TestEngineDoesNotCompactAfterRetryEventSinkFailure(t *testing.T) {
-	transient := errors.New("temporary provider failure")
+func TestEngineStopsAfterRetryEventSinkFailure(t *testing.T) {
 	sinkErr := errors.New("sink failed")
-	policyCalls := 0
-	compactCalls := 0
-	provider := &retryingCompactingProvider{
-		retryingProvider: &retryingProvider{
-			generate: func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
-				return Response{}, transient
-			},
-			retry: func(error, int) (time.Duration, bool) { return 0, true },
-		},
-		shouldCompactAfterError: func(Request, error) bool {
-			policyCalls++
-			return true
-		},
-		compact: func(context.Context, Request) (CompactResponse, error) {
-			compactCalls++
-			return CompactResponse{State: []byte("compacted")}, nil
-		},
-	}
+	generateCalls := 0
+	provider := streamingProviderFunc(func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
+		generateCalls++
+		return Response{}, &RetryableError{Err: errors.New("temporary provider failure")}
+	})
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	_, err := engine.Run(context.Background(), textParts("start"), func(event Event) error {
+	_, err := runWithFakeTime(t, engine, "start", func(event Event) error {
 		if event.Kind == EventGenerationRetry {
 			return sinkErr
 		}
 		return nil
 	})
-	if !errors.Is(err, sinkErr) || policyCalls != 0 || compactCalls != 0 {
-		t.Fatalf("policy calls = %d, compact calls = %d, error = %v", policyCalls, compactCalls, err)
+	if !errors.Is(err, sinkErr) || generateCalls != 1 {
+		t.Fatalf("generate calls = %d, error = %v", generateCalls, err)
 	}
 }
 
 func TestEngineDoesNotCompactAfterObservableGenerationError(t *testing.T) {
-	contextLimit := errors.New("context limit exceeded")
 	generateCalls := 0
-	provider := streamingProviderFunc(func(_ context.Context, _ Request, _ TextSink, onReasoning TextSink, _ ToolCallSink) (Response, error) {
-		generateCalls++
-		if err := onReasoning("partial reasoning"); err != nil {
-			return Response{}, err
-		}
-		return Response{}, contextLimit
-	})
-	policyCalls := 0
-	compactCalls := 0
-	compacting := &compactingProvider{
-		Provider: provider,
-		shouldCompactAfterError: func(Request, error) bool {
-			policyCalls++
-			return true
-		},
+	provider := &compactingProvider{
+		Provider: streamingProviderFunc(func(_ context.Context, _ Request, _ TextSink, onReasoning TextSink, _ ToolCallSink) (Response, error) {
+			generateCalls++
+			if err := onReasoning("partial reasoning"); err != nil {
+				return Response{}, err
+			}
+			return Response{}, ErrContextLimit
+		}),
 		compact: func(context.Context, Request) (CompactResponse, error) {
-			compactCalls++
-			return CompactResponse{State: []byte("compacted")}, nil
-		},
-	}
-	engine := newTestEngine(t, compacting, &fakeToolbox{}, Options{})
-	_, err := engine.Run(context.Background(), textParts("start"), discardEvents)
-	if !errors.Is(err, contextLimit) || generateCalls != 1 || policyCalls != 0 || compactCalls != 0 {
-		t.Fatalf("generate calls = %d, policy calls = %d, compact calls = %d, error = %v", generateCalls, policyCalls, compactCalls, err)
-	}
-}
-
-func TestEngineDoesNotCompactWhenRetryDeclinedAfterObservableEvent(t *testing.T) {
-	contextLimit := errors.New("context limit exceeded")
-	generateCalls := 0
-	retryCalls := 0
-	policyCalls := 0
-	compactCalls := 0
-	provider := &retryingCompactingProvider{
-		retryingProvider: &retryingProvider{
-			generate: func(_ context.Context, _ Request, onText TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
-				generateCalls++
-				if err := onText("partial"); err != nil {
-					return Response{}, err
-				}
-				return Response{}, contextLimit
-			},
-			retry: func(error, int) (time.Duration, bool) {
-				retryCalls++
-				return 0, false
-			},
-		},
-		shouldCompactAfterError: func(Request, error) bool {
-			policyCalls++
-			return true
-		},
-		compact: func(context.Context, Request) (CompactResponse, error) {
-			compactCalls++
-			return CompactResponse{State: []byte("compacted")}, nil
+			t.Fatal("unexpected compaction")
+			return CompactResponse{}, nil
 		},
 	}
 	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	_, err := engine.Run(context.Background(), textParts("start"), discardEvents)
-	if !errors.Is(err, contextLimit) || generateCalls != 1 || retryCalls != 1 || policyCalls != 0 || compactCalls != 0 {
-		t.Fatalf("generate calls = %d, retry calls = %d, policy calls = %d, compact calls = %d, error = %v", generateCalls, retryCalls, policyCalls, compactCalls, err)
+	_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
+	if !errors.Is(err, ErrContextLimit) || generateCalls != 1 {
+		t.Fatalf("generate calls = %d, error = %v", generateCalls, err)
 	}
 }
 
 func TestEngineStopsGenerationRetryBackoffWhenCanceled(t *testing.T) {
-	transient := errors.New("temporary provider failure")
-	policyCalled := make(chan struct{})
-	generateCalls := 0
-	provider := &retryingProvider{
-		generate: func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
+	synctest.Test(t, func(t *testing.T) {
+		generateCalls := 0
+		provider := streamingProviderFunc(func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
 			generateCalls++
-			return Response{}, transient
-		},
-		retry: func(error, int) (time.Duration, bool) {
-			close(policyCalled)
-			return time.Hour, true
-		},
-	}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		_, err := engine.Run(ctx, textParts("start"), discardEvents)
-		done <- err
-	}()
+			return Response{}, &RetryableError{Err: errors.New("temporary provider failure"), After: time.Hour}
+		})
+		engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := engine.Run(ctx, TextContent("start"), discardEvents)
+			done <- err
+		}()
 
-	<-policyCalled
-	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("Run() error = %v", err)
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if generateCalls != 1 {
+			t.Fatalf("generate calls = %d", generateCalls)
+		}
+	})
+}
+
+func TestGenerationRetryDelay(t *testing.T) {
+	transient := &RetryableError{Err: errors.New("temporary")}
+	for attempt, nominal := range []time.Duration{baseRetryDelay, 2 * baseRetryDelay, 4 * baseRetryDelay} {
+		delay, retry := generationRetryDelay(transient, attempt+1)
+		if !retry || delay < nominal*3/4 || delay > nominal*5/4 {
+			t.Fatalf("attempt %d: delay = %s, retry = %t, nominal = %s", attempt+1, delay, retry, nominal)
+		}
 	}
-	if generateCalls != 1 {
-		t.Fatalf("generate calls = %d", generateCalls)
+	if delay, retry := generationRetryDelay(transient, maxGenerationAttempts-1); !retry || delay < maxRetryDelay*3/4 {
+		t.Fatalf("last retry: delay = %s, retry = %t", delay, retry)
 	}
+	if _, retry := generationRetryDelay(transient, maxGenerationAttempts); retry {
+		t.Fatal("retried after the last attempt")
+	}
+	if _, retry := generationRetryDelay(errors.New("permanent"), 1); retry {
+		t.Fatal("retried a permanent error")
+	}
+
+	for after, want := range map[time.Duration]time.Duration{2 * time.Second: 2 * time.Second, 2 * maxRetryDelay: maxRetryDelay} {
+		if delay, _ := generationRetryDelay(&RetryableError{Err: errors.New("busy"), After: after}, 1); delay != want {
+			t.Fatalf("provider asked for %s, delay = %s, want %s", after, delay, want)
+		}
+	}
+}
+
+// runWithFakeTime runs the engine without waiting for its retry delays.
+func runWithFakeTime(t *testing.T, engine *Engine, text string, sink EventSink) (result RunResult, err error) {
+	t.Helper()
+	synctest.Test(t, func(*testing.T) {
+		result, err = engine.Run(context.Background(), TextContent(text), sink)
+	})
+	return result, err
 }

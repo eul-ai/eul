@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,21 +11,56 @@ import (
 	"github.com/eul-ai/eul/terminal/text"
 )
 
-const (
-	conversationPadding         = 1
-	conversationVerticalPadding = 1
-)
+const conversationPadding = 1
 
-func conversationViewport(lines []styledLine, scrollTop, height int) []styledLine {
-	if height <= 0 {
-		return nil
+// conversationRow is a rendered row of the conversation.
+type conversationRow struct {
+	line     styledLine
+	plain    string
+	markdown *conversationMarkdown
+	// markdownRow is the position of the row among those of its markdown.
+	markdownRow int
+}
+
+// conversationMarkdown is the source that a number of rows were rendered from.
+type conversationMarkdown struct {
+	source string
+	rows   int
+}
+
+type renderedConversationBlock struct {
+	block session.Entry
+	rows  []conversationRow
+}
+
+func newConversationRow(line styledLine, width int) conversationRow {
+	return conversationRow{line: line, plain: renderedLineText(line, width)}
+}
+
+func renderConversationBlock(block session.Entry, width int) renderedConversationBlock {
+	sanitized := sanitizeEntry(block)
+	lines := conversationBlockLines(sanitized, width)
+	var markdown *conversationMarkdown
+	if source, ok := markdownSource(sanitized); ok && source != "" {
+		markdown = &conversationMarkdown{source: source, rows: len(lines)}
 	}
-	visible := make([]styledLine, height)
-	end := min(len(lines), scrollTop+height)
-	if scrollTop < end {
-		copy(visible, lines[scrollTop:end])
+
+	rows := make([]conversationRow, len(lines))
+	for index, line := range lines {
+		rows[index] = newConversationRow(line, width)
+		rows[index].markdown = markdown
+		rows[index].markdownRow = index
 	}
-	return visible
+	return renderedConversationBlock{block: block, rows: rows}
+}
+
+func conversationBlocksEqual(left, right session.Entry) bool {
+	return left.Kind == right.Kind &&
+		left.Text == right.Text &&
+		slices.Equal(left.Content, right.Content) &&
+		left.ToolCallID == right.ToolCallID &&
+		left.ToolName == right.ToolName &&
+		left.Tool.Equal(right.Tool)
 }
 
 func styledLines(lines []text.Line, style lineStyle, padding int) []styledLine {
@@ -45,7 +81,7 @@ func hardWrappedLines(value string, width int, style lineStyle, padding int) []s
 	return lines
 }
 
-func contentDisplaySpans(content []agent.ContentPart) []text.Span {
+func contentDisplaySpans(content agent.Content) []text.Span {
 	var spans []text.Span
 	for _, part := range content {
 		switch part.Kind {
@@ -60,7 +96,7 @@ func contentDisplaySpans(content []agent.ContentPart) []text.Span {
 	return spans
 }
 
-func displayContent(content []agent.ContentPart) string {
+func displayContent(content agent.Content) string {
 	return text.Plain(contentDisplaySpans(content))
 }
 
@@ -80,7 +116,7 @@ func conversationBlockLines(block session.Entry, width int) []styledLine {
 		lines = append(lines, styledLine{style: style, padding: padding})
 		lines = append(lines, toolConversationLines(block, contentWidth, style, padding)...)
 		lines = append(lines, styledLine{style: style, padding: padding})
-	case block.Kind == session.EntryUser && contentHasImage(block.Content):
+	case block.Kind == session.EntryUser && block.Content.HasImage():
 		lines = append(lines, styledLines(text.WrapSpans(contentDisplaySpans(block.Content), contentWidth), style, padding)...)
 	case isMarkdown:
 		lines = append(lines, markdownConversationLines(markdown, contentWidth, style, padding)...)
@@ -230,10 +266,10 @@ func markdownSource(block session.Entry) (string, bool) {
 		switch {
 		case len(block.Content) == 0:
 			return block.Text, true
-		case contentHasImage(block.Content):
+		case block.Content.HasImage():
 			return "", false
 		default:
-			return contentText(block.Content), true
+			return block.Content.Text(), true
 		}
 	case session.EntryAssistant:
 		return block.Text, true
@@ -266,44 +302,5 @@ func blockPresentation(kind session.EntryKind) lineStyle {
 		return lineStyle{foreground: currentTheme.muted}
 	default:
 		return lineStyle{foreground: currentTheme.foreground}
-	}
-}
-
-func scrollConversation(model *tuiModel, direction int, frame terminalFrame) {
-	scrollConversationBy(model, direction*frame.layout.conversationHeight, frame)
-}
-
-func scrollConversationToBottom(model *tuiModel, frame terminalFrame) {
-	height := frame.layout.conversationHeight
-	if height <= 0 {
-		return
-	}
-
-	model.scrollTop = max(0, len(frame.conversationLines)-height)
-	model.following = true
-}
-
-func scrollConversationBy(model *tuiModel, lines int, frame terminalFrame) {
-	height := frame.layout.conversationHeight
-	if height <= 0 || lines == 0 {
-		return
-	}
-
-	bottom := max(0, len(frame.conversationLines)-height)
-	if model.following {
-		model.scrollTop = bottom
-	}
-	model.following = false
-	model.scrollTop += lines
-	if model.scrollTop <= 0 {
-		if frame.conversationTruncated {
-			model.historyExpansionRequested = true
-		} else {
-			model.scrollTop = 0
-		}
-	}
-	if model.scrollTop >= bottom {
-		model.scrollTop = bottom
-		model.following = true
 	}
 }

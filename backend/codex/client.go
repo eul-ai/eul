@@ -29,7 +29,6 @@ func newProvider(manager *oauth.Manager, httpClient *http.Client) provider {
 			PrepareRequest: func(ctx context.Context, request *http.Request) error {
 				return prepareRequest(ctx, manager, request)
 			},
-			ContextWindow: func(model string) int64 { return models[model].contextWindow },
 		}),
 		codec: codec,
 	}
@@ -47,7 +46,7 @@ func prepareRequest(ctx context.Context, manager *oauth.Manager, request *http.R
 }
 
 func requestOptions(request agent.Request) (responses.RequestOptions, error) {
-	reasoning, err := reasoningFor(request.Model, request.ThinkingLevel)
+	reasoning, err := reasoningFor(request)
 	if err != nil {
 		return responses.RequestOptions{}, err
 	}

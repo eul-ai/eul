@@ -48,7 +48,7 @@ func TestAgentSessionAsksForNetworkApproval(t *testing.T) {
 	defer opened.Close()
 
 	done := callToolAsync(caller, opened, "bash", `{"command":"printf approved","timeout":null,"network":true}`)
-	if request := awaitPermission(t, opened.Session); request.Subject != "bash" || request.Detail != "printf approved" {
+	if request := awaitPermission(t, opened.Session); request.Command != "printf approved" {
 		t.Fatalf("request = %+v", request)
 	}
 	opened.ResolvePermission(session.PermissionAllowOnce)
@@ -73,7 +73,7 @@ func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
 		t.Fatalf("launch result = %+v, error = %v", result, err)
 	}
 
-	if request := awaitPermission(t, opened.Session); request.Subject != "bash" || request.Detail != "printf child" {
+	if request := awaitPermission(t, opened.Session); request.Command != "printf child" {
 		t.Fatalf("request = %+v", request)
 	}
 	if status := opened.waitSubagents(t, func(status subagent.Status) bool { return len(status.Active) == 1 }); len(status.PendingCompletions) != 0 {

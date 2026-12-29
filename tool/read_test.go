@@ -2,7 +2,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -114,7 +113,7 @@ func TestReadChecksCancellationWhileScanning(t *testing.T) {
 	readTool := NewRead(cwd)
 	ctx := &cancelAfterChecksContext{cancelAfter: 100}
 
-	result, err := readTool.Execute(ctx, json.RawMessage(`{"path":"large.txt","offset":5000}`), discardUpdates)
+	result, err := readTool.Execute(ctx, testRun(`{"path":"large.txt","offset":5000}`))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("read cancellation error = %v", err)
 	}

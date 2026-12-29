@@ -1,14 +1,14 @@
 package terminal
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/clip"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/skill"
-	"github.com/eul-ai/eul/terminal/keys"
 )
 
 const skillCommand = "/skill:"
@@ -18,7 +18,7 @@ type slashCommand struct {
 	usage       string
 	description string
 	duringRun   bool
-	run         func(c *tuiController, ctx context.Context, arg string) (exit bool, err error)
+	run         func(c *tuiController, arg string) (exit bool, err error)
 }
 
 var slashCommands = []slashCommand{
@@ -34,21 +34,6 @@ var slashCommands = []slashCommand{
 
 func (command slashCommand) acceptsArgument() bool {
 	return command.usage != command.name
-}
-
-type commandCompletion struct {
-	text               string
-	description        string
-	availableDuringRun bool
-}
-
-type commandPickerState struct {
-	pickerList[commandCompletion]
-	query      string
-	tokenStart int
-	tokenEnd   int
-	active     bool
-	dismissed  bool
 }
 
 func availableCommands(fastModeAvailable bool) []slashCommand {
@@ -77,7 +62,7 @@ func commandCompletions(commands []slashCommand, skills []skill.Skill) []command
 			}
 			completions = append(completions, commandCompletion{
 				text:        skillCommand + skill.Name,
-				description: singleLine(skill.Description, 200),
+				description: clip.SingleLine(skill.Description, 200),
 			})
 		}
 	}
@@ -120,28 +105,28 @@ func findCommand(commands []slashCommand, input string) (slashCommand, string, b
 	return slashCommand{}, "", false
 }
 
-func (c *tuiController) showHelp(context.Context, string) (bool, error) {
+func (c *tuiController) showHelp(string) (bool, error) {
 	c.model.appendEntry(session.EntryInfo, commandHelpText(c.model.commands))
 	return false, nil
 }
 
-func (c *tuiController) openResume(context.Context, string) (bool, error) {
+func (c *tuiController) openResume(string) (bool, error) {
 	summaries, err := c.model.session.Sessions()
 	if err != nil {
 		setInputError(c.model, err)
 		return false, nil
 	}
-	c.model.openResumePicker(summaries)
+	c.model.clearInputPickers()
+	c.model.resumePicker.open(summaries)
 	return false, nil
 }
 
-func (c *tuiController) startNewSession(context.Context, string) (bool, error) {
-	c.cancelClipboardRequests()
+func (c *tuiController) startNewSession(string) (bool, error) {
 	c.outcome = RunOutcome{Action: RunNewSession}
 	return true, nil
 }
 
-func (c *tuiController) compact(context.Context, string) (bool, error) {
+func (c *tuiController) compact(string) (bool, error) {
 	if err := c.model.session.Compact(); err != nil {
 		return false, err
 	}
@@ -149,7 +134,7 @@ func (c *tuiController) compact(context.Context, string) (bool, error) {
 	return false, nil
 }
 
-func (c *tuiController) toggleFastMode(context.Context, string) (bool, error) {
+func (c *tuiController) toggleFastMode(string) (bool, error) {
 	enabled := !c.model.session.Settings().FastMode
 	c.model.session.SetFastMode(enabled)
 	state := "off"
@@ -160,12 +145,11 @@ func (c *tuiController) toggleFastMode(context.Context, string) (bool, error) {
 	return false, nil
 }
 
-func (c *tuiController) exit(context.Context, string) (bool, error) {
-	c.cancelClipboardRequests()
+func (c *tuiController) exit(string) (bool, error) {
 	return true, nil
 }
 
-func (c *tuiController) goal(_ context.Context, objective string) (bool, error) {
+func (c *tuiController) goal(objective string) (bool, error) {
 	switch objective {
 	case "":
 		c.showGoal()
@@ -183,7 +167,7 @@ func (c *tuiController) goal(_ context.Context, objective string) (bool, error) 
 		c.model.appendEntry(session.EntryInfo, "Goal set: "+objective)
 		return false, nil
 	}
-	return false, c.startTurn(textContent(objective))
+	return false, c.startTurn(agent.TextContent(objective))
 }
 
 func (c *tuiController) showGoal() {
@@ -208,106 +192,6 @@ func (c *tuiController) clearGoal() {
 	c.model.appendEntry(session.EntryInfo, "No goal is set")
 }
 
-func (c *tuiController) loadSkill(_ context.Context, prompt string) (bool, error) {
-	return false, c.startTurn(textContent(prompt))
-}
-
-func commandReference(input []rune, cursor int) (int, int, string, bool) {
-	if cursor < 0 || cursor > len(input) {
-		return 0, 0, "", false
-	}
-
-	start := 0
-	for start < len(input) && unicode.IsSpace(input[start]) {
-		start++
-	}
-	if start >= len(input) || start >= cursor || input[start] != '/' {
-		return 0, 0, "", false
-	}
-
-	end := cursor
-	for end < len(input) && !unicode.IsSpace(input[end]) {
-		end++
-	}
-	return start, end, string(input[start:cursor]), true
-}
-
-func (m *tuiModel) refreshCommandPicker(reopen bool) {
-	start, end, query, ok := commandReference(m.inputReferenceRunes(), m.cursor)
-	if !ok {
-		m.clearCommandPicker()
-		return
-	}
-	if reopen {
-		m.commandPicker.dismissed = false
-	}
-	if m.commandPicker.dismissed || !m.commandPicker.active && !reopen {
-		return
-	}
-
-	selected, _ := m.commandPicker.current()
-
-	matches := make([]commandCompletion, 0, len(m.commandCompletions))
-	for _, completion := range m.commandCompletions {
-		if m.running && !completion.availableDuringRun {
-			continue
-		}
-		if strings.HasPrefix(completion.text, query) {
-			matches = append(matches, completion)
-		}
-	}
-	if len(matches) == 0 {
-		m.clearCommandPicker()
-		return
-	}
-
-	m.commandPicker.active = true
-	m.commandPicker.query = query
-	m.commandPicker.tokenStart = start
-	m.commandPicker.tokenEnd = end
-	m.commandPicker.items = matches
-	m.commandPicker.selected = max(0, slices.IndexFunc(matches, func(match commandCompletion) bool {
-		return match.text == selected.text
-	}))
-}
-
-func (m *tuiModel) refreshCommandPickerAvailability() {
-	if m.commandPicker.dismissed {
-		return
-	}
-	m.commandPicker.active = true
-	m.refreshCommandPicker(false)
-}
-
-func (m *tuiModel) clearCommandPicker() {
-	m.commandPicker = commandPickerState{}
-}
-
-func (m *tuiModel) dismissCommandPicker() {
-	m.commandPicker = commandPickerState{dismissed: true}
-}
-
-func (m *tuiModel) commandPickerVisible() bool {
-	return maximumPickerHeight(m.height) > 0 && m.commandPicker.active
-}
-
-func (m *tuiModel) applyCommandPickerSelection() error {
-	picker := &m.commandPicker
-	selected, ok := picker.current()
-	if !ok {
-		return nil
-	}
-
-	completion := selected.text
-	removedBytes := len(editorText(m.input[picker.tokenStart:picker.tokenEnd]))
-	if len(m.inputText())-removedBytes+len(completion) > maxInputBytes {
-		return keys.ErrInputTooLong
-	}
-
-	m.leaveHistory()
-	if !m.replaceItemRange(picker.tokenStart, picker.tokenEnd, completion) {
-		return nil
-	}
-	m.dismissCommandPicker()
-	return nil
+func (c *tuiController) loadSkill(prompt string) (bool, error) {
+	return false, c.startTurn(agent.TextContent(prompt))
 }

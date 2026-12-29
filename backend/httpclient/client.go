@@ -6,7 +6,6 @@ import (
 )
 
 const (
-	maxRequestBytes  int64 = 32 * 1024 * 1024
 	maxResponseBytes int64 = 16 * 1024 * 1024
 	maxErrorBytes    int64 = 64 * 1024
 )
