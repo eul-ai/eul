@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/clip"
 )
 
@@ -42,6 +43,7 @@ type Transcript struct {
 	synced       int
 	stream       strings.Builder
 	streamKind   EntryKind
+	streamIndex  int
 	executedTool bool
 }
 
@@ -141,11 +143,10 @@ func (t *Transcript) appendStream(kind EntryKind, text string) {
 		return
 	}
 
-	if t.stream.Len() > 0 && t.streamKind == kind && len(t.entries) > 0 {
-		last := len(t.entries) - 1
+	if t.stream.Len() > 0 && t.streamKind == kind {
 		t.stream.WriteString(text)
-		t.entries[last].Text = t.stream.String()
-		t.changed(last)
+		t.entries[t.streamIndex].Text = t.stream.String()
+		t.changed(t.streamIndex)
 		return
 	}
 
@@ -153,6 +154,7 @@ func (t *Transcript) appendStream(kind EntryKind, text string) {
 	t.stream.WriteString(text)
 	t.entries = append(t.entries, Entry{Kind: kind, Text: t.stream.String()})
 	t.streamKind = kind
+	t.streamIndex = len(t.entries) - 1
 }
 
 func (t *Transcript) startTool(call agent.ToolCall, presentation agent.ToolPresentation) {
@@ -190,6 +192,29 @@ func (t *Transcript) finishTool(call agent.ToolCall, presentation agent.ToolPres
 	t.entries[index].Kind = kind
 	t.entries[index].Tool = presentation
 	t.changed(index)
+}
+
+// addFinishedJob keeps the current stream going, because jobs also finish while
+// an answer arrives.
+func (t *Transcript) addFinishedJob(completion background.Completion) {
+	if t.toolIndex(completion.ID) >= 0 {
+		return
+	}
+
+	kind := EntryToolError
+	if completion.Status == background.StateComplete {
+		kind = EntryTool
+	}
+	t.entries = append(t.entries, Entry{
+		Kind:       kind,
+		ToolCallID: completion.ID,
+		ToolName:   completion.ID,
+		Tool: agent.ToolPresentation{
+			Arguments: clip.SingleLine(completion.Description, maxDescriptionBytes),
+			Outcome:   string(completion.Status),
+			Elapsed:   completion.Finished.Sub(completion.Started),
+		},
+	})
 }
 
 func (t *Transcript) toolIndex(callID string) int {

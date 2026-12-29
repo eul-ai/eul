@@ -161,6 +161,12 @@ func transcriptHas(conversation terminal.Session, kind session.EntryKind, text s
 	})
 }
 
+func hasJob(entries []session.Entry, kind session.EntryKind, id string) bool {
+	return slices.ContainsFunc(entries, func(entry session.Entry) bool {
+		return entry.Kind == kind && entry.ToolName == id
+	})
+}
+
 func sessionDirectory(t *testing.T, launcher *launcher, id string) string {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(launcher.home, "sessions", "*", id))

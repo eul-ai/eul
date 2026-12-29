@@ -64,7 +64,7 @@ type tuiModel struct {
 	contextWindow  int64
 	contextTokens  int64
 	providerUsage  backend.AccountUsage
-	jobs           background.Status
+	jobs           []background.JobStatus
 }
 
 func newTUIModel(width, height int, session Session, files fileSearcher) *tuiModel {

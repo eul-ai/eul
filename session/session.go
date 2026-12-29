@@ -245,13 +245,14 @@ func (s *Session) publish(update Update) {
 
 func (s *Session) watchBackground() {
 	changes := s.background.Changes()
-	s.publish(Update{Kind: UpdateBackground, Background: s.background.Snapshot()})
+	s.publish(s.backgroundUpdate())
 	for {
 		select {
 		case <-changes:
 			changes = s.background.Changes()
+			update := s.backgroundUpdate()
 			s.saveIdle()
-			s.publish(Update{Kind: UpdateBackground, Background: s.background.Snapshot()})
+			s.publish(update)
 		case <-s.closing:
 			return
 		}
@@ -275,6 +276,17 @@ func (s *Session) save(agentCheckpoint agent.Checkpoint, active bool) error {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 	return s.saveLocked(agentCheckpoint, active)
+}
+
+// backgroundUpdate also adds the jobs that finished to the transcript.
+func (s *Session) backgroundUpdate() Update {
+	status := s.background.Snapshot()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, completion := range status.PendingCompletions {
+		s.transcript.addFinishedJob(completion)
+	}
+	return Update{Kind: UpdateBackground, Background: status}
 }
 
 // saveIdle persists background changes between turns. Its errors are not

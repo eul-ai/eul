@@ -136,7 +136,8 @@ func (c *tuiController) handleUpdate(ctx context.Context, update session.Update)
 		c.model.syncQueue()
 		c.model.setActiveActivity(activity{kind: activityThinking})
 	case session.UpdateBackground:
-		c.model.jobs = sanitizeJobs(update.Background)
+		c.model.jobs = sanitizeJobs(update.Background.Active)
+		c.model.syncConversation()
 	case session.UpdatePermissions:
 		c.model.permission.follow(c.model.session.Permissions())
 	case session.UpdateSettled:
@@ -185,20 +186,11 @@ func (c *tuiController) handleProviderUsage(message providerUsageMessage) {
 	c.dirty = true
 }
 
-func sanitizeJobs(status background.Status) background.Status {
-	sanitized := background.Status{
-		Active:             make([]background.JobStatus, 0, len(status.Active)),
-		PendingCompletions: make([]background.Completion, 0, len(status.PendingCompletions)),
-	}
-	for _, job := range status.Active {
-		job.ID = clip.SingleLine(job.ID, 120)
-		job.Description = clip.SingleLine(job.Description, 120)
-		sanitized.Active = append(sanitized.Active, job)
-	}
-	for _, completion := range status.PendingCompletions {
-		completion.ID = clip.SingleLine(completion.ID, 120)
-		completion.Description = clip.SingleLine(completion.Description, 120)
-		sanitized.PendingCompletions = append(sanitized.PendingCompletions, completion)
+func sanitizeJobs(jobs []background.JobStatus) []background.JobStatus {
+	sanitized := slices.Clone(jobs)
+	for index := range sanitized {
+		sanitized[index].ID = clip.SingleLine(sanitized[index].ID, 120)
+		sanitized[index].Description = clip.SingleLine(sanitized[index].Description, 120)
 	}
 	return sanitized
 }
@@ -210,7 +202,7 @@ func (c *tuiController) handleFileSearch(result filesearch.Result) {
 }
 
 func (c *tuiController) handleSpinner() {
-	if (!c.model.activity.animated() || c.model.permission.active()) && len(c.model.jobs.Active) == 0 {
+	if (!c.model.activity.animated() || c.model.permission.active()) && len(c.model.jobs) == 0 {
 		return
 	}
 	c.model.spinner++

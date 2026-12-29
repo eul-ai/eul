@@ -2,9 +2,12 @@ package session
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/background"
 )
 
 func TestRestoreTranscriptInterruptsPendingTools(t *testing.T) {
@@ -28,6 +31,27 @@ func TestRestoredTranscriptStartsNewStream(t *testing.T) {
 	restored.Apply(agent.Event{Kind: agent.EventAssistantText, Text: "new"})
 	if len(restored.entries) != 2 || restored.entries[0].Text != "first second" || restored.entries[1].Text != "new" {
 		t.Fatalf("restored entries = %+v", restored.entries)
+	}
+}
+
+func TestFinishedJobDoesNotSplitStreamedAnswer(t *testing.T) {
+	var transcript Transcript
+	started := time.Now()
+	completion := background.Completion{ID: "command-1", Description: "go test ./...\nignored", Status: background.StateFailed, Started: started, Finished: started.Add(5 * time.Second)}
+
+	transcript.Apply(agent.Event{Kind: agent.EventAssistantText, Text: "first"})
+	copied, _ := transcript.Sync(nil)
+	transcript.addFinishedJob(completion)
+	transcript.addFinishedJob(completion)
+	transcript.Apply(agent.Event{Kind: agent.EventAssistantText, Text: " second"})
+
+	copied, _ = transcript.Sync(copied)
+	if len(copied) != 2 || copied[0].Text != "first second" {
+		t.Fatalf("entries = %+v", copied)
+	}
+	job := copied[1]
+	if job.Kind != EntryToolError || job.ToolName != "command-1" || strings.Contains(job.Tool.Arguments, "\n") || job.Tool.Outcome != "failed" || job.Tool.Elapsed != 5*time.Second {
+		t.Fatalf("job entry = %+v", job)
 	}
 }
 

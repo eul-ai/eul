@@ -360,12 +360,8 @@ func TestSubagentStatusIsSanitized(t *testing.T) {
 	terminal := newTestTerminal(t, 120, 24, nil)
 	terminal.receive(session.Update{Kind: session.UpdateBackground, Background: background.Status{
 		Active: []background.JobStatus{{ID: "subagent-1\nignored", Description: "inspect\nignored", State: background.StateRunning}},
-		PendingCompletions: []background.Completion{
-			{ID: "subagent-2", Description: "finished", Status: background.StateComplete},
-			{ID: "subagent-3", Description: "failed", Status: background.StateFailed},
-		},
 	}})
-	terminal.requireScreen("subagent-1 ignored", "inspect ignored", "subagent-2", "subagent-3")
+	terminal.requireScreen("subagent-1 ignored", "inspect ignored")
 
 	terminal.receive(session.Update{Kind: session.UpdateBackground})
 	if strings.Contains(terminal.screen(), "subagent-") {

@@ -138,6 +138,7 @@ func TestStoredAgentSessionPersistsInterruptedSubagentsAsIdleOnRestore(t *testin
 	if !transcriptHas(second, session.EntryNotice, "") {
 		t.Fatal("previous active turn was not reported")
 	}
+	waitForSubagentCompletions(t, second, 1)
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +150,9 @@ func TestStoredAgentSessionPersistsInterruptedSubagentsAsIdleOnRestore(t *testin
 	defer reopened.Close()
 	if reopened.Record().Active {
 		t.Fatal("restored session is still active")
+	}
+	if transcript := reopened.Record().Transcript; !hasJob(transcript, session.EntryToolError, "subagent-1") {
+		t.Fatalf("transcript = %+v", transcript)
 	}
 	encoded, err := json.Marshal(reopened.Record().Background)
 	if err != nil {

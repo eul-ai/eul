@@ -53,32 +53,18 @@ func TestRunningSubagentsShowAboveInput(t *testing.T) {
 	}
 }
 
-func TestSubagentStatesHaveColorsAndCompletedOnesStopCounting(t *testing.T) {
-	started := time.Now().Add(-time.Minute)
-	finished := started.Add(5 * time.Second)
+func TestFinishedJobsShowInTheConversationOnly(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 12, nil)
-	terminal.runJobs(background.Status{
-		Active: []background.JobStatus{
-			{ID: "running", State: background.StateRunning, Started: started},
-			{ID: "canceling", State: background.StateCanceling, Started: started},
-		},
-		PendingCompletions: []background.Completion{
-			{ID: "completed", Status: background.StateComplete, Started: started, Finished: finished},
-			{ID: "failed", Status: background.StateFailed, Started: started, Finished: finished},
-		},
+	terminal.session.transcript.Apply(agent.Event{
+		Kind:         agent.EventToolEnd,
+		Call:         agent.ToolCall{ID: "command-1", Name: "command-1"},
+		Presentation: agent.ToolPresentation{Arguments: "go test ./..."},
 	})
-
-	colors := []terminalColor{currentTheme.accent, currentTheme.orange, currentTheme.green, currentTheme.error}
-	states := []background.State{background.StateRunning, background.StateCanceling, background.StateComplete, background.StateFailed}
-	for index, color := range colors {
-		row := encodeRow(terminal.frame().rows[terminal.frame().layout.jobRow-1+index])
-		if !strings.Contains(row, ansiForeground(color)+string(states[index])) {
-			t.Fatalf("%s row = %q", states[index], row)
-		}
+	terminal.runJobs(background.Status{PendingCompletions: []background.Completion{{ID: "command-1", Status: background.StateComplete}}})
+	if rows := terminal.jobRows(); len(rows) != 0 {
+		t.Fatalf("job rows = %q", rows)
 	}
-	if rows := terminal.jobRows(); !strings.Contains(rows[2], "(5s)") || !strings.Contains(rows[0], "(1m0s)") {
-		t.Fatalf("rows = %q", rows)
-	}
+	terminal.requireScreen("command-1", "go test ./...")
 }
 
 func TestSubagentPanelIsCappedOnSmallTerminals(t *testing.T) {

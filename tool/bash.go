@@ -123,7 +123,7 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 	if id != "" {
 		status := "still running in the background as " + id
 		output, text := capture.withStatus(status)
-		return agent.ToolResult{Output: text, Presentation: present(output, status)}, nil
+		return agent.ToolResult{Output: text, Presentation: present(output, backgroundOutcome(id))}, nil
 	}
 	status, failed := process.status(killed)
 	output, text := capture.withStatus(status)
@@ -147,8 +147,12 @@ func (b bashTool) runInBackground(command string, network bool, capture *tailCap
 
 	status := "running in the background as " + jobs[0].ID
 	presentation := bashPresentation(command, 0)
-	presentation.Outcome = status
+	presentation.Outcome = backgroundOutcome(jobs[0].ID)
 	return presentedResult("["+status+"]", presentation), nil
+}
+
+func backgroundOutcome(id string) string {
+	return "in background as " + id
 }
 
 // await returns when the process has ended or continues in the background, in

@@ -43,7 +43,7 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 	lines := make([]styledLine, model.height)
 
 	if layout.jobRow > 0 {
-		for index, line := range renderJobs(model, layout.jobHeight) {
+		for index, line := range renderJobs(model.jobs, layout.jobHeight) {
 			lines[layout.jobRow-1+index] = line
 		}
 	}

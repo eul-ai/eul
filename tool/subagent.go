@@ -84,7 +84,7 @@ func NewLaunchSubagents(manager *background.Manager, run subagent.Runner, thinki
 	return launchTool{spec[launchArguments]{
 		definition: launchDefinition(thinkingLevels),
 		present: func(args launchArguments) agent.ToolPresentation {
-			return launchPresentation(len(args.Tasks), fmt.Sprintf("Starting %d subagent(s).", len(args.Tasks)))
+			return agent.ToolPresentation{Arguments: fmt.Sprintf("(%d)", len(args.Tasks))}
 		},
 		run: launcher.launch,
 	}}
@@ -109,11 +109,13 @@ func (launcher subagentLauncher) launch(_ context.Context, args launchArguments,
 
 	var output strings.Builder
 	output.WriteString("Started subagents:")
+	presentation := agent.ToolPresentation{Arguments: fmt.Sprintf("(%d)", len(started))}
 	for _, job := range started {
 		fmt.Fprintf(&output, "\n- %s (%s): %s", job.ID, job.Details, job.Description)
+		presentation.Lines = append(presentation.Lines, job.ID+"  "+job.Description)
 	}
 	fmt.Fprintf(&output, "\n\nDo not finish while results you need are pending. Continue independent work, or call %s when the next step depends on them.", waitToolName)
-	return presentedResult(output.String(), launchPresentation(len(started), fmt.Sprintf("Started %d subagent(s).", len(started)))), nil
+	return presentedResult(output.String(), presentation), nil
 }
 
 func (launcher subagentLauncher) job(task subagent.Task) background.Job {
@@ -173,12 +175,4 @@ func (launch launchTool) Execute(ctx context.Context, run agent.ToolRun) (agent.
 		result.Presentation = &agent.ToolPresentation{Markdown: true, Lines: []string{"No subagents were started."}}
 	}
 	return result, err
-}
-
-func launchPresentation(count int, message string) agent.ToolPresentation {
-	return agent.ToolPresentation{
-		Arguments: fmt.Sprintf("(%d)", count),
-		Markdown:  true,
-		Lines:     []string{message},
-	}
 }

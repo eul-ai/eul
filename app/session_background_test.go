@@ -59,6 +59,9 @@ func TestSteeredCommandContinuesAcrossTurns(t *testing.T) {
 	if completion := status.PendingCompletions[0]; completion.Status != background.StateComplete {
 		t.Fatalf("completion = %+v", completion)
 	}
+	if entries, _ := opened.Sync(nil); !hasJob(entries, session.EntryTool, "command-1") {
+		t.Fatalf("entries = %+v", entries)
+	}
 	if err := opened.run("continue"); err != nil {
 		t.Fatal(err)
 	}
