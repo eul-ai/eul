@@ -51,7 +51,7 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 	rule := strings.Repeat("─", width)
 	ruleStyle := lineStyle{foreground: currentTheme.thinkingColor(model.session.Settings().ThinkingLevel)}
 	if model.permission.active() {
-		ruleStyle.foreground = currentTheme.orange
+		ruleStyle.foreground = currentTheme.warning
 	}
 	if layout.topRuleRow > 0 {
 		topRule := styledLine{text: rule, style: ruleStyle}
@@ -81,7 +81,7 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 		spinner, activity, right := renderStatus(model, width)
 		lines[layout.statusRow-1] = styledLine{
 			prefixText:       spinner,
-			prefixForeground: &currentTheme.accent,
+			prefixForeground: &currentTheme.working,
 			text:             activity,
 			rightText:        right,
 			style:            lineStyle{foreground: currentTheme.muted},

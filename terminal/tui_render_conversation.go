@@ -135,7 +135,7 @@ func markdownConversationLines(source string, width int, style lineStyle, paddin
 	for index, line := range lines {
 		switch {
 		case line.FencedCode:
-			styled[index].style.foreground = currentTheme.markdownCode
+			styled[index].style.foreground = currentTheme.strong
 		case line.ThematicBreak:
 			styled[index].style.foreground = currentTheme.muted
 		default:
@@ -148,9 +148,9 @@ func markdownConversationLines(source string, width int, style lineStyle, paddin
 }
 
 func toolConversationLines(block session.Entry, width int, style lineStyle, padding int) []styledLine {
-	titleForeground := text.ForegroundAccent
+	titleForeground := text.ForegroundStrong
 	if block.Kind == session.EntryToolError {
-		titleForeground = text.ForegroundError
+		titleForeground = text.ForegroundFailure
 	}
 	heading := []text.Span{{Text: block.ToolName, Style: text.Style{Bold: true, Foreground: titleForeground}}}
 	if block.Tool.Arguments != "" {
@@ -235,15 +235,15 @@ func toolDiffConversationLines(diff []agent.ToolDiffLine, width int, style lineS
 		prefix := " "
 		lineNumber := line.OldLine
 		lineStyle := style
-		lineStyle.foreground = currentTheme.diffContext
+		lineStyle.foreground = currentTheme.muted
 		switch line.Kind {
 		case agent.ToolDiffLineAdded:
 			prefix = "+"
 			lineNumber = line.NewLine
-			lineStyle.foreground = currentTheme.diffAdded
+			lineStyle.foreground = currentTheme.added
 		case agent.ToolDiffLineRemoved:
 			prefix = "-"
-			lineStyle.foreground = currentTheme.diffRemoved
+			lineStyle.foreground = currentTheme.removed
 		}
 
 		lineNumberText := strings.Repeat(" ", lineNumberWidth)
@@ -284,24 +284,24 @@ func markdownSource(block session.Entry) (string, bool) {
 func blockPresentation(kind session.EntryKind) lineStyle {
 	switch kind {
 	case session.EntryUser:
-		return lineStyle{foreground: currentTheme.yellow}
+		return lineStyle{foreground: currentTheme.strong}
 	case session.EntryAssistant:
-		return lineStyle{foreground: currentTheme.foreground}
+		return lineStyle{foreground: currentTheme.text}
 	case session.EntryReasoning:
 		return lineStyle{foreground: currentTheme.muted, italic: true}
 	case session.EntryContext:
 		return lineStyle{foreground: currentTheme.muted}
 	case session.EntryToolPending:
-		return lineStyle{foreground: currentTheme.foreground, background: currentTheme.toolPendingBackground, paintBackground: true}
+		return lineStyle{foreground: currentTheme.text, background: currentTheme.toolPendingBackground, paintBackground: true}
 	case session.EntryTool:
-		return lineStyle{foreground: currentTheme.foreground, background: currentTheme.toolSuccessBackground, paintBackground: true}
+		return lineStyle{foreground: currentTheme.text, background: currentTheme.toolSuccessBackground, paintBackground: true}
 	case session.EntryToolError:
-		return lineStyle{foreground: currentTheme.foreground, background: currentTheme.toolErrorBackground, paintBackground: true}
+		return lineStyle{foreground: currentTheme.text, background: currentTheme.toolErrorBackground, paintBackground: true}
 	case session.EntryError:
-		return lineStyle{foreground: currentTheme.error}
+		return lineStyle{foreground: currentTheme.failure}
 	case session.EntryInfo, session.EntryNotice:
 		return lineStyle{foreground: currentTheme.muted}
 	default:
-		return lineStyle{foreground: currentTheme.foreground}
+		return lineStyle{foreground: currentTheme.text}
 	}
 }

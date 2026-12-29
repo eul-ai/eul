@@ -28,7 +28,7 @@ type styledLine struct {
 
 func (line styledLine) baseStyle() lineStyle {
 	if line.style == (lineStyle{}) {
-		return lineStyle{foreground: currentTheme.foreground}
+		return lineStyle{foreground: currentTheme.text}
 	}
 	return line.style
 }

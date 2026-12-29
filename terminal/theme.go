@@ -12,20 +12,19 @@ type terminalColor struct {
 	blue  uint8
 }
 
+// theme names colors by what they are used for. The rest of the package only
+// asks for a role, so a new look is a new value of theme.
 type theme struct {
-	foreground            terminalColor
-	accent                terminalColor
-	orange                terminalColor
-	blue                  terminalColor
-	green                 terminalColor
-	yellow                terminalColor
-	muted                 terminalColor
-	dimmed                terminalColor
-	markdownCode          terminalColor
-	error                 terminalColor
-	diffAdded             terminalColor
-	diffRemoved           terminalColor
-	diffContext           terminalColor
+	text    terminalColor
+	strong  terminalColor
+	muted   terminalColor
+	you     terminalColor
+	working terminalColor
+	warning terminalColor
+	failure terminalColor
+	added   terminalColor
+	removed terminalColor
+
 	toolPendingBackground terminalColor
 	toolSuccessBackground terminalColor
 	toolErrorBackground   terminalColor
@@ -33,43 +32,27 @@ type theme struct {
 	selectedBackground    terminalColor
 }
 
-// Source: https://github.com/iodic/pi-ayu-themes/blob/main/themes/ayu-mirage.json
-const (
-	ayuMirageForeground = 0xcccac2
-	ayuMirageAccent     = 0xffcc66
-	ayuMirageOrange     = 0xffa759
-	ayuMirageBlue       = 0x73d0ff
-	ayuMirageCyan       = 0x95e6cb
-	ayuMirageGreen      = 0xbae67e
-	ayuMirageRed        = 0xf28779
-	ayuMirageYellow     = 0xffe6b3
-	ayuMirageMuted      = 0x8490a5
-	ayuMirageDimmed     = 0x6a7687
-	ayuMirageEditorLine = 0x1e2430
-)
+// eulTheme takes its blue and purple from the logo, lightened to be readable as
+// text on a dark background.
+var eulTheme = theme{
+	text:    rgb(0xd9dce6),
+	strong:  rgb(0xf1f3fb),
+	muted:   rgb(0x8c92a4),
+	you:     rgb(0x5c9dff),
+	working: rgb(0xab86ff),
+	warning: rgb(0xf0b35e),
+	failure: rgb(0xf4756c),
+	added:   rgb(0x8fcf9f),
+	removed: rgb(0xee8d86),
 
-var ayuMirageTheme = theme{
-	foreground:            rgb(ayuMirageForeground),
-	accent:                rgb(ayuMirageAccent),
-	orange:                rgb(ayuMirageOrange),
-	blue:                  rgb(ayuMirageBlue),
-	green:                 rgb(ayuMirageGreen),
-	yellow:                rgb(ayuMirageYellow),
-	muted:                 rgb(ayuMirageMuted),
-	dimmed:                rgb(ayuMirageDimmed),
-	markdownCode:          rgb(ayuMirageCyan),
-	error:                 rgb(ayuMirageRed),
-	diffAdded:             rgb(ayuMirageGreen),
-	diffRemoved:           rgb(ayuMirageRed),
-	diffContext:           rgb(ayuMirageMuted),
 	toolPendingBackground: rgb(0x1a2030),
 	toolSuccessBackground: rgb(0x1f282f),
 	toolErrorBackground:   rgb(0x252029),
-	editorLine:            rgb(ayuMirageEditorLine),
+	editorLine:            rgb(0x1e2430),
 	selectedBackground:    rgb(0x161a24),
 }
 
-var currentTheme = ayuMirageTheme
+var currentTheme = eulTheme
 
 func rgb(value uint32) terminalColor {
 	return terminalColor{
@@ -82,15 +65,15 @@ func rgb(value uint32) terminalColor {
 func (t theme) thinkingColor(level agent.ThinkingLevel) terminalColor {
 	switch level {
 	case agent.ThinkingOff:
-		return t.dimmed
+		return t.muted
 	case agent.ThinkingLow:
-		return t.blue
+		return t.you
 	case agent.ThinkingMedium:
-		return t.accent
+		return t.working
 	case agent.ThinkingHigh:
-		return t.orange
+		return t.warning
 	case agent.ThinkingXHigh, agent.ThinkingMax:
-		return t.error
+		return t.failure
 	default:
 		return t.muted
 	}

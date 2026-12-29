@@ -48,19 +48,25 @@ func (style textStyle) colored(foreground *terminalColor) textStyle {
 
 func (style textStyle) withSpan(span text.Style) textStyle {
 	switch span.Foreground {
-	case text.ForegroundAccent:
-		style.foreground = currentTheme.accent
+	case text.ForegroundStrong:
+		style.foreground = currentTheme.strong
 	case text.ForegroundMuted:
 		style.foreground = currentTheme.muted
-	case text.ForegroundOrange:
-		style.foreground = currentTheme.orange
-	case text.ForegroundSuccess:
-		style.foreground = currentTheme.green
-	case text.ForegroundError:
-		style.foreground = currentTheme.error
+	case text.ForegroundYou:
+		style.foreground = currentTheme.you
+	case text.ForegroundWorking:
+		style.foreground = currentTheme.working
+	case text.ForegroundWarning:
+		style.foreground = currentTheme.warning
+	case text.ForegroundFailure:
+		style.foreground = currentTheme.failure
+	case text.ForegroundAdded:
+		style.foreground = currentTheme.added
+	case text.ForegroundRemoved:
+		style.foreground = currentTheme.removed
 	}
 	if span.Code {
-		style.foreground = currentTheme.markdownCode
+		style.foreground = currentTheme.strong
 	}
 	style.bold = style.bold || span.Bold
 	style.italic = style.italic || span.Italic

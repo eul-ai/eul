@@ -46,9 +46,9 @@ func renderPickerRows[T any](list pickerList[T], height int, row func(item T, in
 		line.prefixText = "  "
 		if index == selected {
 			line.prefixText = "> "
-			line.prefixForeground = &currentTheme.accent
+			line.prefixForeground = &currentTheme.you
 			line.style = lineStyle{
-				foreground:      currentTheme.foreground,
+				foreground:      currentTheme.text,
 				background:      currentTheme.selectedBackground,
 				paintBackground: true,
 			}

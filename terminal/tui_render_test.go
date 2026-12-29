@@ -26,14 +26,14 @@ func TestScreenShowsRuledInputAndStatus(t *testing.T) {
 		terminal.redraw()
 	})
 	spinner, activity, right := renderStatus(terminal.controller.model, 72)
-	status := ansiForeground(currentTheme.accent) + spinner + ansiForeground(currentTheme.muted) + activity + strings.Repeat(" ", 72-text.Width(spinner+activity)-text.Width(right)) + right
+	status := ansiForeground(currentTheme.working) + spinner + ansiForeground(currentTheme.muted) + activity + strings.Repeat(" ", 72-text.Width(spinner+activity)-text.Width(right)) + right
 	if !strings.Contains(drawn, status) || strings.Count(drawn, "\x1b[12;") != 1 {
 		t.Fatalf("status metadata is not independently right-aligned with an accented spinner: %q", drawn)
 	}
-	if !strings.Contains(drawn, ansiColors(currentTheme.error, terminalColor{}, false)) {
+	if !strings.Contains(drawn, ansiColors(currentTheme.failure, terminalColor{}, false)) {
 		t.Fatalf("screen does not use the xhigh thinking color: %q", drawn)
 	}
-	if strings.Contains(drawn, ansiColors(currentTheme.foreground, currentTheme.editorLine, true)) || !strings.Contains(drawn, "\x1b[49m") {
+	if strings.Contains(drawn, ansiColors(currentTheme.text, currentTheme.editorLine, true)) || !strings.Contains(drawn, "\x1b[49m") {
 		t.Fatalf("screen does not preserve the terminal background: %q", drawn)
 	}
 	if !strings.HasPrefix(drawn, ansiBeginSynchronizedOutput+ansiHideCursor) || !strings.HasSuffix(drawn, ansiEndSynchronizedOutput) {

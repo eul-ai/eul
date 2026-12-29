@@ -169,7 +169,7 @@ func (p *filePicker) render(width, height int) []styledLine {
 			spans:           filePickerNameSpans(match),
 			rightText:       text.Truncate(parent, max(0, width/2), true),
 			rightForeground: &currentTheme.muted,
-			style:           lineStyle{foreground: currentTheme.foreground},
+			style:           lineStyle{foreground: currentTheme.text},
 		}
 	})
 }
@@ -235,7 +235,7 @@ func filePickerNameSpans(match filesearch.Match) []text.Span {
 	for index, character := range []rune(name) {
 		style := text.Style{}
 		if _, ok := matched[index]; ok {
-			style = text.Style{Bold: true, Foreground: text.ForegroundAccent}
+			style = text.Style{Bold: true, Foreground: text.ForegroundYou}
 		}
 		spans = text.AppendSpan(spans, string(character), style)
 	}

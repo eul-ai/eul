@@ -21,9 +21,9 @@ type permissionButton struct {
 }
 
 var permissionButtons = [...]permissionButton{
-	session.PermissionDenyOnce:     {key: "d", label: "[d]eny once", foreground: text.ForegroundError},
-	session.PermissionAllowOnce:    {key: "a", label: "[a]llow once", foreground: text.ForegroundSuccess},
-	session.PermissionAllowSession: {key: "s", label: "allow for [s]ession", foreground: text.ForegroundSuccess},
+	session.PermissionDenyOnce:     {key: "d", label: "[d]eny once", foreground: text.ForegroundFailure},
+	session.PermissionAllowOnce:    {key: "a", label: "[a]llow once", foreground: text.ForegroundYou},
+	session.PermissionAllowSession: {key: "s", label: "allow for [s]ession", foreground: text.ForegroundYou},
 }
 
 // permissionPrompt asks about the first of the session's pending requests.
@@ -140,10 +140,10 @@ func (p *permissionPrompt) rule(width int) string {
 }
 
 func (p *permissionPrompt) render(width, height int) []styledLine {
-	style := lineStyle{foreground: currentTheme.foreground, background: currentTheme.editorLine, paintBackground: true}
+	style := lineStyle{foreground: currentTheme.text, background: currentTheme.editorLine, paintBackground: true}
 	mutedStyle, commandStyle := style, style
 	mutedStyle.foreground = currentTheme.muted
-	commandStyle.foreground = currentTheme.markdownCode
+	commandStyle.foreground = currentTheme.strong
 
 	command := p.commandLines(width)
 	visible := permissionCommandHeight(height)
@@ -151,7 +151,7 @@ func (p *permissionPrompt) render(width, height int) []styledLine {
 	end := min(len(command), start+visible)
 
 	description := styledLine{style: style, padding: 2, spans: []text.Span{
-		{Text: "bash", Style: text.Style{Bold: true, Foreground: text.ForegroundAccent}},
+		{Text: "bash", Style: text.Style{Bold: true, Foreground: text.ForegroundStrong}},
 		{Text: " needs access to the network"},
 	}}
 	notice := styledLine{text: "This command and its descendants will have network access.", style: mutedStyle, padding: 2}
@@ -166,7 +166,7 @@ func (p *permissionPrompt) render(width, height int) []styledLine {
 			prefix = strings.Repeat(" ", text.Width(permissionCommandPrefix))
 		}
 		lines = append(lines, styledLine{
-			prefixText: prefix, prefixForeground: &currentTheme.accent,
+			prefixText: prefix, prefixForeground: &currentTheme.you,
 			text: command[index], style: commandStyle, padding: 2,
 		})
 	}

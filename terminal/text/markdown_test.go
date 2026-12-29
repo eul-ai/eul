@@ -80,8 +80,8 @@ func TestWrapMarkdownHeadings(t *testing.T) {
 	got := WrapMarkdown("# Main *title*\n### Detail `code`\nparagraph", 80)
 	want := []Line{
 		{Spans: []Span{
-			{Text: "Main ", Style: Style{Bold: true, Foreground: ForegroundAccent}},
-			{Text: "title", Style: Style{Bold: true, Italic: true, Foreground: ForegroundAccent}},
+			{Text: "Main ", Style: Style{Bold: true, Foreground: ForegroundStrong}},
+			{Text: "title", Style: Style{Bold: true, Italic: true, Foreground: ForegroundStrong}},
 		}},
 		{Spans: []Span{
 			{Text: "Detail ", Style: Style{Bold: true}},
@@ -99,7 +99,7 @@ func TestWrapMarkdownHeadingMarkers(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("lines = %+v", got)
 	}
-	if got[0].Text() != "indented" || len(got[0].Spans) != 1 || got[0].Spans[0].Style != (Style{Bold: true, Foreground: ForegroundAccent}) {
+	if got[0].Text() != "indented" || len(got[0].Spans) != 1 || got[0].Spans[0].Style != (Style{Bold: true, Foreground: ForegroundStrong}) {
 		t.Fatalf("heading = %+v", got[0])
 	}
 	if got[1].Text() != "####### plain" || got[2].Text() != "###plain" {

@@ -56,9 +56,9 @@ func renderJob(job background.JobStatus, now time.Time) styledLine {
 
 func jobStateForeground(state background.State) text.Foreground {
 	if state == background.StateCanceling {
-		return text.ForegroundOrange
+		return text.ForegroundWarning
 	}
-	return text.ForegroundAccent
+	return text.ForegroundWorking
 }
 
 func jobElapsed(started, now time.Time) string {

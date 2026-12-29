@@ -115,7 +115,7 @@ func renderInput(editor *editor, width, maximumHeight int) renderedInput {
 	const firstPrefix, continuationPrefix = "> ", "  "
 	prefixWidth := min(len(firstPrefix), width-1)
 	wrapped := wrapInput(editor.items, editor.cursor, width-prefixWidth)
-	style := lineStyle{foreground: currentTheme.foreground}
+	style := lineStyle{foreground: currentTheme.text}
 	lines := make([]styledLine, len(wrapped.lines))
 	for index, content := range wrapped.lines {
 		prefix := continuationPrefix

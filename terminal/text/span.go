@@ -10,11 +10,14 @@ type Foreground uint8
 
 const (
 	ForegroundDefault Foreground = iota
-	ForegroundAccent
+	ForegroundStrong
 	ForegroundMuted
-	ForegroundOrange
-	ForegroundSuccess
-	ForegroundError
+	ForegroundYou
+	ForegroundWorking
+	ForegroundWarning
+	ForegroundFailure
+	ForegroundAdded
+	ForegroundRemoved
 )
 
 type Style struct {

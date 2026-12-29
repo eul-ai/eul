@@ -24,14 +24,14 @@ func TestConversationBlocksUseCurrentTheme(t *testing.T) {
 		{Kind: session.EntryError, Text: "error"},
 	}, 40)
 	want := map[string]lineStyle{
-		"user":            {foreground: currentTheme.yellow},
-		"assistant":       {foreground: currentTheme.foreground},
+		"user":            {foreground: currentTheme.strong},
+		"assistant":       {foreground: currentTheme.text},
 		"summary":         {foreground: currentTheme.muted, italic: true},
-		"pending tool":    {foreground: currentTheme.foreground, background: currentTheme.toolPendingBackground, paintBackground: true},
-		"successful tool": {foreground: currentTheme.foreground, background: currentTheme.toolSuccessBackground, paintBackground: true},
-		"failed tool":     {foreground: currentTheme.foreground, background: currentTheme.toolErrorBackground, paintBackground: true},
+		"pending tool":    {foreground: currentTheme.text, background: currentTheme.toolPendingBackground, paintBackground: true},
+		"successful tool": {foreground: currentTheme.text, background: currentTheme.toolSuccessBackground, paintBackground: true},
+		"failed tool":     {foreground: currentTheme.text, background: currentTheme.toolErrorBackground, paintBackground: true},
 		"context":         {foreground: currentTheme.muted},
-		"error":           {foreground: currentTheme.error},
+		"error":           {foreground: currentTheme.failure},
 	}
 	for _, line := range lines {
 		style, ok := want[line.text]
@@ -61,7 +61,6 @@ func TestUserMessagesRenderInlineMarkdown(t *testing.T) {
 	for _, want := range []string{
 		ansiBold + "bold" + ansiNormalIntensity,
 		ansiItalic + "italic" + ansiNotItalic,
-		ansiForeground(currentTheme.markdownCode) + "code" + ansiForeground(currentTheme.yellow),
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered line %q omits %q", rendered, want)
@@ -112,12 +111,12 @@ func TestAssistantFencedCodeUsesCodePresentation(t *testing.T) {
 	}
 
 	code := lines[1]
-	if code.prefixText != "" || code.style.foreground != currentTheme.markdownCode || len(code.spans) != 1 || code.spans[0].Style != (text.Style{}) {
+	if code.prefixText != "" || code.style.foreground != currentTheme.strong || len(code.spans) != 1 || code.spans[0].Style != (text.Style{}) {
 		t.Fatalf("code style = %+v", code)
 	}
 
 	rendered := encodeLine(code, 80)
-	want := ansiColors(currentTheme.markdownCode, terminalColor{}, false) + " **literal**"
+	want := ansiColors(currentTheme.strong, terminalColor{}, false) + " **literal**"
 	if !strings.Contains(rendered, want) {
 		t.Fatalf("rendered code = %q, want %q", rendered, want)
 	}
@@ -140,7 +139,7 @@ func TestAssistantBlockQuoteUsesMutedGutter(t *testing.T) {
 	}
 
 	rendered := encodeLine(lines[0], 20)
-	want := ansiForeground(currentTheme.muted) + "│ " + ansiForeground(currentTheme.foreground) + "quote"
+	want := ansiForeground(currentTheme.muted) + "│ " + ansiForeground(currentTheme.text) + "quote"
 	if !strings.Contains(rendered, want) {
 		t.Fatalf("rendered quote = %q, want %q", rendered, want)
 	}
@@ -183,7 +182,7 @@ func TestAssistantReasoningAndToolDetailsRenderInlineMarkdown(t *testing.T) {
 	if !strings.Contains(assistant, ansiItalic+"care"+ansiNotItalic) {
 		t.Fatalf("assistant italic = %q", assistant)
 	}
-	code := ansiForeground(currentTheme.markdownCode) + ansiBold + "code" + ansiForeground(currentTheme.foreground) + ansiNormalIntensity
+	code := ansiForeground(currentTheme.strong) + ansiBold + "code" + ansiForeground(currentTheme.text) + ansiNormalIntensity
 	if !strings.Contains(assistant, code) {
 		t.Fatalf("assistant code = %q", assistant)
 	}
@@ -201,11 +200,11 @@ func TestAssistantReasoningAndToolDetailsRenderInlineMarkdown(t *testing.T) {
 		t.Fatalf("tool lines = %+v", lines)
 	}
 	renderedHeading := encodeLine(*heading, 80)
-	if !strings.Contains(renderedHeading, ansiForeground(currentTheme.accent)+ansiBold+"launch_subagents") || !strings.Contains(renderedHeading, ansiForeground(currentTheme.foreground)+ansiNormalIntensity+" (3)") {
+	if !strings.Contains(renderedHeading, ansiForeground(currentTheme.strong)+ansiBold+"launch_subagents") || !strings.Contains(renderedHeading, ansiForeground(currentTheme.text)+ansiNormalIntensity+" (3)") {
 		t.Fatalf("tool heading = %q", renderedHeading)
 	}
 	renderedDetail := encodeLine(*detail, 80)
-	if strings.Contains(detail.text, "`") || !strings.Contains(renderedDetail, ansiForeground(currentTheme.markdownCode)+"./terminal/api.go"+ansiForeground(currentTheme.foreground)) {
+	if strings.Contains(detail.text, "`") || !strings.Contains(renderedDetail, ansiForeground(currentTheme.strong)+"./terminal/api.go"+ansiForeground(currentTheme.text)) {
 		t.Fatalf("tool detail = %q", renderedDetail)
 	}
 }
@@ -334,11 +333,11 @@ func TestToolDiffLinesUseAddedRemovedAndContextColors(t *testing.T) {
 	}}, 80)
 
 	want := map[string]terminalColor{
-		" 1 before":             currentTheme.diffContext,
-		"-2 old":                currentTheme.diffRemoved,
-		"+2 new":                currentTheme.diffAdded,
-		" 3 after":              currentTheme.diffContext,
-		"   … (diff truncated)": currentTheme.diffContext,
+		" 1 before":             currentTheme.muted,
+		"-2 old":                currentTheme.removed,
+		"+2 new":                currentTheme.added,
+		" 3 after":              currentTheme.muted,
+		"   … (diff truncated)": currentTheme.muted,
 	}
 	for _, line := range lines {
 		color, exists := want[line.text]

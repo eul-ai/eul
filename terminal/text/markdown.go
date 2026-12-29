@@ -386,7 +386,7 @@ func wrapMarkdownBlock(block markdownBlock, width int) []Line {
 	case markdownBlockHeading:
 		style := Style{Bold: true}
 		if block.headingLevel <= 2 {
-			style.Foreground = ForegroundAccent
+			style.Foreground = ForegroundStrong
 		}
 		return WrapSpans(parseInline(block.lines[0], style), width)
 	case markdownBlockThematicBreak:
