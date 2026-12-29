@@ -34,7 +34,7 @@ func TestRendererOnlyWritesChangedRows(t *testing.T) {
 		terminal.render()
 	})
 	for row := 1; row <= 8; row++ {
-		if paintsRow(update, row) != (row == 8) {
+		if paintsRow(update, row) != (row == terminal.frame().layout.messageRow) {
 			t.Fatalf("spinner update painted the wrong rows: %q", update)
 		}
 	}

@@ -17,7 +17,7 @@ func TestScreenShowsConversationInputAndStatus(t *testing.T) {
 	})
 	terminal.submit("hello")
 	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "answer"})
-	terminal.requireOrder("hello", "answer", "gpt-5.6-sol", string(agent.ThinkingXHigh), "fast", "responding", "31%")
+	terminal.requireOrder("hello", "answer", "responding", "gpt-5.6-sol", string(agent.ThinkingXHigh), "fast", "31%")
 
 	drawn := terminal.drawn(func() {
 		terminal.controller.forceRedraw = true

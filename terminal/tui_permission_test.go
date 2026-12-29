@@ -30,7 +30,7 @@ func TestPermissionsAreAnsweredInOrder(t *testing.T) {
 	if want := []session.PermissionDecision{session.PermissionAllowOnce, session.PermissionDenyOnce}; !slices.Equal(terminal.session.decisions, want) {
 		t.Fatalf("decisions = %v, want %v", terminal.session.decisions, want)
 	}
-	terminal.requireStatus("thinking")
+	terminal.requireActivity("thinking")
 }
 
 func TestPermissionKeysDecide(t *testing.T) {
@@ -77,7 +77,7 @@ func TestCancelingTurnDropsPermissions(t *testing.T) {
 	if !terminal.session.interrupted || len(terminal.session.decisions) != 0 {
 		t.Fatalf("interrupted=%t decisions=%v", terminal.session.interrupted, terminal.session.decisions)
 	}
-	terminal.requireStatus("canceling")
+	terminal.requireActivity("canceling")
 }
 
 func TestPermissionWhileIdleKeepsActivity(t *testing.T) {

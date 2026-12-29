@@ -24,7 +24,7 @@ func TestTurnShowsEventsInOrder(t *testing.T) {
 		t.Fatalf("sent = %+v", terminal.session.sent)
 	}
 	terminal.requireInput("")
-	terminal.requireStatus("thinking")
+	terminal.requireActivity("thinking")
 
 	terminal.events(
 		agent.Event{Kind: agent.EventAssistantText, Text: "answer"},
@@ -79,7 +79,7 @@ func TestOperationsShowTheirActivity(t *testing.T) {
 		t.Run(test.input, func(t *testing.T) {
 			terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{{Name: "review"}}}})
 			terminal.submit(test.input)
-			terminal.requireStatus(test.activity)
+			terminal.requireActivity(test.activity)
 			if sent := contentTexts(terminal.session.sent); !slices.Equal(sent, test.sent) {
 				t.Fatalf("sent = %q", sent)
 			}
@@ -179,12 +179,12 @@ func TestCommandsWhileRunning(t *testing.T) {
 	if level := terminal.session.Settings().ThinkingLevel; level != agent.ThinkingHigh {
 		t.Fatalf("thinking level = %q", level)
 	}
-	terminal.requireStatus("thinking")
+	terminal.requireActivity("thinking")
 
 	terminal.submit("/new")
 	terminal.requireInput("/new")
 	terminal.requireMessage("")
-	terminal.requireStatus("thinking")
+	terminal.requireActivity("thinking")
 	if len(terminal.session.sent) != 1 || len(terminal.session.queue) != 0 || terminal.session.saves != 0 {
 		t.Fatalf("sent=%+v queue=%+v saves=%d", terminal.session.sent, terminal.session.queue, terminal.session.saves)
 	}
@@ -263,7 +263,7 @@ func TestInterruptKeysCancelTurnOnce(t *testing.T) {
 			agent.Event{Kind: agent.EventContextUsage, Usage: agent.Usage{TotalTokens: 450}},
 			agent.Event{Kind: agent.EventToolExecute, Call: agent.ToolCall{ID: "call-1", Name: "write"}},
 		)
-		terminal.requireStatus("write")
+		terminal.requireActivity("write")
 
 		terminal.session.calls = make(chan string, 2)
 		terminal.press(code, code)
@@ -271,7 +271,7 @@ func TestInterruptKeysCancelTurnOnce(t *testing.T) {
 			t.Fatalf("interrupts=%d interrupted=%t", len(terminal.session.calls), terminal.session.interrupted)
 		}
 		terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "late text"})
-		terminal.requireStatus("canceling")
+		terminal.requireActivity("canceling")
 
 		terminal.receive(terminal.session.settle(context.Canceled))
 		terminal.requireReady()
@@ -309,7 +309,7 @@ func TestQueuedPromptsReturnToEditor(t *testing.T) {
 		terminal := queue(t)
 		terminal.press(keys.Escape)
 		requireRestored(t, terminal)
-		terminal.requireStatus("canceling")
+		terminal.requireActivity("canceling")
 	})
 	t.Run("when the turn fails", func(t *testing.T) {
 		terminal := queue(t)

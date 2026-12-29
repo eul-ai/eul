@@ -19,38 +19,45 @@ func renderStatus(model *tuiModel) styledLine {
 	if settings.FastMode {
 		name += detailSeparator + "fast"
 	}
-	active := activitySpans(model)
 	context := "context " + contextText(model.contextTokens, model.contextWindow)
 	usageLong, usageShort := providerUsageText(model.providerUsage, time.Now())
 
 	line := styledLine{column: contentColumn(model.width, ""), style: lineStyle{foreground: currentTheme.muted}}
 	available := contentWidth(model.width, line.column)
-	for _, left := range [][]text.Span{joinDetails([]text.Span{{Text: name}}, active), active} {
+	for _, left := range []string{name, ""} {
 		for _, usage := range []string{usageLong, usageShort} {
 			right := context
 			if usage != "" {
 				right += " · " + usage
 			}
-			if spansWidth(left)+len(detailSeparator)+text.Width(right) <= available {
-				line.spans, line.details = left, []text.Span{{Text: right}}
+			if text.Width(left)+len(detailSeparator)+text.Width(right) <= available {
+				line.text, line.details = left, []text.Span{{Text: right}}
 				return line
 			}
 		}
 	}
-	line.spans, line.details = active, []text.Span{{Text: context}}
+	line.details = []text.Span{{Text: context}}
 	return line
 }
 
-// renderMessage shows what needs attention above the input.
+// renderMessage shows what eul is doing and what needs attention above the input.
 func renderMessage(model *tuiModel) styledLine {
-	line := styledLine{column: contentColumn(model.width, ""), style: lineStyle{foreground: currentTheme.muted}}
+	line := styledLine{column: contentColumn(model.width, ""), spans: activitySpans(model)}
+	var message text.Span
 	switch {
 	case model.activity.kind == activityError:
-		line.text = model.activity.detail
-		line.style.foreground = currentTheme.failure
+		message = text.Span{Text: model.activity.detail, Style: text.Style{Foreground: text.ForegroundFailure}}
 	case model.conversation.top < model.conversation.bottom():
-		line.text = "↓ more (alt+↓)"
+		message = mutedSpan("↓ more (alt+↓)")
+	default:
+		return line
 	}
+
+	if len(line.spans) > 0 {
+		line.spans = append(line.spans, text.Span{Text: " ── ", Style: text.Style{Foreground: text.ForegroundYou}})
+	}
+	message.Text = text.Truncate(message.Text, contentWidth(model.width, line.column)-spansWidth(line.spans), true)
+	line.spans = append(line.spans, message)
 	return line
 }
 

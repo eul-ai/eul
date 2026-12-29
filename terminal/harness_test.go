@@ -290,7 +290,20 @@ func (terminal *testTerminal) pickerRows() []string {
 	return terminal.labeledRowsAt(terminal.frame().layout.pickerRow, terminal.frame().layout.pickerHeight)
 }
 
-// requireReady checks that the status shows no activity.
+// messageRow is the text on the line above the input.
+func (terminal *testTerminal) messageRow() string {
+	return strings.Trim(terminal.rowsAt(terminal.frame().layout.messageRow, 1)[0], " ─")
+}
+
+func (terminal *testTerminal) requireActivity(want string) {
+	terminal.t.Helper()
+	active := text.Plain(activitySpans(terminal.controller.model))
+	if !strings.Contains(active, want) || !strings.HasPrefix(terminal.messageRow(), active) {
+		terminal.t.Fatalf("activity = %q, row = %q, want %q", active, terminal.messageRow(), want)
+	}
+}
+
+// requireReady checks that there is no activity.
 func (terminal *testTerminal) requireReady() {
 	terminal.t.Helper()
 	if active := activitySpans(terminal.controller.model); len(active) > 0 {
@@ -298,10 +311,11 @@ func (terminal *testTerminal) requireReady() {
 	}
 }
 
-// requireMessage checks the row above the input.
+// requireMessage checks the text above the input that is not activity.
 func (terminal *testTerminal) requireMessage(want string) {
 	terminal.t.Helper()
-	message := strings.Trim(terminal.rowsAt(terminal.frame().layout.messageRow, 1)[0], " ─")
+	active := text.Plain(activitySpans(terminal.controller.model))
+	message := strings.Trim(strings.TrimPrefix(terminal.messageRow(), active), " ─")
 	if !strings.Contains(message, want) || message == "" {
 		terminal.t.Fatalf("message = %q, want %q", message, want)
 	}

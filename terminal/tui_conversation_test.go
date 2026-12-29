@@ -36,7 +36,7 @@ func TestQueuedPromptFollowsConversationUntilDelivered(t *testing.T) {
 	}
 
 	terminal.receive(terminal.session.takePrompt())
-	terminal.requireStatus("thinking")
+	terminal.requireActivity("thinking")
 	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "adjusted"})
 	terminal.requireOrder("work", "answer continues", "describe "+imageAttachmentLabel, "adjusted")
 	if strings.Contains(terminal.screen(), "queued") {
@@ -75,7 +75,7 @@ func TestStreamingToolsUpdateTheirOwnBlock(t *testing.T) {
 		agent.Event{Kind: agent.EventToolStart, Call: first, Presentation: agent.ToolPresentation{Lines: []string{"partial"}}},
 		agent.Event{Kind: agent.EventToolStart, Call: second, Presentation: agent.ToolPresentation{Lines: []string{"running"}}},
 	)
-	terminal.requireStatus("launch")
+	terminal.requireActivity("launch")
 	terminal.events(
 		agent.Event{Kind: agent.EventToolUpdate, Call: first, Presentation: agent.ToolPresentation{
 			Arguments: "first\n" + strings.Repeat("x", 1_000),
@@ -85,27 +85,27 @@ func TestStreamingToolsUpdateTheirOwnBlock(t *testing.T) {
 		agent.Event{Kind: agent.EventToolEnd, Call: second, Presentation: agent.ToolPresentation{Lines: []string{"complete"}}, Result: agent.ToolResult{Tool: "launch_subagents"}},
 	)
 	terminal.requireOrder("write", "first", "xxx", "safe�[31m", "new�[32m", "launch", "complete")
-	terminal.requireStatus("write")
+	terminal.requireActivity("write")
 
 	terminal.events(agent.Event{Kind: agent.EventToolEnd, Call: first, Result: agent.ToolResult{Tool: "write", IsError: true, Output: "failed"}})
-	terminal.requireStatus("thinking")
+	terminal.requireActivity("thinking")
 }
 
 func TestActivityFollowsEvents(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, nil)
 	terminal.startTurn()
 	for _, test := range []struct {
-		event  agent.Event
-		status string
+		event    agent.Event
+		activity string
 	}{
-		{event: agent.Event{Kind: agent.EventGenerationRetry, Attempt: 2}, status: "retrying"},
-		{event: agent.Event{Kind: agent.EventAssistantReasoning, Text: "hmm"}, status: "thinking"},
-		{event: agent.Event{Kind: agent.EventAssistantText, Text: "answer"}, status: "responding"},
-		{event: agent.Event{Kind: agent.EventCompactionStart}, status: "compacting"},
-		{event: agent.Event{Kind: agent.EventCompactionEnd}, status: "thinking"},
+		{event: agent.Event{Kind: agent.EventGenerationRetry, Attempt: 2}, activity: "retrying"},
+		{event: agent.Event{Kind: agent.EventAssistantReasoning, Text: "hmm"}, activity: "thinking"},
+		{event: agent.Event{Kind: agent.EventAssistantText, Text: "answer"}, activity: "responding"},
+		{event: agent.Event{Kind: agent.EventCompactionStart}, activity: "compacting"},
+		{event: agent.Event{Kind: agent.EventCompactionEnd}, activity: "thinking"},
 	} {
 		terminal.events(test.event)
-		terminal.requireStatus(test.status)
+		terminal.requireActivity(test.activity)
 	}
 }
 

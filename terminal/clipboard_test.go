@@ -65,7 +65,7 @@ func TestClipboardImageKeepsItsPlaceWhileLoading(t *testing.T) {
 	close(release)
 	terminal.awaitImage()
 	terminal.requireInputRows("before " + imageAttachmentLabel + " after")
-	terminal.requireStatus("thinking")
+	terminal.requireActivity("thinking")
 	terminal.press(keys.Enter)
 	want := agent.Content{textPart("before "), imagePart("png"), textPart(" after")}
 	if queue := terminal.session.queue; len(queue) != 1 || !equalContent(queue[0], want) {

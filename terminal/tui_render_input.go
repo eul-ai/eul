@@ -115,7 +115,7 @@ func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
 func inputRule(message styledLine, width int) screenRow {
 	row := message.fit(width)
 	start := 0
-	if message.text != "" {
+	if row.content.end > row.content.start {
 		start = min(width, row.content.end+1)
 	}
 
