@@ -367,14 +367,13 @@ func TestSubagentStatusIsSanitized(t *testing.T) {
 }
 
 func TestProviderUsageIsShown(t *testing.T) {
-	monthlyUsage, limitRemaining := 12.34, 87.66
+	limitRemaining := 87.66
 	terminal := newTestTerminal(t, 120, 24, nil)
-	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{MonthlyUsageUSD: &monthlyUsage, LimitRemainingUSD: &limitRemaining}})
-	terminal.requireStatus("$12.34")
+	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{LimitRemainingUSD: &limitRemaining}})
 	terminal.requireStatus("$87.66")
 
 	terminal.useAccount(providerUsageMessage{err: errors.New("usage failed")})
-	terminal.requireStatus("$12.34")
+	terminal.requireStatus("$87.66")
 }
 
 func TestUsageRefreshesWhileRunning(t *testing.T) {

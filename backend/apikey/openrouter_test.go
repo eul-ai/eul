@@ -159,8 +159,8 @@ func TestOpenRouterLoadsUsage(t *testing.T) {
 		body          string
 		wantRemaining *float64
 	}{
-		{name: "limited key", body: `{"data":{"usage_monthly":12.34,"limit_remaining":87.66}}`, wantRemaining: &limitedRemaining},
-		{name: "unlimited key", body: `{"data":{"usage_monthly":12.34,"limit_remaining":null}}`},
+		{name: "limited key", body: `{"data":{"limit_remaining":87.66}}`, wantRemaining: &limitedRemaining},
+		{name: "unlimited key", body: `{"data":{"limit_remaining":null}}`},
 	}
 
 	for _, test := range tests {
@@ -175,9 +175,6 @@ func TestOpenRouterLoadsUsage(t *testing.T) {
 			usage, err := account{config: openRouter, apiKey: "secret", client: server}.usage(context.Background())
 			if err != nil {
 				t.Fatal(err)
-			}
-			if usage.MonthlyUsageUSD == nil || *usage.MonthlyUsageUSD != 12.34 {
-				t.Fatalf("monthly usage = %v", usage.MonthlyUsageUSD)
 			}
 			switch {
 			case test.wantRemaining == nil && usage.LimitRemainingUSD != nil:

@@ -113,11 +113,6 @@ func providerUsageText(usage backend.AccountUsage, now time.Time) (string, strin
 		long = append(long, amount)
 		short = append(short, amount)
 	}
-	if usage.MonthlyUsageUSD != nil {
-		amount := formatUSD(*usage.MonthlyUsageUSD) + "/mo"
-		long = append(long, amount)
-		short = append(short, amount)
-	}
 	if usage.LimitRemainingUSD != nil {
 		amount := formatUSD(*usage.LimitRemainingUSD) + " left"
 		long = append(long, amount)

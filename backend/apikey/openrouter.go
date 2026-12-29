@@ -71,15 +71,11 @@ func (model openRouterModel) thinkingLevels() agent.ThinkingLevelMap {
 func loadOpenRouterUsage(ctx context.Context, account account) (backend.AccountUsage, error) {
 	var result struct {
 		Data struct {
-			MonthlyUsage   float64  `json:"usage_monthly"`
 			LimitRemaining *float64 `json:"limit_remaining"`
 		} `json:"data"`
 	}
 	if err := httpclient.GetJSON(ctx, account.client, account.config.baseURL+"/key", account.authorize, &result); err != nil {
 		return backend.AccountUsage{}, err
 	}
-	return backend.AccountUsage{
-		MonthlyUsageUSD:   &result.Data.MonthlyUsage,
-		LimitRemainingUSD: result.Data.LimitRemaining,
-	}, nil
+	return backend.AccountUsage{LimitRemainingUSD: result.Data.LimitRemaining}, nil
 }

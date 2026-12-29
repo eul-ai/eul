@@ -102,8 +102,8 @@ func TestNarrowStatusKeepsContextAndUsage(t *testing.T) {
 		settings: session.Settings{Models: backend.Models{Main: "very-long-model"}, ThinkingLevel: agent.ThinkingMax},
 		info:     session.Info{ContextTokens: 50, Model: backend.ModelMetadata{ContextWindow: 100}},
 	})
-	spent := 12.34
-	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{MonthlyUsageUSD: &spent}})
+	remaining := 12.34
+	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{LimitRemainingUSD: &remaining}})
 	for _, want := range []string{"50%", "very-long-model", string(agent.ThinkingMax), "$12.34"} {
 		terminal.requireStatus(want)
 	}

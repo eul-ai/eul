@@ -83,7 +83,6 @@ func TestSessionsSharingRuntimeMeterOnlyTheirOwnCost(t *testing.T) {
 
 func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 	usageCalls := 0
-	monthlyUsage := 12.34
 	limitRemaining := 87.66
 	backendRuntime := &backend.Runtime{
 		Provider: emptyProvider(),
@@ -96,7 +95,6 @@ func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 			usageCalls++
 			return backend.AccountUsage{
 				Windows:           []backend.UsageWindow{{UsedPercent: 25}},
-				MonthlyUsageUSD:   &monthlyUsage,
 				LimitRemainingUSD: &limitRemaining,
 			}, nil
 		},
@@ -116,7 +114,7 @@ func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usageCalls != 1 || len(usage.Windows) != 1 || usage.MonthlyUsageUSD == nil || *usage.MonthlyUsageUSD != monthlyUsage || usage.LimitRemainingUSD == nil || *usage.LimitRemainingUSD != limitRemaining || usage.SessionUsageUSD != nil {
+	if usageCalls != 1 || len(usage.Windows) != 1 || usage.LimitRemainingUSD == nil || *usage.LimitRemainingUSD != limitRemaining || usage.SessionUsageUSD != nil {
 		t.Fatalf("usage calls=%d result=%+v", usageCalls, usage)
 	}
 	if wired.Settings().WorkingDirectory != cwd {

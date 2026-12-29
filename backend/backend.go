@@ -53,7 +53,6 @@ type DeviceCode struct {
 type AccountUsage struct {
 	Windows           []UsageWindow
 	SessionUsageUSD   *float64
-	MonthlyUsageUSD   *float64
 	LimitRemainingUSD *float64
 }
 
