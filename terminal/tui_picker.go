@@ -1,6 +1,11 @@
 package terminal
 
-const pickerMaxVisible = 5
+import "github.com/eul-ai/eul/terminal/text"
+
+const (
+	pickerMaxVisible = 5
+	pickerMarker     = "›"
+)
 
 // picker is a list to choose from, shown below the input.
 type picker interface {
@@ -38,22 +43,31 @@ func (list pickerList[T]) window(maximum int) ([]T, int) {
 	return list.items[start:end], list.selected - start
 }
 
-func renderPickerRows[T any](list pickerList[T], height int, row func(item T, index int) styledLine) []styledLine {
+// renderPickerRows marks the selected row. It tells row the style for the name
+// of the item.
+func renderPickerRows[T any](list pickerList[T], width, height int, row func(item T, index int, style text.Style) styledLine) []styledLine {
 	visible, selected := list.window(height)
+	marker := text.Span{Text: pickerMarker, Style: text.Style{Foreground: text.ForegroundYou}}
+	column := contentColumn(width, marker.Text)
 	lines := make([]styledLine, len(visible))
 	for index, item := range visible {
-		line := row(item, index)
-		line.prefixText = "  "
+		style := text.Style{Foreground: text.ForegroundMuted}
 		if index == selected {
-			line.prefixText = "> "
-			line.prefixForeground = &currentTheme.you
-			line.style = lineStyle{
-				foreground:      currentTheme.text,
-				background:      currentTheme.selectedBackground,
-				paintBackground: true,
-			}
+			style = text.Style{Bold: true, Foreground: text.ForegroundStrong}
 		}
-		lines[index] = line
+		lines[index] = row(item, index, style)
+		lines[index].column = column
+		if index == selected {
+			lines[index].label = marker
+		}
 	}
 	return lines
+}
+
+func emptyPickerRow(width int, message string) []styledLine {
+	return []styledLine{{
+		column: contentColumn(width, pickerMarker),
+		text:   message,
+		style:  lineStyle{foreground: currentTheme.muted},
+	}}
 }

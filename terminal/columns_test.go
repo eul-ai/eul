@@ -1,0 +1,56 @@
+package terminal
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/eul-ai/eul/terminal/keys"
+	"github.com/eul-ai/eul/terminal/text"
+)
+
+func TestContentStartsAtTheLeft(t *testing.T) {
+	for _, test := range []struct {
+		width   int
+		label   string
+		column  int
+		content int
+	}{
+		{width: 112, column: 1, content: 110},
+		{width: 112, label: "bash", column: 6, content: 105},
+		{width: 5, label: "bash", column: 4, content: 1},
+		{width: 1, label: "bash", column: 0, content: 1},
+	} {
+		column := contentColumn(test.width, test.label)
+		if content := contentWidth(test.width, column); column != test.column || content != test.content {
+			t.Errorf("width %d label %q: column = %d, content = %d", test.width, test.label, column, content)
+		}
+	}
+}
+
+func TestLineFillsScreenAroundItsContent(t *testing.T) {
+	for _, width := range []int{1, 2, 5, 12, 20, 60, 112} {
+		for _, content := range []string{"", "short", strings.Repeat("too long ", 20)} {
+			for _, behind := range []bool{false, true} {
+				line := styledLine{
+					label:         text.Span{Text: "a label that is too long"},
+					column:        contentColumn(width, "bash"),
+					text:          content,
+					details:       []text.Span{{Text: "3.4s"}},
+					detailsBehind: behind,
+				}
+				if row := line.fit(width); text.Width(row.text) != width {
+					t.Errorf("row at width %d is %d wide: %q", width, text.Width(row.text), row.text)
+				}
+			}
+		}
+	}
+}
+
+func TestInputErrorDoesNotHideRunningTurn(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 12, &fakeSession{thinkingErr: errors.New("update failed")})
+	terminal.startTurn()
+	terminal.press(keys.ShiftTab)
+	terminal.requireMessage("update failed")
+	terminal.requireStatus("thinking")
+}

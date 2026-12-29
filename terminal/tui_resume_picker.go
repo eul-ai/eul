@@ -5,6 +5,7 @@ import (
 
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/keys"
+	"github.com/eul-ai/eul/terminal/text"
 )
 
 // resumePicker lists the saved sessions.
@@ -43,18 +44,25 @@ func (p *resumePicker) height() int {
 	return max(1, min(pickerMaxVisible, len(p.items)))
 }
 
-func (p *resumePicker) render(_, height int) []styledLine {
-	style := lineStyle{foreground: currentTheme.muted}
+func (p *resumePicker) render(width, height int) []styledLine {
 	if len(p.items) == 0 {
-		return []styledLine{{text: "  no saved sessions", style: style}}
+		return emptyPickerRow(width, "no saved sessions")
 	}
 
-	return renderPickerRows(p.pickerList, height, func(summary session.Summary, _ int) styledLine {
-		detail := summary.ID + " · " + summary.UpdatedAt.Local().Format("Jan 2 15:04")
+	available := contentWidth(width, contentColumn(width, pickerMarker))
+	return renderPickerRows(p.pickerList, width, height, func(summary session.Summary, _ int, style text.Style) styledLine {
+		name := resumeSummaryLabel(summary)
+		detail := summary.UpdatedAt.Local().Format("Jan 2 15:04")
 		if summary.Active {
 			detail += " · interrupted"
 		}
-		return styledLine{text: resumeSummaryLabel(summary), rightText: detail, style: style}
+		if withID := summary.ID + " · " + detail; text.Width(name)+len(detailSeparator)+text.Width(withID) <= available {
+			detail = withID
+		}
+		return styledLine{
+			spans:   []text.Span{{Text: text.Truncate(name, available-len(detailSeparator)-text.Width(detail), true), Style: style}},
+			details: []text.Span{{Text: detail}},
+		}
 	})
 }
 

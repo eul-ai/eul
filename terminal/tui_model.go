@@ -59,7 +59,6 @@ type tuiModel struct {
 	spinner     int
 
 	model          string
-	sessionID      string
 	thinkingLevels []agent.ThinkingLevel
 	contextWindow  int64
 	contextTokens  int64
@@ -86,7 +85,6 @@ func newTUIModel(width, height int, session Session, files fileSearcher) *tuiMod
 		commandPicker:  commandPicker{completions: commandCompletions(commands, info.Skills)},
 		filePicker:     filePicker{searcher: files},
 		model:          clip.SingleLine(settings.Models.Main, 120),
-		sessionID:      clip.SingleLine(info.ID, 120),
 		thinkingLevels: thinkingLevels,
 		contextWindow:  info.Model.ContextWindow,
 		contextTokens:  info.ContextTokens,
@@ -220,18 +218,14 @@ func (m *tuiModel) beginTurn(kind activityKind) {
 
 // finishTurn follows the session, which may already run a turn sent after
 // the one that settled.
-func (m *tuiModel) finishTurn(runErr error) {
+func (m *tuiModel) finishTurn() {
 	m.running = m.session.Running()
 	m.interrupted = false
 	m.commandPicker.refreshAvailability(&m.editor, m.running)
 	m.syncConversation()
 
-	switch {
-	case m.running:
+	m.activity = activity{kind: activityReady}
+	if m.running {
 		m.activity = activity{kind: activityThinking}
-	case runErr != nil:
-		m.activity = activity{kind: activityError, detail: clip.SingleLine(runErr.Error(), 500)}
-	default:
-		m.activity = activity{kind: activityReady}
 	}
 }

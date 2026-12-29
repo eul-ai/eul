@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/keys"
 	"github.com/eul-ai/eul/terminal/text"
@@ -112,7 +113,7 @@ func TestRendererLimitsHistoryAfterWidthResize(t *testing.T) {
 	if rows := terminal.conversationRows(); !slices.Equal(rows, full) {
 		t.Fatalf("resized viewport = %q, want %q", rows, full)
 	}
-	first, last := view.rows[1].screen.text, view.rows[len(view.rows)-2].screen.text
+	first, last := view.rows[1].screen.text, view.rows[len(view.rows)-1].screen.text
 	if strings.Contains(first, "history 000") || !strings.Contains(last, "history 299") {
 		t.Fatalf("resized conversation cached the wrong history: %q to %q", first, last)
 	}
@@ -169,6 +170,30 @@ func TestRendererReflowsFullHistoryWhenScrolled(t *testing.T) {
 	if got := terminal.conversationRows(); !slices.Equal(got, rows) {
 		t.Fatalf("viewport moved from %q to %q", rows, got)
 	}
+}
+
+func TestLoadingHistoryKeepsPlaceBetweenToolsAndText(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 8, nil)
+	for index := range 200 {
+		terminal.append(session.EntryAssistant, fmt.Sprintf("answer %03d", index))
+		for range 1 + index%3 {
+			terminal.finishTool("read", agent.ToolPresentation{Arguments: fmt.Sprintf("file-%03d.go", index)}, false)
+		}
+	}
+	terminal.resize(30, 8)
+	for terminal.frame().conversationTop > 1 {
+		terminal.mouse(keys.MouseWheelUp, 0, 0)
+	}
+	top := slices.Clone(terminal.conversationRows())
+	if terminal.conversation().firstBlock == 0 {
+		t.Fatal("history was loaded before it was needed")
+	}
+
+	terminal.mouse(keys.MouseWheelUp, 0, 0)
+	if rows := terminal.conversationRows(); terminal.conversation().firstBlock > 0 || !slices.Equal(rows[1:], top[:len(top)-1]) {
+		t.Fatalf("viewport moved while loading history: %q, want %q shifted by one row", rows, top)
+	}
+	terminal.requireFreshConversation()
 }
 
 func TestScreenHandlesTinyDimensions(t *testing.T) {

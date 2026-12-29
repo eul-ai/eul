@@ -179,7 +179,6 @@ func (c *tuiController) submit() (bool, error) {
 	}
 	if !known {
 		c.model.appendEntry(session.EntryError, "Unknown command "+clip.SingleLine(input, 120))
-		c.model.activity = activity{kind: activityError, detail: "unknown command"}
 		return false, nil
 	}
 

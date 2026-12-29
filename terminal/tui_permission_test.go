@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -9,17 +10,18 @@ import (
 	"github.com/eul-ai/eul/terminal/keys"
 )
 
-const permissionStatus = "waiting for permission"
+const permissionLabel = "allow?"
 
 func TestPermissionsAreAnsweredInOrder(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, nil)
 	terminal.startTurn()
 	terminal.requestNetwork("git push", "ssh host")
-	terminal.requireScreen("$ git push", "(1 of 2)")
+	terminal.requireScreen("git push", "1 of 2")
+	terminal.requireReady()
 
 	terminal.press(keys.Right, keys.Right)
 	terminal.typeText("a")
-	terminal.requireScreen("$ ssh host")
+	terminal.requireScreen("ssh host")
 	if strings.Contains(terminal.screen(), " of 2") {
 		t.Fatalf("screen = %s", terminal.screen())
 	}
@@ -79,16 +81,16 @@ func TestCancelingTurnDropsPermissions(t *testing.T) {
 }
 
 func TestPermissionWhileIdleKeepsActivity(t *testing.T) {
-	terminal := newTestTerminal(t, 80, 24, nil)
-	terminal.submit("/unknown")
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{thinkingErr: errors.New("update failed")})
+	terminal.press(keys.ShiftTab)
 	terminal.requestNetwork("git push")
-	terminal.requireStatus(permissionStatus)
+	terminal.requireScreen(permissionLabel)
 
 	terminal.press(keys.CtrlC)
 	if !slices.Equal(terminal.session.decisions, []session.PermissionDecision{session.PermissionDenyOnce}) {
 		t.Fatalf("decisions = %v", terminal.session.decisions)
 	}
-	terminal.requireStatus("unknown command")
+	terminal.requireMessage("update failed")
 }
 
 func TestPermissionOutlivesTurn(t *testing.T) {
@@ -96,10 +98,10 @@ func TestPermissionOutlivesTurn(t *testing.T) {
 	terminal.startTurn()
 	terminal.requestNetwork("git push")
 	terminal.receive(terminal.session.settle(nil))
-	terminal.requireStatus(permissionStatus)
+	terminal.requireScreen(permissionLabel)
 
 	terminal.typeText("a")
-	terminal.requireStatus("ready")
+	terminal.requireReady()
 }
 
 func TestLongPermissionCommandScrolls(t *testing.T) {
@@ -108,15 +110,16 @@ func TestLongPermissionCommandScrolls(t *testing.T) {
 	for index := range words {
 		words[index] = "word" + string(rune('A'+index/26)) + string(rune('a'+index%26))
 	}
-	terminal.requestNetwork(strings.Join(words, " "))
-	terminal.requireScreen("$ wordAa", "lines 1–")
+	const end = "∎"
+	terminal.requestNetwork(strings.Join(words, " ") + end)
+	terminal.requireScreen("wordAa", "lines 1–")
 
 	terminal.press(keys.Down)
 	terminal.requireScreen("lines 2–")
 	terminal.press(keys.PageDown, keys.PageDown, keys.PageDown, keys.PageDown, keys.PageDown, keys.PageDown)
-	terminal.requireScreen(words[len(words)-1])
+	terminal.requireScreen(end)
 	terminal.press(keys.PageUp, keys.PageUp, keys.PageUp, keys.PageUp, keys.PageUp, keys.PageUp, keys.Up)
-	terminal.requireScreen("$ wordAa", "lines 1–")
+	terminal.requireScreen("wordAa", "lines 1–")
 }
 
 func TestPermissionFitsEveryHeight(t *testing.T) {
@@ -127,10 +130,10 @@ func TestPermissionFitsEveryHeight(t *testing.T) {
 			terminal.requireScreen("[d]eny once", "[a]llow once", "allow for [s]ession")
 		}
 		if height >= 5 {
-			terminal.requireScreen("$ git push origin main")
+			terminal.requireScreen("git push origin main")
 		}
 		if height >= 12 {
-			terminal.requireScreen("bash needs access to the network", "$ git push origin main", "will have network access")
+			terminal.requireScreen("needs network access", "git push origin main", "will have network access")
 		}
 		if rows := len(terminal.frame().rows); rows != height {
 			t.Fatalf("height %d drew %d rows", height, rows)

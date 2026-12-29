@@ -8,32 +8,25 @@ import (
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/terminal/text"
 )
 
-func TestScreenShowsRuledInputAndStatus(t *testing.T) {
+func TestScreenShowsConversationInputAndStatus(t *testing.T) {
 	terminal := newTestTerminal(t, 72, 12, &fakeSession{
 		settings: session.Settings{Models: backend.Models{Main: "gpt-5.6-sol"}, ThinkingLevel: agent.ThinkingXHigh, FastMode: true},
 		info:     session.Info{ContextTokens: 84_320, Model: backend.ModelMetadata{ContextWindow: 272_000}},
 	})
 	terminal.submit("hello")
 	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "answer"})
-	rule := strings.Repeat("─", 72)
-	terminal.requireOrder("hello", "answer", rule, ">", rule, "responding", "gpt-5.6-sol", string(agent.ThinkingXHigh), "31%")
+	terminal.requireOrder("hello", "answer", "gpt-5.6-sol", string(agent.ThinkingXHigh), "fast", "responding", "31%")
 
 	drawn := terminal.drawn(func() {
 		terminal.controller.forceRedraw = true
 		terminal.redraw()
 	})
-	spinner, activity, right := renderStatus(terminal.controller.model, 72)
-	status := ansiForeground(currentTheme.working) + spinner + ansiForeground(currentTheme.muted) + activity + strings.Repeat(" ", 72-text.Width(spinner+activity)-text.Width(right)) + right
-	if !strings.Contains(drawn, status) || strings.Count(drawn, "\x1b[12;") != 1 {
-		t.Fatalf("status metadata is not independently right-aligned with an accented spinner: %q", drawn)
+	if strings.Count(drawn, "\x1b[12;") != 1 {
+		t.Fatalf("screen does not draw its last row once: %q", drawn)
 	}
-	if !strings.Contains(drawn, ansiColors(currentTheme.failure, terminalColor{}, false)) {
-		t.Fatalf("screen does not use the xhigh thinking color: %q", drawn)
-	}
-	if strings.Contains(drawn, ansiColors(currentTheme.text, currentTheme.editorLine, true)) || !strings.Contains(drawn, "\x1b[49m") {
+	if strings.Contains(drawn, "\x1b[48;") {
 		t.Fatalf("screen does not preserve the terminal background: %q", drawn)
 	}
 	if !strings.HasPrefix(drawn, ansiBeginSynchronizedOutput+ansiHideCursor) || !strings.HasSuffix(drawn, ansiEndSynchronizedOutput) {
@@ -84,38 +77,40 @@ func TestUnchangedBlocksAreNotRenderedAgain(t *testing.T) {
 	}
 }
 
-func TestConversationSeparatesBlocks(t *testing.T) {
-	terminal := newTestTerminal(t, 40, 12, nil)
+func TestConversationSeparatesBlocksButNotTools(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 16, nil)
 	terminal.append(session.EntryUser, "user")
 	terminal.append(session.EntryReasoning, "\nsummary\n\n")
+	terminal.finishTool("read", agent.ToolPresentation{Arguments: "a.go"}, false)
+	terminal.finishTool("bash", agent.ToolPresentation{Arguments: "ls", Lines: []string{"a.go"}}, false)
+	terminal.finishTool("read", agent.ToolPresentation{Arguments: "b.go"}, false)
 	terminal.append(session.EntryAssistant, "answer")
 	terminal.render()
-	if rows, want := terminal.rowsAt(1, 7), []string{"", " user", "", " summary", "", " answer", ""}; !slices.Equal(rows, want) {
+	want := []string{"", " user", "", " summary", "", " read a.go", " bash ls", " read b.go", "", " answer", ""}
+	if rows := terminal.rowsAt(1, len(want)); !slices.Equal(rows, want) {
 		t.Fatalf("rows = %q, want %q", rows, want)
-	}
-	if lines := conversationBlockLines(session.Entry{Kind: session.EntryReasoning, Text: "summary"}, 40); !lines[0].style.italic || lines[0].style.paintBackground {
-		t.Fatalf("reasoning style = %+v", lines[0].style)
 	}
 }
 
 func TestStatusIsSanitized(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 8, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "safe\x1b[31m"}, ThinkingLevel: "high\a"}})
-	terminal.requireStatus("safe [31m (high)")
+	terminal.requireStatus("safe [31m  high")
 }
 
-func TestNarrowStatusKeepsActivityAndContext(t *testing.T) {
+func TestNarrowStatusKeepsContextAndUsage(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 20, &fakeSession{
 		settings: session.Settings{Models: backend.Models{Main: "very-long-model"}, ThinkingLevel: agent.ThinkingMax},
 		info:     session.Info{ContextTokens: 50, Model: backend.ModelMetadata{ContextWindow: 100}},
 	})
-	terminal.submit("/compact")
-	for _, want := range []string{"compacting", "very-long-model", string(agent.ThinkingMax), "50%"} {
+	remaining := 12.34
+	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{LimitRemainingUSD: &remaining}})
+	for _, want := range []string{"50%", "very-long-model", string(agent.ThinkingMax), "$12.34"} {
 		terminal.requireStatus(want)
 	}
 
 	terminal.resize(33, 20)
-	terminal.requireStatus("compacting")
 	terminal.requireStatus("50%")
+	terminal.requireStatus("$12.34")
 	if strings.Contains(terminal.status(), "very-long-model") {
 		t.Fatalf("narrow status = %q", terminal.status())
 	}

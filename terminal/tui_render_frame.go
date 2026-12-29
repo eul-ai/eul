@@ -1,11 +1,5 @@
 package terminal
 
-import (
-	"strings"
-
-	"github.com/eul-ai/eul/terminal/text"
-)
-
 type terminalFrame struct {
 	width               int
 	height              int
@@ -41,52 +35,21 @@ func newTerminalFrame(model *tuiModel) terminalFrame {
 func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []screenRow {
 	width := model.width
 	lines := make([]styledLine, model.height)
+	place := func(row int, content ...styledLine) {
+		if row > 0 {
+			copy(lines[row-1:], content)
+		}
+	}
 
 	if layout.jobRow > 0 {
-		for index, line := range renderJobs(model.jobs, layout.jobHeight) {
-			lines[layout.jobRow-1+index] = line
-		}
+		place(layout.jobRow, renderJobs(model.jobs, width, layout.jobHeight)...)
 	}
-
-	rule := strings.Repeat("─", width)
-	ruleStyle := lineStyle{foreground: currentTheme.thinkingColor(model.session.Settings().ThinkingLevel)}
-	if model.permission.active() {
-		ruleStyle.foreground = currentTheme.warning
-	}
-	if layout.topRuleRow > 0 {
-		topRule := styledLine{text: rule, style: ruleStyle}
-		switch {
-		case model.permission.active():
-			topRule.text = model.permission.rule(width)
-		case model.conversation.top < model.conversation.bottom():
-			indicator := text.Truncate(" ↓ more (alt+↓) ", width, false)
-			remaining := width - text.Width(indicator)
-			left := remaining / 2
-			topRule.text = strings.Repeat("─", left) + indicator + strings.Repeat("─", remaining-left)
-		}
-		lines[layout.topRuleRow-1] = topRule
-	}
-	if layout.inputRow > 0 {
-		copy(lines[layout.inputRow-1:], input.lines)
-	}
-	if layout.bottomRuleRow > 0 {
-		lines[layout.bottomRuleRow-1] = styledLine{text: rule, style: ruleStyle}
-	}
+	place(layout.messageRow, renderMessage(model))
+	place(layout.inputRow, input.lines...)
 	if layout.pickerRow > 0 {
-		for index, line := range model.visiblePicker().render(width, layout.pickerHeight) {
-			lines[layout.pickerRow-1+index] = line
-		}
+		place(layout.pickerRow, model.visiblePicker().render(width, layout.pickerHeight)...)
 	}
-	if layout.statusRow > 0 {
-		spinner, activity, right := renderStatus(model, width)
-		lines[layout.statusRow-1] = styledLine{
-			prefixText:       spinner,
-			prefixForeground: &currentTheme.working,
-			text:             activity,
-			rightText:        right,
-			style:            lineStyle{foreground: currentTheme.muted},
-		}
-	}
+	place(layout.statusRow, renderStatus(model))
 
 	rows := make([]screenRow, model.height)
 	conversation := model.conversation.visibleRows()

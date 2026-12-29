@@ -11,10 +11,9 @@ type tuiLayout struct {
 	conversationHeight int
 	jobRow             int
 	jobHeight          int
-	topRuleRow         int
+	messageRow         int
 	inputRow           int
 	inputHeight        int
-	bottomRuleRow      int
 	pickerRow          int
 	pickerHeight       int
 	statusRow          int
@@ -26,6 +25,8 @@ type renderedInput struct {
 	cursorColumn int
 }
 
+// calculateLayout keeps one row above the input for messages, and leaves one
+// blank above the status.
 func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout {
 	if height <= 0 {
 		return tuiLayout{}
@@ -50,20 +51,19 @@ func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout
 	if jobHeight > 0 {
 		jobRow = conversationHeight + 1
 	}
-	topRuleRow := conversationHeight + jobHeight + 1
-	bottomRuleRow := topRuleRow + inputHeight + 1
+	messageRow := conversationHeight + jobHeight + 1
+	inputRow := messageRow + 1
 	pickerRow := 0
 	if pickerHeight > 0 {
-		pickerRow = bottomRuleRow + 1
+		pickerRow = inputRow + inputHeight
 	}
 	return tuiLayout{
 		conversationHeight: conversationHeight,
 		jobRow:             jobRow,
 		jobHeight:          jobHeight,
-		topRuleRow:         topRuleRow,
-		inputRow:           topRuleRow + 1,
+		messageRow:         messageRow,
+		inputRow:           inputRow,
 		inputHeight:        inputHeight,
-		bottomRuleRow:      bottomRuleRow,
 		pickerRow:          pickerRow,
 		pickerHeight:       pickerHeight,
 		statusRow:          height,
@@ -85,8 +85,12 @@ func maximumPickerHeight(height int) int {
 	return max(0, height-5)
 }
 
+// jobHeight includes a blank row below the conversation.
 func (m *tuiModel) jobHeight() int {
-	return min(len(m.jobs), maxJobRows, m.height/3)
+	if len(m.jobs) == 0 {
+		return 0
+	}
+	return min(len(m.jobs)+1, maxJobRows+1, m.height/3)
 }
 
 func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
@@ -112,17 +116,11 @@ func renderInput(editor *editor, width, maximumHeight int) renderedInput {
 		return renderedInput{}
 	}
 
-	const firstPrefix, continuationPrefix = "> ", "  "
-	prefixWidth := min(len(firstPrefix), width-1)
-	wrapped := wrapInput(editor.items, editor.cursor, width-prefixWidth)
-	style := lineStyle{foreground: currentTheme.text}
+	column := contentColumn(width, "")
+	wrapped := wrapInput(editor.items, editor.cursor, contentWidth(width, column))
 	lines := make([]styledLine, len(wrapped.lines))
 	for index, content := range wrapped.lines {
-		prefix := continuationPrefix
-		if index == 0 {
-			prefix = firstPrefix
-		}
-		lines[index] = styledLine{text: text.Truncate(prefix[:prefixWidth]+content, width, false), style: style}
+		lines[index] = styledLine{column: column, text: content}
 	}
 
 	height := min(maximumHeight, len(lines))
@@ -130,7 +128,7 @@ func renderInput(editor *editor, width, maximumHeight int) renderedInput {
 	return renderedInput{
 		lines:        lines[start : start+height],
 		cursorRow:    wrapped.cursorRow - start,
-		cursorColumn: prefixWidth + wrapped.cursorOffset + 1,
+		cursorColumn: column + wrapped.cursorOffset + 1,
 	}
 }
 
