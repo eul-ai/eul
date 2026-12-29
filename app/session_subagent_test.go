@@ -72,9 +72,9 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	childRequests := make([]agent.Request, 0, 2)
-	childrenStarted := make(chan struct{})
-	releaseChildren := make(chan struct{})
+	subagentRequests := make([]agent.Request, 0, 2)
+	subagentsStarted := make(chan struct{})
+	releaseSubagents := make(chan struct{})
 	mainCalls := 0
 	mainProvider := providerFunction(func(_ context.Context, request agent.Request, sink agent.TextSink) (agent.Response, error) {
 		mainCalls++
@@ -111,8 +111,8 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 			if len(request.Inputs) != 1 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].Tool != "read" || !strings.Contains(request.Inputs[0].PlainText(), projectInstructions) {
 				t.Fatalf("independent continuation inputs = %+v", request.Inputs)
 			}
-			<-childrenStarted
-			close(releaseChildren)
+			<-subagentsStarted
+			close(releaseSubagents)
 			return agent.Response{ToolCalls: []agent.ToolCall{{
 				ID:        "wait",
 				Name:      "wait_for_subagent",
@@ -134,24 +134,24 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 			return agent.Response{}, nil
 		}
 	})
-	childProvider := providerFunction(func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
+	subagentProvider := providerFunction(func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
 		mu.Lock()
-		childRequests = append(childRequests, request)
-		if len(childRequests) == cap(childRequests) {
-			close(childrenStarted)
+		subagentRequests = append(subagentRequests, request)
+		if len(subagentRequests) == cap(subagentRequests) {
+			close(subagentsStarted)
 		}
 		mu.Unlock()
 		if len(request.Inputs) != 1 {
-			t.Fatalf("child inputs = %+v", request.Inputs)
+			t.Fatalf("subagent inputs = %+v", request.Inputs)
 		}
-		<-releaseChildren
+		<-releaseSubagents
 		return agent.Response{Text: "finding for " + request.Inputs[0].PlainText()}, nil
 	})
 	backendRuntime := testBackendRuntime(providerFunction(func(ctx context.Context, request agent.Request, sink agent.TextSink) (agent.Response, error) {
 		if request.Model == "model" {
 			return mainProvider(ctx, request, sink)
 		}
-		return childProvider(ctx, request, sink)
+		return subagentProvider(ctx, request, sink)
 	}))
 
 	opened := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{
@@ -173,26 +173,26 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(childRequests) != 2 {
-		t.Fatalf("child requests = %d", len(childRequests))
+	if len(subagentRequests) != 2 {
+		t.Fatalf("subagent requests = %d", len(subagentRequests))
 	}
 	var tasks []string
-	for _, request := range childRequests {
+	for _, request := range subagentRequests {
 		task := request.Inputs[0].PlainText()
 		switch task {
 		case "review alpha":
 			if request.Model != "fast-model" || request.ThinkingLevel != agent.ThinkingMinimal {
-				t.Fatalf("alpha child request = %+v", request)
+				t.Fatalf("alpha subagent request = %+v", request)
 			}
 		case "review beta":
 			if request.Model != "balanced-model" || request.ThinkingLevel != agent.ThinkingMedium {
-				t.Fatalf("beta child request = %+v", request)
+				t.Fatalf("beta subagent request = %+v", request)
 			}
 		default:
-			t.Fatalf("unexpected child request = %+v", request)
+			t.Fatalf("unexpected subagent request = %+v", request)
 		}
 		if !request.FastMode || !strings.Contains(request.Instructions, projectInstructions) || strings.Count(request.Instructions, filepath.ToSlash(cwd)) < 2 {
-			t.Fatalf("child request = %+v", request)
+			t.Fatalf("subagent request = %+v", request)
 		}
 		names := make([]string, len(request.Tools))
 		for index, definition := range request.Tools {
@@ -200,21 +200,21 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 		}
 		wantNames := []string{"bash", "read"}
 		if !slices.Equal(names, wantNames) {
-			t.Fatalf("child tools = %v, want %v", names, wantNames)
+			t.Fatalf("subagent tools = %v, want %v", names, wantNames)
 		}
 		tasks = append(tasks, task)
 	}
 	slices.Sort(tasks)
 	if !slices.Equal(tasks, []string{"review alpha", "review beta"}) {
-		t.Fatalf("child tasks = %v", tasks)
+		t.Fatalf("subagent tasks = %v", tasks)
 	}
 }
 
-func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingChild(t *testing.T) {
+func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingSubagent(t *testing.T) {
 	release := make(chan struct{})
-	childDone := make(chan struct{})
+	subagentDone := make(chan struct{})
 	manager := subagent.NewManager(func(ctx context.Context, _ subagent.Task, _ func(agent.Usage)) (string, error) {
-		defer close(childDone)
+		defer close(subagentDone)
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -275,11 +275,11 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingChild(t *testing.T) 
 		t.Fatal(err)
 	}
 	select {
-	case <-childDone:
-		t.Fatal("steering interruption canceled child")
+	case <-subagentDone:
+		t.Fatal("steering interruption canceled subagent")
 	default:
 	}
 
 	close(release)
-	<-childDone
+	<-subagentDone
 }

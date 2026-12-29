@@ -69,7 +69,7 @@ func newSessionTools(
 	goal *agent.Goal,
 	checkpoint subagent.Checkpoint,
 ) ([]agent.Tool, *subagent.Manager) {
-	runner := childRunner{
+	runner := subagentRunner{
 		provider:         provider,
 		authorizeNetwork: authorizeNetwork,
 		config:           config,

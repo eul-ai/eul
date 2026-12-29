@@ -139,11 +139,11 @@ func TestSubagentWaitIsSynchronizationOnly(t *testing.T) {
 	}
 }
 
-func TestSubagentWaitTimesOutWithoutCancelingChild(t *testing.T) {
+func TestSubagentWaitTimesOutWithoutCancelingSubagent(t *testing.T) {
 	release := make(chan struct{})
-	childDone := make(chan struct{})
+	subagentDone := make(chan struct{})
 	manager := subagent.NewManager(func(ctx context.Context, _ subagent.Task, _ func(agent.Usage)) (string, error) {
-		defer close(childDone)
+		defer close(subagentDone)
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -162,8 +162,8 @@ func TestSubagentWaitTimesOutWithoutCancelingChild(t *testing.T) {
 		t.Fatalf("wait result = %+v, error = %v", result, err)
 	}
 	select {
-	case <-childDone:
-		t.Fatal("timed out wait canceled child")
+	case <-subagentDone:
+		t.Fatal("timed out wait canceled subagent")
 	default:
 	}
 

@@ -67,7 +67,7 @@ func TestStoredAgentSessionRestoresProviderAndTerminalState(t *testing.T) {
 func TestStoredAgentSessionPersistsCompletionWhileParentIsIdle(t *testing.T) {
 	cwd := t.TempDir()
 	release := make(chan struct{})
-	caller := &toolCaller{child: func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
+	caller := &toolCaller{subagent: func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
 		<-release
 		return agent.Response{Text: "result for " + request.Inputs[0].PlainText()}, nil
 	}}
@@ -99,7 +99,7 @@ func TestStoredAgentSessionPersistsCompletionWhileParentIsIdle(t *testing.T) {
 
 func TestStoredAgentSessionPersistsInterruptedSubagentsAsIdleOnRestore(t *testing.T) {
 	cwd := t.TempDir()
-	caller := &toolCaller{child: func(ctx context.Context, _ agent.Request, _ agent.TextSink) (agent.Response, error) {
+	caller := &toolCaller{subagent: func(ctx context.Context, _ agent.Request, _ agent.TextSink) (agent.Response, error) {
 		<-ctx.Done()
 		return agent.Response{}, ctx.Err()
 	}}

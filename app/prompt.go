@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	mainAgentInstructions  = "You are a coding agent. Use the available tools to inspect and modify code. Be concise and report results clearly."
-	childAgentInstructions = "You are a research subagent of a coding agent. Use the available tools to investigate your task, but leave the project and system as you found them; the main agent makes any changes. Your final response is your report. Be concise and report findings clearly."
-	toolInstructions       = "Independent tool calls may run concurrently; separate dependent calls."
+	mainAgentInstructions = "You are a coding agent. Use the available tools to inspect and modify code. Be concise and report results clearly."
+	toolInstructions      = "Independent tool calls may run concurrently; separate dependent calls."
 )
 
 func systemPrompt(agentInstructions string, config resolvedConfig) string {

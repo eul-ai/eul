@@ -133,30 +133,30 @@ func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 }
 
 func TestNewAgentSessionWiresSubagentInstructionsExplicitly(t *testing.T) {
-	childStarted := make(chan struct{})
-	releaseChild := make(chan struct{})
-	caller := &toolCaller{child: func(context.Context, agent.Request, agent.TextSink) (agent.Response, error) {
-		close(childStarted)
-		<-releaseChild
-		return agent.Response{Text: "child result"}, nil
+	subagentStarted := make(chan struct{})
+	releaseSubagent := make(chan struct{})
+	caller := &toolCaller{subagent: func(context.Context, agent.Request, agent.TextSink) (agent.Response, error) {
+		close(subagentStarted)
+		<-releaseSubagent
+		return agent.Response{Text: "subagent result"}, nil
 	}}
 	cwd := t.TempDir()
 	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
 	defer func() {
-		close(releaseChild)
+		close(releaseSubagent)
 		if err := opened.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
 
-	result, err := caller.call(opened, "launch_subagents", `{"tasks":[{"description":"inspect scheduler","prompt":"child prompt"}]}`)
+	result, err := caller.call(opened, "launch_subagents", `{"tasks":[{"description":"inspect scheduler","prompt":"subagent prompt"}]}`)
 	if err != nil || result.IsError {
 		t.Fatalf("launch result = %+v, error = %v", result, err)
 	}
 	select {
-	case <-childStarted:
+	case <-subagentStarted:
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for child request")
+		t.Fatal("timed out waiting for subagent request")
 	}
 	status := opened.waitSubagents(t, func(status subagent.Status) bool { return len(status.Active) == 1 })
 	if err := opened.run("inspect parent"); err != nil {
@@ -180,7 +180,7 @@ func TestNewAgentSessionRejectsUnsupportedFastMode(t *testing.T) {
 }
 
 func TestNewAgentSessionUsesMetadataForEachModelProfile(t *testing.T) {
-	caller := &toolCaller{child: func(context.Context, agent.Request, agent.TextSink) (agent.Response, error) {
+	caller := &toolCaller{subagent: func(context.Context, agent.Request, agent.TextSink) (agent.Response, error) {
 		return agent.Response{Text: "done"}, nil
 	}}
 	backendRuntime := caller.runtime()
@@ -211,7 +211,7 @@ func TestNewAgentSessionUsesMetadataForEachModelProfile(t *testing.T) {
 
 func TestNewAgentSessionSubagentDefaultsFollowMainSettings(t *testing.T) {
 	requests := make(chan agent.Request, 2)
-	caller := &toolCaller{child: func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
+	caller := &toolCaller{subagent: func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
 		requests <- request
 		return agent.Response{Text: "done"}, nil
 	}}

@@ -132,7 +132,7 @@ func TestCancelValidatesIDsAtomically(t *testing.T) {
 	close(release)
 }
 
-func TestCompleteFailedAndCanceledChildrenQueueTerminalNotifications(t *testing.T) {
+func TestCompleteFailedAndCanceledSubagentsQueueTerminalNotifications(t *testing.T) {
 	canceled := make(chan struct{})
 	manager := NewManager(func(ctx context.Context, task Task, _ func(agent.Usage)) (string, error) {
 		switch task.Prompt {
@@ -203,11 +203,11 @@ func TestWaitBlocksUntilCompletionAndDoesNotDrainInbox(t *testing.T) {
 	}
 }
 
-func TestWaitCancellationDoesNotCancelChild(t *testing.T) {
+func TestWaitCancellationDoesNotCancelSubagent(t *testing.T) {
 	release := make(chan struct{})
-	childDone := make(chan struct{})
+	subagentDone := make(chan struct{})
 	manager := NewManager(func(ctx context.Context, _ Task, _ func(agent.Usage)) (string, error) {
-		defer close(childDone)
+		defer close(subagentDone)
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -226,8 +226,8 @@ func TestWaitCancellationDoesNotCancelChild(t *testing.T) {
 		t.Fatalf("wait error = %v", err)
 	}
 	select {
-	case <-childDone:
-		t.Fatal("canceled wait canceled child")
+	case <-subagentDone:
+		t.Fatal("canceled wait canceled subagent")
 	default:
 	}
 
@@ -235,7 +235,7 @@ func TestWaitCancellationDoesNotCancelChild(t *testing.T) {
 	if outcome, err := manager.Wait(context.Background(), nil); err != nil || outcome != WaitCompletion {
 		t.Fatalf("wait outcome = %v, error = %v", outcome, err)
 	}
-	<-childDone
+	<-subagentDone
 }
 
 func TestInboxBoundsDescriptionAndResult(t *testing.T) {

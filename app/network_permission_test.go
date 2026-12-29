@@ -63,7 +63,7 @@ func TestAgentSessionAsksForNetworkApproval(t *testing.T) {
 }
 
 func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
-	caller := &toolCaller{child: networkBashChildProvider("child approved", nil)}
+	caller := &toolCaller{subagent: networkBashSubagentProvider("subagent approved", nil)}
 	cwd := t.TempDir()
 	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
 	defer opened.Close()
@@ -73,7 +73,7 @@ func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
 		t.Fatalf("launch result = %+v, error = %v", result, err)
 	}
 
-	if request := awaitPermission(t, opened.Session); request.Command != "printf child" {
+	if request := awaitPermission(t, opened.Session); request.Command != "printf subagent" {
 		t.Fatalf("request = %+v", request)
 	}
 	if status := opened.waitSubagents(t, func(status subagent.Status) bool { return len(status.Active) == 1 }); len(status.PendingCompletions) != 0 {
@@ -83,14 +83,14 @@ func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
 
 	waitForSubagentCompletions(t, opened, 1)
 	completion := opened.subagents.PendingCompletions[0]
-	if completion.Status != subagent.StateComplete || completion.Result != "child approved" {
+	if completion.Status != subagent.StateComplete || completion.Result != "subagent approved" {
 		t.Fatalf("completion = %+v", completion)
 	}
 }
 
 func TestAgentSessionSharesNetworkSessionApprovalWithSubagents(t *testing.T) {
-	childCompleted := make(chan struct{})
-	caller := &toolCaller{child: networkBashChildProvider("child approved", childCompleted)}
+	subagentCompleted := make(chan struct{})
+	caller := &toolCaller{subagent: networkBashSubagentProvider("subagent approved", subagentCompleted)}
 	cwd := t.TempDir()
 	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
 	defer opened.Close()
@@ -113,7 +113,7 @@ func TestAgentSessionSharesNetworkSessionApprovalWithSubagents(t *testing.T) {
 	}
 
 	select {
-	case <-childCompleted:
+	case <-subagentCompleted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("subagent Bash did not inherit session approval")
 	}
@@ -136,27 +136,27 @@ func TestUnsandboxedSessionRunsNetworkCommandsWithoutAsking(t *testing.T) {
 	}
 }
 
-func networkBashChildProvider(result string, completed chan<- struct{}) providerFunction {
+func networkBashSubagentProvider(result string, completed chan<- struct{}) providerFunction {
 	calls := 0
 	return providerFunction(func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
 		calls++
 		switch calls {
 		case 1:
 			return agent.Response{ToolCalls: []agent.ToolCall{{
-				ID:        "child-bash",
+				ID:        "subagent-bash",
 				Name:      "bash",
-				Arguments: json.RawMessage(`{"command":"printf child","timeout":null,"network":true}`),
+				Arguments: json.RawMessage(`{"command":"printf subagent","timeout":null,"network":true}`),
 			}}}, nil
 		case 2:
 			if len(request.Inputs) != 1 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].Tool != "bash" || request.Inputs[0].IsError {
-				return agent.Response{}, fmt.Errorf("child Bash result = %+v", request.Inputs)
+				return agent.Response{}, fmt.Errorf("subagent Bash result = %+v", request.Inputs)
 			}
 			if completed != nil {
 				close(completed)
 			}
 			return agent.Response{Text: result}, nil
 		default:
-			return agent.Response{}, fmt.Errorf("unexpected child provider call %d", calls)
+			return agent.Response{}, fmt.Errorf("unexpected subagent provider call %d", calls)
 		}
 	})
 }

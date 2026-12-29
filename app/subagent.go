@@ -9,6 +9,8 @@ import (
 	"github.com/eul-ai/eul/tool"
 )
 
+const subagentInstructions = "You are a research subagent of a coding agent. Use the available tools to investigate your task, but leave the project and system as you found them; the main agent makes any changes. Your final response is your report. Be concise and report findings clearly."
+
 func modelForProfile(models backend.Models, profile subagent.Profile) string {
 	switch profile {
 	case subagent.ProfileFast:
@@ -20,7 +22,7 @@ func modelForProfile(models backend.Models, profile subagent.Profile) string {
 	}
 }
 
-type childRunner struct {
+type subagentRunner struct {
 	provider         agent.Provider
 	authorizeNetwork tool.NetworkAuthorizer
 	config           resolvedConfig
@@ -28,19 +30,19 @@ type childRunner struct {
 	settings         *agent.Settings
 }
 
-func (runner childRunner) run(ctx context.Context, task subagent.Task, progress func(agent.Usage)) (string, error) {
+func (runner subagentRunner) run(ctx context.Context, task subagent.Task, progress func(agent.Usage)) (string, error) {
 	tools := buildToolset(runner.config.WorkingDirectory, subagentToolAccess, runner.authorizeNetwork)
 	_, fastMode := runner.settings.Snapshot()
 	model := runner.models[task.ModelProfile]
-	child := agent.New(runner.provider, tools, agent.Options{
+	engine := agent.New(runner.provider, tools, agent.Options{
 		Model:         modelForProfile(runner.config.Models, task.ModelProfile),
 		ContextWindow: model.ContextWindow,
 		Settings:      agent.NewSettings(task.ThinkingLevel, fastMode && model.FastMode),
-		Instructions:  systemPrompt(childAgentInstructions, runner.config),
+		Instructions:  systemPrompt(subagentInstructions, runner.config),
 	})
 
 	var usage agent.Usage
-	result, err := child.Run(ctx, agent.TextContent(task.Prompt), func(event agent.Event) {
+	result, err := engine.Run(ctx, agent.TextContent(task.Prompt), func(event agent.Event) {
 		switch event.Kind {
 		case agent.EventCompactionEnd, agent.EventContextUsage:
 			usage.InputTokens += event.Usage.InputTokens

@@ -172,16 +172,16 @@ func sessionDirectory(t *testing.T, launcher *launcher, id string) string {
 
 // toolCaller is a provider for driving session tools. A main agent prompt of the
 // form "call <tool> <arguments>" calls that tool, and the turn ends after its
-// result. Subagent requests go to child.
+// result. Subagent requests go to the subagent provider.
 type toolCaller struct {
-	child   providerFunction
-	request agent.Request
-	result  agent.Input
+	subagent providerFunction
+	request  agent.Request
+	result   agent.Input
 }
 
 func (caller *toolCaller) generate(ctx context.Context, request agent.Request, sink agent.TextSink) (agent.Response, error) {
-	if strings.Contains(request.Instructions, childAgentInstructions) {
-		return caller.child(ctx, request, sink)
+	if strings.Contains(request.Instructions, subagentInstructions) {
+		return caller.subagent(ctx, request, sink)
 	}
 
 	caller.request = request
