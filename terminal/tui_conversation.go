@@ -195,10 +195,10 @@ func (v *conversationView) selectedText(bounds selectionBounds) string {
 	for row := bounds.start.row; row <= endRow; row++ {
 		current := v.rows[row]
 		if row > bounds.start.row {
-			selected.WriteString(current.line.breakBefore.SourceSeparator())
+			selected.WriteString(current.breakBefore.SourceSeparator())
 		}
 		if current.markdown == nil {
-			selected.WriteString(selectedLineText(current.plain, row, bounds, conversationPadding))
+			selected.WriteString(selectedLineText(current.screen.text, row, bounds, conversationPadding))
 			continue
 		}
 

@@ -9,8 +9,7 @@ import (
 type terminalFrame struct {
 	width               int
 	height              int
-	rows                []string
-	plainRows           []string
+	rows                []screenRow
 	cursorRow           int
 	cursorColumn        int
 	cursorVisible       bool
@@ -24,12 +23,12 @@ func newTerminalFrame(model *tuiModel) terminalFrame {
 	added := model.conversation.layout(model.width, layout.conversationHeight)
 	model.selection.shiftConversation(added)
 
-	rows, plainRows := encodeFrameRows(model, layout, composeFrameRows(model, input, layout))
+	rows := composeFrameRows(model, input, layout)
+	highlightSelection(model, layout, rows)
 	return terminalFrame{
 		width:               model.width,
 		height:              model.height,
 		rows:                rows,
-		plainRows:           plainRows,
 		cursorRow:           layout.inputRow + input.cursorRow,
 		cursorColumn:        input.cursorColumn,
 		cursorVisible:       layout.inputRow > 0 && !model.permission.active(),
@@ -39,16 +38,13 @@ func newTerminalFrame(model *tuiModel) terminalFrame {
 	}
 }
 
-func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []styledLine {
+func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []screenRow {
 	width := model.width
-	rows := make([]styledLine, model.height)
-	for index, row := range model.conversation.visibleRows() {
-		rows[index] = row.line
-	}
+	lines := make([]styledLine, model.height)
 
 	if layout.subagentRow > 0 {
 		for index, line := range renderSubagents(model, layout.subagentHeight) {
-			rows[layout.subagentRow-1+index] = line
+			lines[layout.subagentRow-1+index] = line
 		}
 	}
 
@@ -68,22 +64,22 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 			left := remaining / 2
 			topRule.text = strings.Repeat("─", left) + indicator + strings.Repeat("─", remaining-left)
 		}
-		rows[layout.topRuleRow-1] = topRule
+		lines[layout.topRuleRow-1] = topRule
 	}
 	if layout.inputRow > 0 {
-		copy(rows[layout.inputRow-1:], input.lines)
+		copy(lines[layout.inputRow-1:], input.lines)
 	}
 	if layout.bottomRuleRow > 0 {
-		rows[layout.bottomRuleRow-1] = styledLine{text: rule, style: ruleStyle}
+		lines[layout.bottomRuleRow-1] = styledLine{text: rule, style: ruleStyle}
 	}
 	if layout.pickerRow > 0 {
 		for index, line := range model.visiblePicker().render(width, layout.pickerHeight) {
-			rows[layout.pickerRow-1+index] = line
+			lines[layout.pickerRow-1+index] = line
 		}
 	}
 	if layout.statusRow > 0 {
 		spinner, activity, right := renderStatus(model, width)
-		rows[layout.statusRow-1] = styledLine{
+		lines[layout.statusRow-1] = styledLine{
 			prefixText:       spinner,
 			prefixForeground: &currentTheme.accent,
 			text:             activity,
@@ -91,21 +87,15 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 			style:            lineStyle{foreground: currentTheme.muted},
 		}
 	}
-	return rows
-}
 
-func encodeFrameRows(model *tuiModel, layout tuiLayout, rows []styledLine) ([]string, []string) {
-	renderedRows := make([]string, len(rows))
-	plainRows := make([]string, len(rows))
-	for row, line := range rows {
-		plainRows[row] = renderedLineText(line, model.width)
-		var rendered strings.Builder
-		renderLine(&rendered, row+1, model.width, line)
-		renderedRow := rendered.String()
-		if selection, ok := selectionForScreenRow(model, layout, row, plainRows[row]); ok {
-			renderedRow = highlightCells(renderedRow, selection.start, selection.end)
+	rows := make([]screenRow, model.height)
+	conversation := model.conversation.visibleRows()
+	for index := range rows {
+		if index < len(conversation) {
+			rows[index] = conversation[index].screen
+			continue
 		}
-		renderedRows[row] = renderedRow
+		rows[index] = lines[index].fit(width)
 	}
-	return renderedRows, plainRows
+	return rows
 }

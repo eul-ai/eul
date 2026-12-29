@@ -241,11 +241,15 @@ func (terminal *testTerminal) frame() terminalFrame {
 }
 
 func (terminal *testTerminal) screen() string {
-	return strings.Join(terminal.frame().plainRows, "\n")
+	rows := make([]string, len(terminal.frame().rows))
+	for index, row := range terminal.frame().rows {
+		rows[index] = row.text
+	}
+	return strings.Join(rows, "\n")
 }
 
 func (terminal *testTerminal) status() string {
-	return strings.TrimSpace(terminal.frame().plainRows[terminal.frame().layout.statusRow-1])
+	return strings.TrimSpace(terminal.frame().rows[terminal.frame().layout.statusRow-1].text)
 }
 
 func (terminal *testTerminal) rowsAt(row, height int) []string {
@@ -254,7 +258,7 @@ func (terminal *testTerminal) rowsAt(row, height int) []string {
 	}
 	rows := make([]string, height)
 	for index := range rows {
-		rows[index] = strings.TrimRight(terminal.frame().plainRows[row-1+index], " ")
+		rows[index] = strings.TrimRight(terminal.frame().rows[row-1+index].text, " ")
 	}
 	return rows
 }
@@ -317,4 +321,14 @@ func (search *fakeFileSearch) Search(_ context.Context, request filesearch.Reque
 
 func (search *fakeFileSearch) Cancel() {
 	search.canceled++
+}
+
+func encodeRow(row screenRow) string {
+	var output strings.Builder
+	row.write(&output)
+	return output.String()
+}
+
+func encodeLine(line styledLine, width int) string {
+	return encodeRow(line.fit(width))
 }

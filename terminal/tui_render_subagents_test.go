@@ -71,7 +71,7 @@ func TestSubagentStatesHaveColorsAndCompletedOnesStopCounting(t *testing.T) {
 	colors := []terminalColor{currentTheme.accent, currentTheme.orange, currentTheme.green, currentTheme.error}
 	states := []subagent.State{subagent.StateRunning, subagent.StateCanceling, subagent.StateComplete, subagent.StateFailed}
 	for index, color := range colors {
-		row := terminal.frame().rows[terminal.frame().layout.subagentRow-1+index]
+		row := encodeRow(terminal.frame().rows[terminal.frame().layout.subagentRow-1+index])
 		if !strings.Contains(row, ansiForeground(color)+string(states[index])) {
 			t.Fatalf("%s row = %q", states[index], row)
 		}

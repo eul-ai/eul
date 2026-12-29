@@ -3,7 +3,6 @@ package terminal
 import (
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/eul-ai/eul/terminal/keys"
 	"github.com/eul-ai/eul/terminal/text"
@@ -109,22 +108,22 @@ func selectedText(model *tuiModel, frame terminalFrame) string {
 	if bounds.start.conversation {
 		return model.conversation.selectedText(bounds)
 	}
-	return selectedTextFromLines(frame.plainRows, bounds)
+	return selectedTextFromRows(frame.rows, bounds)
 }
 
-func selectedTextFromLines(lines []string, bounds selectionBounds) string {
-	if len(lines) == 0 || bounds.start.row >= len(lines) || bounds.end.row < 0 {
+func selectedTextFromRows(rows []screenRow, bounds selectionBounds) string {
+	if len(rows) == 0 || bounds.start.row >= len(rows) || bounds.end.row < 0 {
 		return ""
 	}
 
 	startRow := max(0, bounds.start.row)
-	endRow := min(len(lines)-1, bounds.end.row)
+	endRow := min(len(rows)-1, bounds.end.row)
 	var selected strings.Builder
 	for row := startRow; row <= endRow; row++ {
 		if row > startRow {
 			selected.WriteByte('\n')
 		}
-		selected.WriteString(selectedLineText(lines[row], row, bounds, 0))
+		selected.WriteString(selectedLineText(rows[row].text, row, bounds, 0))
 	}
 	return selected.String()
 }
@@ -173,97 +172,27 @@ func cellRangeAt(line string, column int) (int, int) {
 	return position, position
 }
 
-func highlightCells(value string, start, end int) string {
-	if start >= end {
-		return value
-	}
-
-	var result strings.Builder
-	position := 0
-	highlighted := false
-	for index := 0; index < len(value); {
-		if value[index] == '\x1b' {
-			length := terminalEscapeLength(value[index:])
-			if length > 0 {
-				sequence := value[index : index+length]
-				result.WriteString(sequence)
-				if highlighted && strings.HasSuffix(sequence, "m") {
-					result.WriteString(ansiReverse)
-				}
-				index += length
-				continue
-			}
-		}
-
-		character, size := utf8.DecodeRuneInString(value[index:])
-		width := text.RuneWidth(character)
-		selected := highlighted
-		if width > 0 {
-			selected = position < end && position+width > start
-		}
-		if selected != highlighted {
-			if selected {
-				result.WriteString(ansiReverse)
-			} else {
-				result.WriteString(ansiNotReverse)
-			}
-			highlighted = selected
-		}
-		result.WriteString(value[index : index+size])
-		position += width
-		index += size
-	}
-	if highlighted {
-		result.WriteString(ansiNotReverse)
-	}
-	return result.String()
-}
-
-func terminalEscapeLength(value string) int {
-	if len(value) < 3 || value[0] != '\x1b' {
-		return 0
-	}
-	switch value[1] {
-	case '[':
-		for index := 2; index < len(value); index++ {
-			if value[index] >= 0x40 && value[index] <= 0x7e {
-				return index + 1
-			}
-		}
-	case ']':
-		for index := 2; index < len(value); index++ {
-			switch {
-			case value[index] == '\a':
-				return index + 1
-			case value[index] == '\x1b' && index+1 < len(value) && value[index+1] == '\\':
-				return index + 2
-			}
-		}
-	}
-	return 0
-}
-
-func selectionForScreenRow(model *tuiModel, layout tuiLayout, row int, line string) (cellRange, bool) {
+// highlightSelection reverses the selected cells of the rows on the screen.
+func highlightSelection(model *tuiModel, layout tuiLayout, rows []screenRow) {
 	bounds, ok := model.selection.bounds()
 	if !ok {
-		return cellRange{}, false
+		return
 	}
 
-	selectionRow := row
+	firstRow, padding := 0, 0
 	if bounds.start.conversation {
-		if row < 0 || row >= layout.conversationHeight {
-			return cellRange{}, false
+		firstRow, padding = model.conversation.top, conversationPadding
+		rows = rows[:layout.conversationHeight]
+	}
+	for index, row := range rows {
+		if firstRow+index < bounds.start.row || firstRow+index > bounds.end.row {
+			continue
 		}
-		selectionRow = model.conversation.top + row
+		line := strings.TrimRightFunc(row.text, unicode.IsSpace)
+		columns := selectedColumns(line, firstRow+index, bounds)
+		columns.start = max(columns.start, min(padding, text.Width(line)))
+		if columns.start < columns.end {
+			rows[index] = row.reverse(columns)
+		}
 	}
-	if selectionRow < bounds.start.row || selectionRow > bounds.end.row {
-		return cellRange{}, false
-	}
-
-	line = strings.TrimRightFunc(line, unicode.IsSpace)
-	columns := selectedColumns(line, selectionRow, bounds)
-	if bounds.start.conversation {
-		columns.start = max(columns.start, min(conversationPadding, text.Width(line)))
-	}
-	return columns, columns.end > columns.start
 }

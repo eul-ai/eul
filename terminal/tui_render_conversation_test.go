@@ -57,16 +57,14 @@ func TestUserMessagesRenderInlineMarkdown(t *testing.T) {
 		t.Fatalf("lines = %+v", lines)
 	}
 
-	var rendered strings.Builder
-	renderLine(&rendered, 1, 80, lines[0])
-	output := rendered.String()
+	rendered := encodeLine(lines[0], 80)
 	for _, want := range []string{
 		ansiBold + "bold" + ansiNormalIntensity,
 		ansiItalic + "italic" + ansiNotItalic,
 		ansiForeground(currentTheme.markdownCode) + "code" + ansiForeground(currentTheme.yellow),
 	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("rendered line %q omits %q", output, want)
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered line %q omits %q", rendered, want)
 		}
 	}
 }
@@ -118,11 +116,10 @@ func TestAssistantFencedCodeUsesCodePresentation(t *testing.T) {
 		t.Fatalf("code style = %+v", code)
 	}
 
-	var rendered strings.Builder
-	renderLine(&rendered, 1, 80, code)
+	rendered := encodeLine(code, 80)
 	want := ansiColors(currentTheme.markdownCode, terminalColor{}, false) + " **literal**"
-	if !strings.Contains(rendered.String(), want) {
-		t.Fatalf("rendered code = %q, want %q", rendered.String(), want)
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("rendered code = %q, want %q", rendered, want)
 	}
 }
 
@@ -142,11 +139,10 @@ func TestAssistantBlockQuoteUsesMutedGutter(t *testing.T) {
 		t.Fatalf("lines = %+v", lines)
 	}
 
-	var rendered strings.Builder
-	renderLine(&rendered, 1, 20, lines[0])
+	rendered := encodeLine(lines[0], 20)
 	want := ansiForeground(currentTheme.muted) + "│ " + ansiForeground(currentTheme.foreground) + "quote"
-	if !strings.Contains(rendered.String(), want) {
-		t.Fatalf("rendered quote = %q, want %q", rendered.String(), want)
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("rendered quote = %q, want %q", rendered, want)
 	}
 }
 
@@ -159,11 +155,10 @@ func TestAssistantLinksAreClickable(t *testing.T) {
 		t.Fatalf("lines = %+v", lines)
 	}
 
-	var rendered strings.Builder
-	renderLine(&rendered, 1, 80, lines[0])
+	rendered := encodeLine(lines[0], 80)
 	open := "\x1b]8;;https://example.com/docs\x1b\\"
-	if !strings.Contains(rendered.String(), open+"the docs"+ansiLinkClose) {
-		t.Fatalf("rendered line = %q", rendered.String())
+	if !strings.Contains(rendered, open+"the docs"+"\x1b]8;;\x1b\\") {
+		t.Fatalf("rendered line = %q", rendered)
 	}
 }
 
@@ -180,19 +175,17 @@ func TestAssistantReasoningAndToolDetailsRenderInlineMarkdown(t *testing.T) {
 		t.Fatalf("lines = %+v", lines)
 	}
 
-	var reasoning strings.Builder
-	renderLine(&reasoning, 1, 80, lines[0])
-	if !strings.Contains(reasoning.String(), ansiBold+"Planning") || !strings.Contains(reasoning.String(), ansiItalic) {
-		t.Fatalf("reasoning line = %q", reasoning.String())
+	reasoning := encodeLine(lines[0], 80)
+	if !strings.Contains(reasoning, ansiBold+"Planning") || !strings.Contains(reasoning, ansiItalic) {
+		t.Fatalf("reasoning line = %q", reasoning)
 	}
-	var assistant strings.Builder
-	renderLine(&assistant, 1, 80, lines[2])
-	if !strings.Contains(assistant.String(), ansiItalic+"care"+ansiNotItalic) {
-		t.Fatalf("assistant italic = %q", assistant.String())
+	assistant := encodeLine(lines[2], 80)
+	if !strings.Contains(assistant, ansiItalic+"care"+ansiNotItalic) {
+		t.Fatalf("assistant italic = %q", assistant)
 	}
 	code := ansiForeground(currentTheme.markdownCode) + ansiBold + "code" + ansiForeground(currentTheme.foreground) + ansiNormalIntensity
-	if !strings.Contains(assistant.String(), code) {
-		t.Fatalf("assistant code = %q", assistant.String())
+	if !strings.Contains(assistant, code) {
+		t.Fatalf("assistant code = %q", assistant)
 	}
 
 	var heading, detail *styledLine
@@ -207,16 +200,13 @@ func TestAssistantReasoningAndToolDetailsRenderInlineMarkdown(t *testing.T) {
 	if heading == nil || detail == nil {
 		t.Fatalf("tool lines = %+v", lines)
 	}
-	var renderedHeading strings.Builder
-	renderLine(&renderedHeading, 1, 80, *heading)
-	headingText := renderedHeading.String()
-	if !strings.Contains(headingText, ansiForeground(currentTheme.accent)+ansiBold+"launch_subagents") || !strings.Contains(headingText, ansiForeground(currentTheme.foreground)+ansiNormalIntensity+" (3)") {
-		t.Fatalf("tool heading = %q", headingText)
+	renderedHeading := encodeLine(*heading, 80)
+	if !strings.Contains(renderedHeading, ansiForeground(currentTheme.accent)+ansiBold+"launch_subagents") || !strings.Contains(renderedHeading, ansiForeground(currentTheme.foreground)+ansiNormalIntensity+" (3)") {
+		t.Fatalf("tool heading = %q", renderedHeading)
 	}
-	var renderedDetail strings.Builder
-	renderLine(&renderedDetail, 1, 80, *detail)
-	if strings.Contains(detail.text, "`") || !strings.Contains(renderedDetail.String(), ansiForeground(currentTheme.markdownCode)+"./terminal/api.go"+ansiForeground(currentTheme.foreground)) {
-		t.Fatalf("tool detail = %q", renderedDetail.String())
+	renderedDetail := encodeLine(*detail, 80)
+	if strings.Contains(detail.text, "`") || !strings.Contains(renderedDetail, ansiForeground(currentTheme.markdownCode)+"./terminal/api.go"+ansiForeground(currentTheme.foreground)) {
+		t.Fatalf("tool detail = %q", renderedDetail)
 	}
 }
 
@@ -359,10 +349,9 @@ func TestToolDiffLinesUseAddedRemovedAndContextColors(t *testing.T) {
 			t.Fatalf("diff line %q style = %+v", line.text, line.style)
 		}
 
-		var rendered strings.Builder
-		renderLine(&rendered, 1, 80, line)
-		if !strings.Contains(rendered.String(), ansiForeground(color)) {
-			t.Fatalf("diff line %q does not render color %+v: %q", line.text, color, rendered.String())
+		rendered := encodeLine(line, 80)
+		if !strings.Contains(rendered, ansiForeground(color)) {
+			t.Fatalf("diff line %q does not render color %+v: %q", line.text, color, rendered)
 		}
 		delete(want, line.text)
 	}
@@ -411,15 +400,11 @@ func TestSubmittedImagesRenderInline(t *testing.T) {
 
 func TestPaddedBlockBackgroundFillsWidth(t *testing.T) {
 	style := blockPresentation(session.EntryTool)
-	var frame strings.Builder
-	renderLine(&frame, 1, 6, styledLine{text: "x", style: style, padding: conversationPadding})
+	frame := encodeLine(styledLine{text: "x", style: style, padding: conversationPadding}, 6)
 
 	want := ansiColors(style.foreground, style.background, true) + strings.Repeat(" ", conversationPadding) + "x" + strings.Repeat(" ", 6-conversationPadding-1) + ansiReset
-	if !strings.Contains(frame.String(), want) {
-		t.Fatalf("line = %q, want full-width background sequence %q", frame.String(), want)
-	}
-	if strings.Count(frame.String(), "\x1b[1;1H") != 1 {
-		t.Fatalf("line was painted more than once: %q", frame.String())
+	if !strings.Contains(frame, want) {
+		t.Fatalf("line = %q, want full-width background sequence %q", frame, want)
 	}
 }
 

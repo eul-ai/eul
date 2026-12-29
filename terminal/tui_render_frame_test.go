@@ -112,7 +112,7 @@ func TestRendererLimitsHistoryAfterWidthResize(t *testing.T) {
 	if rows := terminal.conversationRows(); !slices.Equal(rows, full) {
 		t.Fatalf("resized viewport = %q, want %q", rows, full)
 	}
-	first, last := view.rows[1].plain, view.rows[len(view.rows)-2].plain
+	first, last := view.rows[1].screen.text, view.rows[len(view.rows)-2].screen.text
 	if strings.Contains(first, "history 000") || !strings.Contains(last, "history 299") {
 		t.Fatalf("resized conversation cached the wrong history: %q to %q", first, last)
 	}
@@ -176,7 +176,7 @@ func TestScreenHandlesTinyDimensions(t *testing.T) {
 		terminal := newTestTerminal(t, size, size, nil)
 		terminal.append(session.EntryAssistant, "界")
 		terminal.render()
-		if rows := len(terminal.frame().plainRows); rows != size || terminal.output.Len() == 0 {
+		if rows := len(terminal.frame().rows); rows != size || terminal.output.Len() == 0 {
 			t.Fatalf("%dx%d drew %d rows", size, size, rows)
 		}
 	}

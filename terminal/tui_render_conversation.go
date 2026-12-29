@@ -15,9 +15,10 @@ const conversationPadding = 1
 
 // conversationRow is a rendered row of the conversation.
 type conversationRow struct {
-	line     styledLine
-	plain    string
-	markdown *conversationMarkdown
+	screen screenRow
+	// breakBefore is what separates the row from the previous one in the source.
+	breakBefore text.Break
+	markdown    *conversationMarkdown
 	// markdownRow is the position of the row among those of its markdown.
 	markdownRow int
 }
@@ -34,7 +35,7 @@ type renderedConversationBlock struct {
 }
 
 func newConversationRow(line styledLine, width int) conversationRow {
-	return conversationRow{line: line, plain: renderedLineText(line, width)}
+	return conversationRow{screen: line.fit(width), breakBefore: line.breakBefore}
 }
 
 func renderConversationBlock(block session.Entry, width int) renderedConversationBlock {

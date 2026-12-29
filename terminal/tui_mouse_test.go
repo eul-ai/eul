@@ -17,12 +17,19 @@ func (terminal *testTerminal) requireCopied(wants ...string) {
 	}
 }
 
-func TestHighlightCellsIgnoresClickableLinkEscapes(t *testing.T) {
-	open := "\x1b]8;;https://example.com\x1b\\"
-	value := open + "link" + ansiLinkClose
-	got := highlightCells(value, 0, 4)
-	if !strings.Contains(got, open+ansiReverse+"link"+ansiLinkClose) {
-		t.Fatalf("highlighted link = %q", got)
+func TestReverseSplitsRunsAtCells(t *testing.T) {
+	plain, link := textStyle{}, textStyle{link: "https://example.com"}
+	row := screenRow{text: "a界e\u0301link", runs: []textRun{{end: 7, style: plain}, {end: 11, style: link}}}
+
+	got := row.reverse(cellRange{start: 1, end: 6})
+	want := []textRun{
+		{end: 1, style: plain},
+		{end: 7, style: textStyle{reversed: true}},
+		{end: 9, style: textStyle{link: link.link, reversed: true}},
+		{end: 11, style: link},
+	}
+	if got.text != row.text || !slices.Equal(got.runs, want) {
+		t.Fatalf("row = %+v, want runs %+v", got, want)
 	}
 }
 
@@ -33,14 +40,14 @@ func TestDragHighlightsAndCopiesText(t *testing.T) {
 
 	terminal.mouse(keys.MousePress, 1, 1)
 	terminal.mouse(keys.MouseDrag, 5, 1)
-	if row := terminal.frame().rows[1]; !strings.Contains(row, ansiReverse+"alpha"+ansiNotReverse) {
+	if row := encodeRow(terminal.frame().rows[1]); !strings.Contains(row, ansiReverse+"alpha"+ansiNotReverse) {
 		t.Fatalf("selected row = %q", row)
 	}
 	terminal.requireCopied()
 
 	terminal.mouse(keys.MouseRelease, 5, 1)
 	terminal.requireCopied("alpha")
-	if row := terminal.frame().rows[1]; strings.Contains(row, ansiReverse) {
+	if row := encodeRow(terminal.frame().rows[1]); strings.Contains(row, ansiReverse) {
 		t.Fatalf("selection remains after copy: %q", row)
 	}
 	terminal.requireInput("draft")
@@ -52,7 +59,7 @@ func TestDragDoesNotHighlightConversationPadding(t *testing.T) {
 	terminal.render()
 	terminal.mouse(keys.MousePress, 0, 1)
 	terminal.mouse(keys.MouseDrag, 15, 1)
-	if row := terminal.frame().rows[1]; !strings.Contains(row, ansiReverse+"alpha"+ansiNotReverse) {
+	if row := encodeRow(terminal.frame().rows[1]); !strings.Contains(row, ansiReverse+"alpha"+ansiNotReverse) {
 		t.Fatalf("selected row highlights padding: %q", row)
 	}
 	terminal.mouse(keys.MouseRelease, 15, 1)

@@ -37,7 +37,7 @@ func (r *tuiRenderer) renderPending(model *tuiModel, forceRedraw bool) (string, 
 			}
 			continue
 		}
-		if full || row != previous.rows[index] {
+		if full || !row.equal(previous.rows[index]) {
 			changed = append(changed, index)
 		}
 	}
@@ -56,7 +56,8 @@ func (r *tuiRenderer) renderPending(model *tuiModel, forceRedraw bool) (string, 
 		writeConversationScroll(&output, next.layout.conversationHeight, scroll.delta)
 	}
 	for _, index := range changed {
-		output.WriteString(next.rows[index])
+		writeCursorPosition(&output, index+1, 1)
+		next.rows[index].write(&output)
 	}
 	if next.cursorVisible {
 		writeCursorPosition(&output, next.cursorRow, next.cursorColumn)
@@ -81,14 +82,14 @@ func conversationScrollUpdate(previous, next terminalFrame, full bool) (conversa
 	switch delta {
 	case 1:
 		for row := 0; row < height-1; row++ {
-			if !sameRenderedRow(next.rows[row], row+1, previous.rows[row+1], row+2) {
+			if !next.rows[row].equal(previous.rows[row+1]) {
 				return conversationScroll{}, false
 			}
 		}
 		return conversationScroll{delta: delta, exposedRow: height - 1}, true
 	case -1:
 		for row := 1; row < height; row++ {
-			if !sameRenderedRow(next.rows[row], row+1, previous.rows[row-1], row) {
+			if !next.rows[row].equal(previous.rows[row-1]) {
 				return conversationScroll{}, false
 			}
 		}
@@ -96,12 +97,6 @@ func conversationScrollUpdate(previous, next terminalFrame, full bool) (conversa
 	default:
 		return conversationScroll{}, false
 	}
-}
-
-func sameRenderedRow(left string, leftRow int, right string, rightRow int) bool {
-	left, leftOK := strings.CutPrefix(left, "\x1b["+strconv.Itoa(leftRow)+";1H")
-	right, rightOK := strings.CutPrefix(right, "\x1b["+strconv.Itoa(rightRow)+";1H")
-	return leftOK && rightOK && left == right
 }
 
 func writeConversationScroll(output *strings.Builder, height, delta int) {

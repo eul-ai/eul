@@ -132,7 +132,7 @@ func TestPermissionFitsEveryHeight(t *testing.T) {
 		if height >= 12 {
 			terminal.requireScreen("bash needs access to the network", "$ git push origin main", "will have network access")
 		}
-		if rows := len(terminal.frame().plainRows); rows != height {
+		if rows := len(terminal.frame().rows); rows != height {
 			t.Fatalf("height %d drew %d rows", height, rows)
 		}
 	}
