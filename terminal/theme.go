@@ -14,6 +14,9 @@ type theme struct {
 	text    terminalColor
 	strong  terminalColor
 	muted   terminalColor
+	heading terminalColor
+	code    terminalColor
+	tool    terminalColor
 	you     terminalColor
 	working terminalColor
 	warning terminalColor
@@ -28,6 +31,9 @@ var eulTheme = theme{
 	text:    rgb(0xd9dce6),
 	strong:  rgb(0xf1f3fb),
 	muted:   rgb(0x8c92a4),
+	heading: rgb(0xb79bff),
+	code:    rgb(0x7cc9e8),
+	tool:    rgb(0x8f93d8),
 	you:     rgb(0x5c9dff),
 	working: rgb(0xab86ff),
 	warning: rgb(0xf0b35e),
@@ -43,6 +49,18 @@ func rgb(value uint32) terminalColor {
 		red:   uint8(value >> 16),
 		green: uint8(value >> 8),
 		blue:  uint8(value),
+	}
+}
+
+// blend returns the color at step out of steps on the way to other.
+func (c terminalColor) blend(other terminalColor, step, steps int) terminalColor {
+	channel := func(from, to uint8) uint8 {
+		return uint8(int(from) + (int(to)-int(from))*step/steps)
+	}
+	return terminalColor{
+		red:   channel(c.red, other.red),
+		green: channel(c.green, other.green),
+		blue:  channel(c.blue, other.blue),
 	}
 }
 

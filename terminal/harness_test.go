@@ -301,7 +301,7 @@ func (terminal *testTerminal) requireReady() {
 // requireMessage checks the row above the input.
 func (terminal *testTerminal) requireMessage(want string) {
 	terminal.t.Helper()
-	message := terminal.rowsAt(terminal.frame().layout.messageRow, 1)[0]
+	message := strings.Trim(terminal.rowsAt(terminal.frame().layout.messageRow, 1)[0], " ─")
 	if !strings.Contains(message, want) || message == "" {
 		terminal.t.Fatalf("message = %q, want %q", message, want)
 	}

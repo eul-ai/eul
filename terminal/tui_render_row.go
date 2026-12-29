@@ -47,6 +47,10 @@ func (style textStyle) withSpan(span text.Style) textStyle {
 		style.foreground = currentTheme.strong
 	case text.ForegroundMuted:
 		style.foreground = currentTheme.muted
+	case text.ForegroundHeading:
+		style.foreground = currentTheme.heading
+	case text.ForegroundTool:
+		style.foreground = currentTheme.tool
 	case text.ForegroundYou:
 		style.foreground = currentTheme.you
 	case text.ForegroundWorking:
@@ -61,7 +65,7 @@ func (style textStyle) withSpan(span text.Style) textStyle {
 		style.foreground = currentTheme.removed
 	}
 	if span.Code {
-		style.foreground = currentTheme.strong
+		style.foreground = currentTheme.code
 	}
 	style.bold = style.bold || span.Bold
 	style.italic = style.italic || span.Italic

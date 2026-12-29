@@ -129,7 +129,7 @@ func markdownConversationLines(source string, width int, style lineStyle) []styl
 	for index, line := range lines {
 		switch {
 		case line.FencedCode:
-			styled[index].style.foreground = currentTheme.strong
+			styled[index].style.foreground = currentTheme.code
 		case line.ThematicBreak:
 			styled[index].style.foreground = currentTheme.muted
 		default:
@@ -145,7 +145,7 @@ func markdownConversationLines(source string, width int, style lineStyle) []styl
 // and by the output of a command that is running or has failed.
 func toolConversationLines(block session.Entry, width int) []styledLine {
 	outcomeStyle, outcomeColor := text.Style{Foreground: text.ForegroundMuted}, currentTheme.muted
-	labelStyle := outcomeStyle
+	labelStyle := text.Style{Foreground: text.ForegroundTool}
 	switch block.Kind {
 	case session.EntryToolPending:
 		labelStyle.Foreground = text.ForegroundWorking

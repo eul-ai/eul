@@ -47,6 +47,28 @@ func TestLineFillsScreenAroundItsContent(t *testing.T) {
 	}
 }
 
+func TestRuleFillsRowAfterMessage(t *testing.T) {
+	for _, width := range []int{1, 4, 20, 112} {
+		for _, message := range []string{"", "update failed", strings.Repeat("too long ", 20)} {
+			row := inputRule(styledLine{column: contentColumn(width, ""), text: message}, width)
+			if text.Width(row.text) != width {
+				t.Errorf("rule at width %d is %d wide: %q", width, text.Width(row.text), row.text)
+			}
+			if message == "" && row.text != strings.Repeat("─", width) {
+				t.Errorf("rule at width %d = %q", width, row.text)
+			}
+		}
+	}
+
+	row := inputRule(styledLine{column: 1, text: "update failed"}, 20)
+	if row.text != " update failed ─────" {
+		t.Fatalf("rule = %q", row.text)
+	}
+	if first, last := row.runs[0].style.foreground, row.runs[len(row.runs)-1].style.foreground; first == last {
+		t.Fatalf("rule has one color: %+v", row.runs)
+	}
+}
+
 func TestInputErrorDoesNotHideRunningTurn(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 12, &fakeSession{thinkingErr: errors.New("update failed")})
 	terminal.startTurn()

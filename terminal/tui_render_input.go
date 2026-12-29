@@ -25,8 +25,8 @@ type renderedInput struct {
 	cursorColumn int
 }
 
-// calculateLayout keeps one row above the input for messages, and leaves one
-// blank above the status.
+// calculateLayout keeps one row above the input for a rule with messages, and
+// leaves one blank above the status.
 func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout {
 	if height <= 0 {
 		return tuiLayout{}
@@ -109,6 +109,29 @@ func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
 		input = renderInput(&model.editor, model.width, maximumHeight)
 	}
 	return input, calculateLayout(model.height, len(input.lines), pickerHeight, jobHeight)
+}
+
+// inputRule draws a line above the input, after the message if there is one.
+func inputRule(message styledLine, width int) screenRow {
+	row := message.fit(width)
+	start := 0
+	if message.text != "" {
+		start = min(width, row.content.end+1)
+	}
+
+	offset := cellOffset(row.text, start)
+	var runs []textRun
+	for _, run := range row.runs {
+		runs = appendRun(runs, min(run.end, offset), run.style)
+	}
+	var value strings.Builder
+	value.WriteString(row.text[:offset])
+	for column := start; column < width; column++ {
+		value.WriteString("─")
+		runs = appendRun(runs, value.Len(), textStyle{foreground: currentTheme.you.blend(currentTheme.working, column, width)})
+	}
+	row.text, row.runs = value.String(), runs
+	return row
 }
 
 func renderInput(editor *editor, width, maximumHeight int) renderedInput {

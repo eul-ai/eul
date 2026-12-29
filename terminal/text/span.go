@@ -12,6 +12,8 @@ const (
 	ForegroundDefault Foreground = iota
 	ForegroundStrong
 	ForegroundMuted
+	ForegroundHeading
+	ForegroundTool
 	ForegroundYou
 	ForegroundWorking
 	ForegroundWarning

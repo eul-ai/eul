@@ -16,7 +16,7 @@ func TestMarkdownFixtureStructure(t *testing.T) {
 		blocks          int
 		paragraphs      int
 		blankLines      int
-		headingLevels   []int
+		headings        int
 		listPrefixes    []string
 		quoteDepths     []int
 		emptyQuotes     int
@@ -35,7 +35,7 @@ func TestMarkdownFixtureStructure(t *testing.T) {
 		case markdownBlockBlank:
 			got.blankLines += len(block.lines)
 		case markdownBlockHeading:
-			got.headingLevels = append(got.headingLevels, block.headingLevel)
+			got.headings++
 		case markdownBlockThematicBreak:
 			got.thematicBreaks++
 		case markdownBlockBlockQuote:
@@ -58,7 +58,7 @@ func TestMarkdownFixtureStructure(t *testing.T) {
 		blocks:         59,
 		paragraphs:     4,
 		blankLines:     20,
-		headingLevels:  []int{1, 2, 1, 2, 3, 4, 5, 6, 3, 2, 2, 2, 2},
+		headings:       13,
 		listPrefixes:   []string{"- ", "- ", "  - ", "  - ", "- ", "1. ", "2. ", "   1. ", "   2. ", "3. ", "- ", "- "},
 		quoteDepths:    []int{1, 1, 1, 1, 1, 2},
 		emptyQuotes:    2,
@@ -80,12 +80,12 @@ func TestWrapMarkdownHeadings(t *testing.T) {
 	got := WrapMarkdown("# Main *title*\n### Detail `code`\nparagraph", 80)
 	want := []Line{
 		{Spans: []Span{
-			{Text: "Main ", Style: Style{Bold: true, Foreground: ForegroundStrong}},
-			{Text: "title", Style: Style{Bold: true, Italic: true, Foreground: ForegroundStrong}},
+			{Text: "Main ", Style: Style{Bold: true, Foreground: ForegroundHeading}},
+			{Text: "title", Style: Style{Bold: true, Italic: true, Foreground: ForegroundHeading}},
 		}},
 		{Spans: []Span{
-			{Text: "Detail ", Style: Style{Bold: true}},
-			{Text: "code", Style: Style{Bold: true, Code: true}},
+			{Text: "Detail ", Style: Style{Bold: true, Foreground: ForegroundHeading}},
+			{Text: "code", Style: Style{Bold: true, Code: true, Foreground: ForegroundHeading}},
 		}},
 		{Spans: []Span{{Text: "paragraph", Style: Style{}}}},
 	}
@@ -99,7 +99,7 @@ func TestWrapMarkdownHeadingMarkers(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("lines = %+v", got)
 	}
-	if got[0].Text() != "indented" || len(got[0].Spans) != 1 || got[0].Spans[0].Style != (Style{Bold: true, Foreground: ForegroundStrong}) {
+	if got[0].Text() != "indented" || len(got[0].Spans) != 1 || got[0].Spans[0].Style != (Style{Bold: true, Foreground: ForegroundHeading}) {
 		t.Fatalf("heading = %+v", got[0])
 	}
 	if got[1].Text() != "####### plain" || got[2].Text() != "###plain" {

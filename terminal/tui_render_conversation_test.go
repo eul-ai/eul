@@ -24,7 +24,7 @@ func TestConversationEntriesHaveLabelsAndColors(t *testing.T) {
 		{entry: session.Entry{Kind: session.EntryAssistant, Text: "content"}, style: lineStyle{foreground: currentTheme.text}},
 		{entry: session.Entry{Kind: session.EntryReasoning, Text: "content"}, style: lineStyle{foreground: currentTheme.muted, italic: true}},
 		{entry: session.Entry{Kind: session.EntryToolPending, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.working, style: lineStyle{foreground: currentTheme.text}},
-		{entry: session.Entry{Kind: session.EntryTool, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.muted, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryTool, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.tool, style: lineStyle{foreground: currentTheme.text}},
 		{entry: session.Entry{Kind: session.EntryToolError, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.failure, style: lineStyle{foreground: currentTheme.text}},
 		{entry: session.Entry{Kind: session.EntryContext, Text: "content"}, style: muted},
 		{entry: session.Entry{Kind: session.EntryInfo, Text: "content"}, style: muted},
@@ -100,12 +100,12 @@ func TestAssistantFencedCodeUsesCodePresentation(t *testing.T) {
 	}
 
 	code := lines[1]
-	if code.style.foreground != currentTheme.strong || len(code.spans) != 1 || code.spans[0].Style != (text.Style{}) {
+	if code.style.foreground != currentTheme.code || len(code.spans) != 1 || code.spans[0].Style != (text.Style{}) {
 		t.Fatalf("code style = %+v", code)
 	}
 
 	rendered := encodeLine(code, 80)
-	if !strings.HasPrefix(rendered, ansiForeground(currentTheme.strong)) || !strings.Contains(rendered, "**literal**") {
+	if !strings.HasPrefix(rendered, ansiForeground(currentTheme.code)) || !strings.Contains(rendered, "**literal**") {
 		t.Fatalf("rendered code = %q", rendered)
 	}
 }
@@ -166,7 +166,7 @@ func TestAssistantAndReasoningRenderInlineMarkdown(t *testing.T) {
 	if !strings.Contains(assistant, ansiItalic+"care"+ansiNotItalic) {
 		t.Fatalf("assistant italic = %q", assistant)
 	}
-	code := ansiForeground(currentTheme.strong) + ansiBold + "code" + ansiForeground(currentTheme.text) + ansiNormalIntensity
+	code := ansiForeground(currentTheme.code) + ansiBold + "code" + ansiForeground(currentTheme.text) + ansiNormalIntensity
 	if !strings.Contains(assistant, code) {
 		t.Fatalf("assistant code = %q", assistant)
 	}

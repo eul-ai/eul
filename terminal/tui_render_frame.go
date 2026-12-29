@@ -44,7 +44,6 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 	if layout.jobRow > 0 {
 		place(layout.jobRow, renderJobs(model.jobs, width, layout.jobHeight)...)
 	}
-	place(layout.messageRow, renderMessage(model))
 	place(layout.inputRow, input.lines...)
 	if layout.pickerRow > 0 {
 		place(layout.pickerRow, model.visiblePicker().render(width, layout.pickerHeight)...)
@@ -59,6 +58,9 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 			continue
 		}
 		rows[index] = lines[index].fit(width)
+	}
+	if layout.messageRow > 0 {
+		rows[layout.messageRow-1] = inputRule(renderMessage(model), width)
 	}
 	return rows
 }

@@ -16,13 +16,12 @@ const (
 )
 
 type markdownBlock struct {
-	kind         markdownBlockKind
-	lines        []string
-	lineIndex    int
-	headingLevel int
-	quoteDepth   int
-	listPrefix   string
-	table        markdownTable
+	kind       markdownBlockKind
+	lines      []string
+	lineIndex  int
+	quoteDepth int
+	listPrefix string
+	table      markdownTable
 }
 
 type markdownTableAlignment uint8
@@ -74,10 +73,8 @@ func parseMarkdownBlocks(source string) []markdownBlock {
 			}
 			blocks = append(blocks, markdownBlock{kind: markdownBlockBlank, lines: sourceLines[start:index], lineIndex: start})
 		default:
-			if level, content, ok := parseMarkdownHeading(line); ok {
-				blocks = append(blocks, markdownBlock{
-					kind: markdownBlockHeading, lines: []string{content}, lineIndex: index, headingLevel: level,
-				})
+			if content, ok := parseMarkdownHeading(line); ok {
+				blocks = append(blocks, markdownBlock{kind: markdownBlockHeading, lines: []string{content}, lineIndex: index})
 				index++
 				continue
 			}
@@ -121,7 +118,7 @@ func startsMarkdownBlock(lines []string, index int) bool {
 	if line == "" || strings.HasPrefix(line, "```") {
 		return true
 	}
-	if _, _, heading := parseMarkdownHeading(line); heading {
+	if _, heading := parseMarkdownHeading(line); heading {
 		return true
 	}
 	if isMarkdownThematicBreak(line) {
@@ -137,24 +134,23 @@ func startsMarkdownBlock(lines []string, index int) bool {
 	return table
 }
 
-func parseMarkdownHeading(line string) (int, string, bool) {
+func parseMarkdownHeading(line string) (string, bool) {
 	start := 0
 	for start < len(line) && line[start] == ' ' && start < 4 {
 		start++
 	}
 	if start == 4 || start == len(line) || line[start] != '#' {
-		return 0, "", false
+		return "", false
 	}
 
 	end := start
 	for end < len(line) && line[end] == '#' {
 		end++
 	}
-	level := end - start
-	if level > 6 || end < len(line) && line[end] != ' ' && line[end] != '\t' {
-		return 0, "", false
+	if end-start > 6 || end < len(line) && line[end] != ' ' && line[end] != '\t' {
+		return "", false
 	}
-	return level, strings.TrimLeft(line[end:], " \t"), true
+	return strings.TrimLeft(line[end:], " \t"), true
 }
 
 func parseMarkdownListItem(line string) (string, string, bool) {
@@ -384,11 +380,7 @@ func wrapMarkdownBlock(block markdownBlock, width int) []Line {
 		}
 		return lines
 	case markdownBlockHeading:
-		style := Style{Bold: true}
-		if block.headingLevel <= 2 {
-			style.Foreground = ForegroundStrong
-		}
-		return WrapSpans(parseInline(block.lines[0], style), width)
+		return WrapSpans(parseInline(block.lines[0], Style{Bold: true, Foreground: ForegroundHeading}), width)
 	case markdownBlockThematicBreak:
 		return []Line{{Spans: []Span{{Text: strings.Repeat("─", width)}}, ThematicBreak: true}}
 	case markdownBlockBlockQuote:
@@ -430,7 +422,7 @@ func wrapMarkdownListItem(prefix, content string, width int) []Line {
 	contentSpans := ParseInline(content)
 	prefixWidth := Width(prefix)
 	if prefixWidth >= width {
-		spans := []Span{{Text: prefix}}
+		spans := []Span{{Text: prefix, Style: Style{Foreground: ForegroundHeading}}}
 		for _, span := range contentSpans {
 			spans = AppendSpan(spans, span.Text, span.Style)
 		}
@@ -443,7 +435,7 @@ func wrapMarkdownListItem(prefix, content string, width int) []Line {
 		if index == 0 {
 			linePrefix = prefix
 		}
-		spans := []Span{{Text: linePrefix}}
+		spans := []Span{{Text: linePrefix, Style: Style{Foreground: ForegroundHeading}}}
 		for _, span := range wrapped[index].Spans {
 			spans = AppendSpan(spans, span.Text, span.Style)
 		}
@@ -527,7 +519,7 @@ func wrapMarkdownTableRow(cells [][]Span, alignments []markdownTableAlignment, w
 		var spans []Span
 		for column := range cells {
 			if column > 0 {
-				spans = AppendSpan(spans, "│", Style{})
+				spans = AppendSpan(spans, "│", Style{Foreground: ForegroundMuted})
 			}
 			spans = AppendSpan(spans, " ", Style{})
 
@@ -564,7 +556,7 @@ func markdownTableRule(widths []int) Line {
 	for index, width := range widths {
 		parts[index] = strings.Repeat("─", width+2)
 	}
-	return Line{Spans: []Span{{Text: strings.Join(parts, "┼")}}}
+	return Line{Spans: []Span{{Text: strings.Join(parts, "┼"), Style: Style{Foreground: ForegroundMuted}}}}
 }
 
 func wrapStackedMarkdownTable(table markdownTable, width int) []Line {
