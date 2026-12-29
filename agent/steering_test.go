@@ -33,7 +33,8 @@ func TestSteeringInterruptsToolWaitAndDeliversContinuation(t *testing.T) {
 			return Response{}, fmt.Errorf("unexpected provider call %d", calls)
 		}
 	})
-	engine := newTestEngine(t, provider, toolbox, Options{})
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, toolbox, Options{Prompts: prompts})
 
 	done := make(chan error, 1)
 	go func() {
@@ -41,9 +42,7 @@ func TestSteeringInterruptsToolWaitAndDeliversContinuation(t *testing.T) {
 		done <- err
 	}()
 	<-started
-	if !engine.Steer(TextContent("redirect")) {
-		t.Fatal("active engine rejected steering")
-	}
+	prompts.send(TextContent("redirect"))
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

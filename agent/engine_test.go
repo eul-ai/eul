@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -59,6 +60,40 @@ func (p *compactingProvider) Compact(ctx context.Context, request Request) (Comp
 	return p.compact(ctx, request)
 }
 
+type testPrompts struct {
+	mu     sync.Mutex
+	queue  []Content
+	queued chan struct{}
+}
+
+func newTestPrompts() *testPrompts {
+	return &testPrompts{queued: make(chan struct{})}
+}
+
+func (prompts *testPrompts) send(contents ...Content) {
+	prompts.mu.Lock()
+	defer prompts.mu.Unlock()
+	if len(prompts.queue) == 0 {
+		close(prompts.queued)
+	}
+	prompts.queue = append(prompts.queue, contents...)
+}
+
+func (prompts *testPrompts) NextPrompt() (Content, bool) {
+	prompts.mu.Lock()
+	defer prompts.mu.Unlock()
+	if len(prompts.queue) == 0 {
+		return nil, false
+	}
+	next := prompts.queue[0]
+	prompts.queue = prompts.queue[1:]
+	return next, true
+}
+
+func (prompts *testPrompts) PromptQueued() <-chan struct{} {
+	return prompts.queued
+}
+
 type fakeToolbox struct {
 	definitions  []ToolDefinition
 	presentation func(name, rawArguments string) ToolPresentation
@@ -110,7 +145,7 @@ func toolDefinitions(names ...string) []ToolDefinition {
 	return definitions
 }
 
-func TestEngineClearsQueuedSteeringAfterFailure(t *testing.T) {
+func TestEngineLeavesQueuedPromptsAfterFailure(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	failure := errors.New("provider failed")
@@ -128,7 +163,8 @@ func TestEngineClearsQueuedSteeringAfterFailure(t *testing.T) {
 		}
 		return Response{Text: "recovered"}, nil
 	})
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Prompts: prompts})
 	done := make(chan error, 1)
 	go func() {
 		_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
@@ -136,18 +172,13 @@ func TestEngineClearsQueuedSteeringAfterFailure(t *testing.T) {
 	}()
 
 	<-started
-	if !engine.Steer(TextContent("queued")) {
-		t.Fatal("active engine rejected steering")
-	}
+	prompts.send(TextContent("queued"))
 	close(release)
 	if err := <-done; !errors.Is(err, failure) {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if queued := engine.ClearSteering(); len(queued) != 0 {
-		t.Fatalf("stale steering = %+v", queued)
-	}
-	if engine.Steer(TextContent("late")) {
-		t.Fatal("failed engine accepted steering")
+	if _, ok := prompts.NextPrompt(); !ok {
+		t.Fatal("failed turn took the queued prompt")
 	}
 	result, err := engine.Run(context.Background(), TextContent("next"), discardEvents)
 	if err != nil || result.Text != "recovered" {

@@ -167,7 +167,7 @@ func (c *tuiController) goal(objective string) (bool, error) {
 		c.model.appendEntry(session.EntryInfo, "Goal set: "+objective)
 		return false, nil
 	}
-	return false, c.startTurn(agent.TextContent(objective))
+	return false, c.send(agent.TextContent(objective))
 }
 
 func (c *tuiController) showGoal() {
@@ -193,5 +193,5 @@ func (c *tuiController) clearGoal() {
 }
 
 func (c *tuiController) loadSkill(prompt string) (bool, error) {
-	return false, c.startTurn(agent.TextContent(prompt))
+	return false, c.send(agent.TextContent(prompt))
 }

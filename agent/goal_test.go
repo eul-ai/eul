@@ -49,7 +49,6 @@ func TestEngineGivesSteeringPriorityOverGoal(t *testing.T) {
 	goal := &Goal{}
 	started := make(chan struct{})
 	release := make(chan struct{})
-	var engine *Engine
 	provider := &scriptedProvider{t: t, steps: []providerStep{
 		func(_ context.Context, request Request, _ TextSink) (Response, error) {
 			assertUserInput(t, request, "start")
@@ -66,7 +65,8 @@ func TestEngineGivesSteeringPriorityOverGoal(t *testing.T) {
 			return Response{Text: "redirected"}, nil
 		},
 	}}
-	engine = newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal})
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal, Prompts: prompts})
 	if err := goal.Set("keep going"); err != nil {
 		t.Fatal(err)
 	}
@@ -80,9 +80,7 @@ func TestEngineGivesSteeringPriorityOverGoal(t *testing.T) {
 		done <- err
 	}()
 	<-started
-	if !engine.Steer(TextContent("user redirect")) {
-		t.Fatal("engine rejected steering")
-	}
+	prompts.send(TextContent("user redirect"))
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -96,7 +94,6 @@ func TestEngineDrainsSteeringBeforeGoalContinuation(t *testing.T) {
 	goal := &Goal{}
 	started := make(chan struct{})
 	release := make(chan struct{})
-	var engine *Engine
 	provider := &scriptedProvider{t: t, steps: []providerStep{
 		func(_ context.Context, request Request, _ TextSink) (Response, error) {
 			assertUserInput(t, request, "start")
@@ -120,7 +117,8 @@ func TestEngineDrainsSteeringBeforeGoalContinuation(t *testing.T) {
 			return Response{Text: "done"}, nil
 		},
 	}}
-	engine = newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal})
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal, Prompts: prompts})
 	if err := goal.Set("keep going"); err != nil {
 		t.Fatal(err)
 	}
@@ -134,23 +132,15 @@ func TestEngineDrainsSteeringBeforeGoalContinuation(t *testing.T) {
 		done <- err
 	}()
 	<-started
-	if !engine.Steer(TextContent("steer one")) || !engine.Steer(TextContent("steer two")) {
-		t.Fatal("engine rejected steering")
-	}
+	prompts.send(TextContent("steer one"), TextContent("steer two"))
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 
-	var continuations []EventKind
-	for _, event := range events {
-		if event.Kind == EventSteering || event.Kind == EventGoalContinuation {
-			continuations = append(continuations, event.Kind)
-		}
-	}
-	want := []EventKind{EventSteering, EventSteering, EventGoalContinuation}
-	if !slices.Equal(continuations, want) {
-		t.Fatalf("continuations = %v, want %v", continuations, want)
+	continuations := slices.DeleteFunc(eventKinds(events), func(kind EventKind) bool { return kind != EventGoalContinuation })
+	if len(continuations) != 1 {
+		t.Fatalf("goal continued %d times", len(continuations))
 	}
 }
 

@@ -50,8 +50,16 @@ func openTestSession(t *testing.T, handle *Handle, provider agent.Provider, warn
 		t.Fatal(err)
 	}
 	record := handle.Record()
-	conversation.Start(agent.New(provider, nil, agent.Options{Checkpoint: record.Agent}), subagent.NewManager(nil, record.Subagent))
+	conversation.Start(agent.New(provider, nil, agent.Options{Checkpoint: record.Agent, Prompts: conversation}), subagent.NewManager(nil, record.Subagent))
 	return conversation
+}
+
+func send(t *testing.T, s *Session, text string) {
+	t.Helper()
+	running := s.Running()
+	if started, err := s.Send(agent.TextContent(text)); err != nil || started == running {
+		t.Fatalf("started = %v, was running = %v, error = %v", started, running, err)
+	}
 }
 
 func waitSettled(t *testing.T, s *Session) error {
@@ -167,14 +175,12 @@ func TestSendStartsTurnAfterSavingActiveSession(t *testing.T) {
 	defer conversation.Close()
 
 	handle.closed = true
-	if err := conversation.Send(agent.TextContent("prompt")); err == nil || conversation.Running() || len(userTexts(conversation)) != 0 {
+	if started, err := conversation.Send(agent.TextContent("prompt")); err == nil || started || conversation.Running() || len(userTexts(conversation)) != 0 {
 		t.Fatalf("error = %v, running = %v, prompts = %q", err, conversation.Running(), userTexts(conversation))
 	}
 	handle.closed = false
 
-	if err := conversation.Send(agent.TextContent("prompt")); err != nil {
-		t.Fatal(err)
-	}
+	send(t, conversation, "prompt")
 	<-started
 	if !handle.Record().Active || !conversation.Running() || !slices.Equal(userTexts(conversation), []string{"prompt"}) {
 		t.Fatalf("active = %v, running = %v, prompts = %q", handle.Record().Active, conversation.Running(), userTexts(conversation))
@@ -185,7 +191,7 @@ func TestSendStartsTurnAfterSavingActiveSession(t *testing.T) {
 	}
 }
 
-func TestPromptsQueuedDuringCompactionRunAsSeparateTurns(t *testing.T) {
+func TestPromptsQueuedDuringCompactionReachModelInOrder(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var prompts []string
@@ -202,9 +208,7 @@ func TestPromptsQueuedDuringCompactionRunAsSeparateTurns(t *testing.T) {
 	})
 	defer conversation.Close()
 
-	if err := conversation.Send(agent.TextContent("first")); err != nil {
-		t.Fatal(err)
-	}
+	send(t, conversation, "first")
 	if err := waitSettled(t, conversation); err != nil {
 		t.Fatal(err)
 	}
@@ -213,9 +217,7 @@ func TestPromptsQueuedDuringCompactionRunAsSeparateTurns(t *testing.T) {
 	}
 	<-started
 	for _, prompt := range []string{"second", "third"} {
-		if err := conversation.Send(agent.TextContent(prompt)); err != nil {
-			t.Fatal(err)
-		}
+		send(t, conversation, prompt)
 	}
 	close(release)
 	if err := waitSettled(t, conversation); err != nil {
@@ -237,13 +239,9 @@ func TestFailedTurnKeepsQueuedPrompts(t *testing.T) {
 	}})
 	defer conversation.Close()
 
-	if err := conversation.Send(agent.TextContent("first")); err != nil {
-		t.Fatal(err)
-	}
+	send(t, conversation, "first")
 	<-started
-	if err := conversation.Send(agent.TextContent("retry this")); err != nil {
-		t.Fatal(err)
-	}
+	send(t, conversation, "retry this")
 	close(release)
 	if err := waitSettled(t, conversation); !errors.Is(err, failure) {
 		t.Fatalf("error = %v", err)
@@ -271,13 +269,9 @@ func TestQueuedPromptReachesModelOrEditorOnce(t *testing.T) {
 				return agent.Response{}, ctx.Err()
 			}})
 
-			if err := conversation.Send(agent.TextContent("first")); err != nil {
-				t.Fatal(err)
-			}
+			send(t, conversation, "first")
 			<-started
-			if err := conversation.Send(agent.TextContent("queued")); err != nil {
-				t.Fatal(err)
-			}
+			send(t, conversation, "queued")
 			close(release)
 			// A varying delay lands the take before, while and after the
 			// engine delivers the queued prompt.
@@ -296,6 +290,98 @@ func TestQueuedPromptReachesModelOrEditorOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestPromptSentWhileCancelingIsNotDelivered(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	conversation := openTestSession(t, createTestHandle(t), testProvider{generate: func(context.Context, agent.Request) (agent.Response, error) {
+		close(started)
+		<-release
+		return agent.Response{Text: "finished anyway"}, nil
+	}})
+	defer conversation.Close()
+
+	send(t, conversation, "first")
+	<-started
+	conversation.Interrupt()
+	send(t, conversation, "late")
+	close(release)
+	if err := waitSettled(t, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if queued := conversation.TakeQueued(); len(queued) != 1 || queued[0].Text() != "late" || !slices.Equal(userTexts(conversation), []string{"first"}) {
+		t.Fatalf("queued = %+v, transcript = %q", queued, userTexts(conversation))
+	}
+}
+
+func TestPromptQueuedAfterOthersWereTakenIsAnnounced(t *testing.T) {
+	conversation := openTestSession(t, createTestHandle(t), testProvider{})
+	defer conversation.Close()
+	isQueued := func(queued <-chan struct{}) bool {
+		select {
+		case <-queued:
+			return true
+		default:
+			return false
+		}
+	}
+
+	conversation.running = true
+	defer func() { conversation.running = false }()
+	waiting := conversation.PromptQueued()
+	conversation.TakeQueued()
+	if isQueued(waiting) {
+		t.Fatal("announced a prompt before one was queued")
+	}
+	send(t, conversation, "first")
+	if !isQueued(waiting) || !isQueued(conversation.PromptQueued()) {
+		t.Fatal("queued prompt was not announced")
+	}
+
+	conversation.TakeQueued()
+	waiting = conversation.PromptQueued()
+	if isQueued(waiting) {
+		t.Fatal("announced a prompt that was taken back")
+	}
+	send(t, conversation, "second")
+	if !isQueued(waiting) {
+		t.Fatal("prompt queued after the take was not announced")
+	}
+}
+
+func TestQueuedSkillPromptIsExpandedForModelOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("---\nname: review\ndescription: Review code\n---\nInstructions\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var prompts []string
+	conversation := openTestSession(t, createTestHandle(t), testProvider{generate: func(_ context.Context, request agent.Request) (agent.Response, error) {
+		if prompts = append(prompts, request.Inputs[len(request.Inputs)-1].PlainText()); len(prompts) == 1 {
+			close(started)
+			<-release
+		}
+		return agent.Response{Text: "done", State: []byte("state")}, nil
+	}})
+	defer conversation.Close()
+	conversation.info.Skills, _ = skill.Load(filepath.Dir(filepath.Dir(path)))
+
+	send(t, conversation, "first")
+	<-started
+	send(t, conversation, "/skill:review")
+	close(release)
+	if err := waitSettled(t, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if len(prompts) != 2 || !strings.Contains(prompts[1], "Instructions") || !slices.Equal(userTexts(conversation), []string{"first", "/skill:review"}) {
+		t.Fatalf("prompts = %q, transcript = %q", prompts, userTexts(conversation))
 	}
 }
 

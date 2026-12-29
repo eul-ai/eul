@@ -52,6 +52,7 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		SessionID:     record.ID,
 		Checkpoint:    record.Agent,
 		Save:          conversation.SaveCheckpoint,
+		Prompts:       conversation,
 		Inbox:         tool.NewSubagentInbox(subagents),
 		Settings:      settings,
 		Goal:          goal,

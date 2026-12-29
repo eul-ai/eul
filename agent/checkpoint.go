@@ -24,7 +24,7 @@ func (e *Engine) checkpointLocked() Checkpoint {
 		ContextUsage:  e.conversation.usage,
 		PendingInputs: slices.Clip(e.conversation.inputs),
 	}
-	if goal, ok := e.continuations.goal.State(); ok {
+	if goal, ok := e.goal.State(); ok {
 		checkpoint.Goal = &goal
 	}
 	return checkpoint

@@ -12,20 +12,21 @@ import (
 
 type operation func(context.Context, agent.EventSink) error
 
-// Send starts a turn with content, or queues it when a turn is running.
-func (s *Session) Send(content agent.Content) error {
+// Send starts a turn with content, or queues it when a turn is running. It
+// reports whether it started one.
+func (s *Session) Send(content agent.Content) (bool, error) {
 	if s.enqueue(content) {
-		return nil
+		return false, nil
 	}
 	if err := s.saveActive(); err != nil {
-		return err
+		return false, err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.transcript.AppendUser(content)
 	s.startLocked(s.prompt(content))
-	return nil
+	return true, nil
 }
 
 func (s *Session) Compact() error {
@@ -71,6 +72,42 @@ func (s *Session) Running() bool {
 	return s.running
 }
 
+// NextPrompt gives the engine the first queued prompt and moves it to the
+// transcript. A prompt whose skill cannot be read stays queued for a turn of its
+// own, which fails with the reason.
+func (s *Session) NextPrompt() (agent.Content, bool) {
+	s.mu.Lock()
+	if s.interrupted || len(s.queue) == 0 {
+		s.mu.Unlock()
+		return nil, false
+	}
+	prompt, err := expandSkill(s.queue[0], s.info.Skills)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, false
+	}
+	s.deliverLocked()
+	s.mu.Unlock()
+
+	s.publish(Update{Kind: UpdateDelivered})
+	return prompt, true
+}
+
+// PromptQueued returns a channel that is closed once a prompt is queued.
+func (s *Session) PromptQueued() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queue) > 0 {
+		queued := make(chan struct{})
+		close(queued)
+		return queued
+	}
+	if s.queued == nil {
+		s.queued = make(chan struct{})
+	}
+	return s.queued
+}
+
 func (s *Session) enqueue(content agent.Content) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,23 +115,26 @@ func (s *Session) enqueue(content agent.Content) bool {
 		return false
 	}
 
-	if s.steered == len(s.queue) && !s.interrupted && s.engine.Steer(content) {
-		s.steered++
-	}
 	s.queue = append(s.queue, content)
+	if s.queued != nil {
+		close(s.queued)
+		s.queued = nil
+	}
 	return true
 }
 
-// takeQueuedLocked trusts the engine about the steered prompts it has not
-// delivered. The others it already took from its queue, and the sink drops
-// them from s.queue when their delivery events arrive.
 func (s *Session) takeQueuedLocked() []agent.Content {
-	undelivered := s.engine.ClearSteering()
-	delivering := s.steered - len(undelivered)
-	taken := append(undelivered, s.queue[s.steered:]...)
-	s.queue = s.queue[:delivering]
-	s.steered = delivering
+	taken := s.queue
+	s.queue = nil
 	return taken
+}
+
+// deliverLocked moves the first queued prompt to the transcript.
+func (s *Session) deliverLocked() agent.Content {
+	prompt := s.queue[0]
+	s.queue = slices.Delete(s.queue, 0, 1)
+	s.transcript.AppendUser(prompt)
+	return prompt
 }
 
 func (s *Session) startLocked(run operation) {
@@ -120,16 +160,13 @@ func (s *Session) settle(err error) (context.Context, operation, bool) {
 	s.mu.Lock()
 	s.cancel()
 	s.transcript.FinishTurn(s.interrupted, err)
-	s.steered = 0
 	if !s.interrupted && err == nil && len(s.queue) > 0 {
-		next := s.queue[0]
-		s.queue = slices.Delete(s.queue, 0, 1)
-		s.transcript.AppendUser(next)
+		next := s.deliverLocked()
 		ctx, cancel := context.WithCancel(context.Background())
 		s.cancel = cancel
 		s.mu.Unlock()
 
-		s.publish(Update{Kind: UpdateEvent, Event: agent.Event{Kind: agent.EventSteering, Content: next}})
+		s.publish(Update{Kind: UpdateDelivered})
 		return ctx, func(ctx context.Context, sink agent.EventSink) error {
 			if err := s.saveActive(); err != nil {
 				return err
@@ -164,10 +201,6 @@ func (s *Session) prompt(content agent.Content) operation {
 func (s *Session) sink(event agent.Event) {
 	s.mu.Lock()
 	s.transcript.Apply(event)
-	if event.Kind == agent.EventSteering {
-		s.queue = slices.Delete(s.queue, 0, 1)
-		s.steered--
-	}
 	s.mu.Unlock()
 	s.publish(Update{Kind: UpdateEvent, Event: event})
 }

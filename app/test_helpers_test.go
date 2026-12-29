@@ -98,7 +98,7 @@ func (s *testSession) next() (session.Update, error) {
 
 // run sends prompt and waits for its turn to settle.
 func (s *testSession) run(prompt string) error {
-	if err := s.Send(agent.Content{{Kind: agent.ContentPartText, Text: prompt}}); err != nil {
+	if _, err := s.Send(agent.Content{{Kind: agent.ContentPartText, Text: prompt}}); err != nil {
 		return err
 	}
 	for {
@@ -206,4 +206,22 @@ func (caller *toolCaller) runtime() *backend.Runtime {
 func (caller *toolCaller) call(s *testSession, name, arguments string) (agent.Input, error) {
 	err := s.run("call " + name + " " + arguments)
 	return caller.result, err
+}
+
+type testPrompts struct {
+	prompts <-chan agent.Content
+	queued  <-chan struct{}
+}
+
+func (queue testPrompts) NextPrompt() (agent.Content, bool) {
+	select {
+	case prompt := <-queue.prompts:
+		return prompt, true
+	default:
+		return nil, false
+	}
+}
+
+func (queue testPrompts) PromptQueued() <-chan struct{} {
+	return queue.queued
 }

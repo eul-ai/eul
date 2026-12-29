@@ -19,6 +19,7 @@ type Options struct {
 	// Save is called whenever the conversation reaches a point it can resume
 	// from. An error ends the turn.
 	Save     func(Checkpoint) error
+	Prompts  PromptQueue
 	Inbox    Inbox
 	Settings *Settings
 	Goal     *Goal
@@ -39,7 +40,8 @@ type Engine struct {
 	settings      *Settings
 	instructions  string
 	conversation  conversationState
-	continuations continuationArbiter
+	goal          *Goal
+	prompts       PromptQueue
 	save          func(Checkpoint) error
 	inbox         Inbox
 }
@@ -82,9 +84,10 @@ func New(provider Provider, tools []Tool, options Options) *Engine {
 			usage:  options.Checkpoint.ContextUsage,
 			inputs: options.Checkpoint.PendingInputs,
 		},
-		continuations: continuationArbiter{goal: goal},
-		save:          options.Save,
-		inbox:         options.Inbox,
+		goal:    goal,
+		prompts: options.Prompts,
+		save:    options.Save,
+		inbox:   options.Inbox,
 	}
 }
 
@@ -98,11 +101,8 @@ func (e *Engine) Run(ctx context.Context, content Content, sink EventSink) (RunR
 		return RunResult{}, err
 	}
 
-	e.continuations.setRunning(true)
-	defer e.continuations.setRunning(false)
-
-	e.conversation.inputs = append(slices.Clip(e.conversation.inputs), NewUserInput(content...))
 	t := &turn{engine: e, ctx: ctx, sink: sink}
+	t.addUserInput(content)
 	return t.run()
 }
 
@@ -122,12 +122,4 @@ func (e *Engine) Compact(ctx context.Context, sink EventSink) error {
 
 	t := &turn{engine: e, ctx: ctx, sink: sink}
 	return t.compact()
-}
-
-func (e *Engine) Steer(content Content) bool {
-	return e.continuations.steer(content)
-}
-
-func (e *Engine) ClearSteering() []Content {
-	return e.continuations.clearSteering()
 }

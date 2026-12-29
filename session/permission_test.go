@@ -106,7 +106,7 @@ func TestInterruptDeniesNetworkAccess(t *testing.T) {
 
 	pending := authorizeAsync(context.Background(), conversation, "git push")
 	awaitPermissions(t, conversation, 1)
-	if err := conversation.Send(agent.TextContent("prompt")); err != nil {
+	if _, err := conversation.Send(agent.TextContent("prompt")); err != nil {
 		t.Fatal(err)
 	}
 	<-started

@@ -18,6 +18,8 @@ type UpdateKind uint8
 
 const (
 	UpdateEvent UpdateKind = iota
+	// UpdateDelivered reports that a queued prompt joined the conversation.
+	UpdateDelivered
 	UpdateSubagents
 	UpdatePermissions
 	UpdateSettled
@@ -64,8 +66,7 @@ type Info struct {
 // never sent while holding either.
 //
 // queue holds the prompts sent during a turn that the model has not
-// received. Its first steered prompts were handed to the engine, which
-// delivers them in order.
+// received. queued, if set, is closed when the next one arrives.
 type Session struct {
 	info          Info
 	settings      Settings
@@ -90,14 +91,14 @@ type Session struct {
 	interrupted    bool
 	cancel         context.CancelFunc
 	queue          []agent.Content
-	steered        int
+	queued         chan struct{}
 	permissions    []*PermissionRequest
 	networkAllowed bool
 }
 
 // New opens a session around a stored conversation. The engine and subagents
-// that Start hands it may already refer to its AuthorizeNetwork and
-// SaveCheckpoint.
+// that Start hands it may already refer to its AuthorizeNetwork,
+// SaveCheckpoint and queued prompts.
 func New(config Config) (*Session, error) {
 	record := config.Handle.Record()
 	history, err := config.History.Load(record.ID)

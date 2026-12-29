@@ -88,8 +88,6 @@ func (t *Transcript) Apply(event agent.Event) {
 		t.Append(EntryContext, "Context compacted")
 	case agent.EventGoalContinuation:
 		t.Append(EntryInfo, "Goal continuing")
-	case agent.EventSteering:
-		t.AppendUser(event.Content)
 	case agent.EventToolStart:
 		t.startTool(event.Call, event.Presentation)
 	case agent.EventToolUpdate:

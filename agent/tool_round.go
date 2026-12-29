@@ -17,9 +17,7 @@ func (t *turn) executeTools(calls []ToolCall) error {
 		return err
 	}
 
-	if next, ok := t.engine.continuations.nextAfterTools(); ok {
-		t.deliver(next)
-	}
+	t.takePrompt()
 	return nil
 }
 
@@ -32,13 +30,15 @@ func (t *turn) executeToolRound(calls []ToolCall) ([]Input, error) {
 		return unexecutedToolInputs(calls, err), err
 	}
 
-	steering := t.engine.continuations.beginToolRound()
-	defer t.engine.continuations.endToolRound(steering)
+	var steered <-chan struct{}
+	if t.engine.prompts != nil {
+		steered = t.engine.prompts.PromptQueued()
+	}
 
 	completions := make(chan toolCompletion, len(calls))
 	for index, call := range calls {
 		go func() {
-			completions <- toolCompletion{index: index, result: t.executeTool(call, steering)}
+			completions <- toolCompletion{index: index, result: t.executeTool(call, steered)}
 		}()
 	}
 
@@ -64,7 +64,7 @@ func unexecutedToolInputs(calls []ToolCall, cause error) []Input {
 	return inputs
 }
 
-func (t *turn) executeTool(call ToolCall, steering <-chan struct{}) ToolResult {
+func (t *turn) executeTool(call ToolCall, steered <-chan struct{}) ToolResult {
 	tool, ok := t.engine.tools[call.Name]
 	if !ok {
 		return ToolResult{CallID: call.ID, Tool: call.Name, Output: fmt.Sprintf("unknown tool %q", call.Name), IsError: true}
@@ -73,7 +73,7 @@ func (t *turn) executeTool(call ToolCall, steering <-chan struct{}) ToolResult {
 	result, err := tool.Execute(t.ctx, ToolRun{
 		Arguments: call.Arguments,
 		Update:    func(presentation ToolPresentation) { t.tools.update(call, presentation) },
-		Steered:   steering,
+		Steered:   steered,
 	})
 	switch ctxErr := t.ctx.Err(); {
 	case err == nil:

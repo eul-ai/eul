@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const goalContinuationPrompt = `Continue the active goal. Take the next unfinished step, or call update_goal when complete.`
+
 type conversationState struct {
 	state  []byte
 	usage  Usage
@@ -162,8 +164,7 @@ func (t *turn) accept(response Response) (bool, error) {
 			return false, err
 		}
 	}
-	if next, ok := t.engine.continuations.nextBeforeSettle(); ok {
-		t.deliver(next)
+	if t.takePrompt() || t.continueGoal() {
 		return false, nil
 	}
 	return t.engine.inbox == nil || len(t.engine.inbox.Snapshot().MessageIDs) == 0, nil
@@ -183,13 +184,32 @@ func (t *turn) acknowledgeInbox(calls []ToolCall) error {
 	return t.engine.inbox.Acknowledge(t.inbox)
 }
 
-func (t *turn) deliver(next pendingContinuation) {
-	event := Event{Kind: EventSteering, Content: next.content}
-	if next.kind == continuationGoal {
-		event = Event{Kind: EventGoalContinuation}
+// takePrompt adds the next prompt the user queued to the conversation.
+func (t *turn) takePrompt() bool {
+	if t.engine.prompts == nil {
+		return false
 	}
-	t.sink(event)
-	t.engine.conversation.inputs = append(t.engine.conversation.inputs, NewUserInput(next.content...))
+
+	prompt, ok := t.engine.prompts.NextPrompt()
+	if ok {
+		t.addUserInput(prompt)
+	}
+	return ok
+}
+
+func (t *turn) continueGoal() bool {
+	goal, ok := t.engine.goal.State()
+	if !ok || goal.Complete {
+		return false
+	}
+
+	t.sink(Event{Kind: EventGoalContinuation})
+	t.addUserInput(TextContent(goalContinuationPrompt + "\n\nGoal: " + goal.Objective))
+	return true
+}
+
+func (t *turn) addUserInput(content Content) {
+	t.engine.conversation.inputs = append(t.engine.conversation.inputs, NewUserInput(content...))
 }
 
 func (t *turn) save() error {

@@ -103,20 +103,20 @@ func (s *fakeSession) Updates() <-chan session.Update {
 	return s.updates
 }
 
-func (s *fakeSession) Send(content agent.Content) error {
+func (s *fakeSession) Send(content agent.Content) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.running {
 		s.queue = append(s.queue, content)
-		return nil
+		return false, nil
 	}
 	if s.startErr != nil {
-		return s.startErr
+		return false, s.startErr
 	}
 	s.sent = append(s.sent, content)
 	s.transcript.AppendUser(content)
 	s.startLocked()
-	return nil
+	return true, nil
 }
 
 func (s *fakeSession) Compact() error {
@@ -245,10 +245,16 @@ func (s *fakeSession) event(event agent.Event) session.Update {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.transcript.Apply(event)
-	if event.Kind == agent.EventSteering {
-		s.queue = slices.Delete(s.queue, 0, 1)
-	}
 	return session.Update{Kind: session.UpdateEvent, Event: event}
+}
+
+// takePrompt moves the first queued prompt to the conversation.
+func (s *fakeSession) takePrompt() session.Update {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transcript.AppendUser(s.queue[0])
+	s.queue = slices.Delete(s.queue, 0, 1)
+	return session.Update{Kind: session.UpdateDelivered}
 }
 
 func (s *fakeSession) settle(err error) session.Update {

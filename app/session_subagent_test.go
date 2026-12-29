@@ -254,7 +254,9 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingChild(t *testing.T) 
 			return agent.Response{}, fmt.Errorf("unexpected provider call %d", calls)
 		}
 	})
-	engine := agent.New(provider, tools, agent.Options{Model: "model", Inbox: tool.NewSubagentInbox(manager)})
+	queued := make(chan struct{})
+	prompts := make(chan agent.Content, 1)
+	engine := agent.New(provider, tools, agent.Options{Model: "model", Inbox: tool.NewSubagentInbox(manager), Prompts: testPrompts{prompts: prompts, queued: queued}})
 
 	waitStarted := make(chan struct{})
 	done := make(chan error, 1)
@@ -267,9 +269,8 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingChild(t *testing.T) 
 		done <- err
 	}()
 	<-waitStarted
-	if !engine.Steer(agent.NewTextInput("redirect").Content) {
-		t.Fatal("active engine rejected steering")
-	}
+	prompts <- agent.TextContent("redirect")
+	close(queued)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

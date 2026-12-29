@@ -114,9 +114,6 @@ func (m *tuiModel) applyAgentEvent(event agent.Event) {
 	m.syncConversation()
 
 	switch event.Kind {
-	case agent.EventSteering:
-		m.syncQueue()
-		m.setActiveActivity(activity{kind: activityThinking})
 	case agent.EventAssistantReasoning:
 		m.setActiveActivity(activity{kind: activityThinking})
 	case agent.EventAssistantText:

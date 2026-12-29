@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"slices"
 	"sync"
 	"testing"
 )
@@ -35,16 +34,14 @@ func TestEngineQueuesSteeringDuringGenerationOneAtATime(t *testing.T) {
 			return Response{Text: "handled two", State: []byte("three")}, nil
 		},
 	}}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	var events []Event
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Prompts: prompts})
 	done := make(chan struct {
 		result RunResult
 		err    error
 	}, 1)
 	go func() {
-		result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
-			events = append(events, event)
-		})
+		result, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
 		done <- struct {
 			result RunResult
 			err    error
@@ -52,25 +49,10 @@ func TestEngineQueuesSteeringDuringGenerationOneAtATime(t *testing.T) {
 	}()
 
 	<-started
-	if !engine.Steer(TextContent("steer one")) || !engine.Steer(TextContent("steer two")) {
-		t.Fatal("active engine rejected steering")
-	}
+	prompts.send(TextContent("steer one"), TextContent("steer two"))
 	close(release)
-	outcome := <-done
-	if outcome.err != nil || outcome.result.Text != "handled two" {
+	if outcome := <-done; outcome.err != nil || outcome.result.Text != "handled two" {
 		t.Fatalf("result = %+v, error = %v", outcome.result, outcome.err)
-	}
-	var delivered []string
-	for _, event := range events {
-		if event.Kind == EventSteering {
-			delivered = append(delivered, NewUserInput(event.Content...).PlainText())
-		}
-	}
-	if !slices.Equal(delivered, []string{"steer one", "steer two"}) {
-		t.Fatalf("delivered steering = %q", delivered)
-	}
-	if engine.Steer(TextContent("too late")) {
-		t.Fatal("completed engine accepted steering")
 	}
 }
 
@@ -96,29 +78,20 @@ func TestEnginePreservesImageSteeringContent(t *testing.T) {
 			return Response{Text: "done", State: []byte("two")}, nil
 		},
 	}}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Prompts: prompts})
 	done := make(chan error, 1)
-	var delivered Content
 	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
-			if event.Kind == EventSteering {
-				delivered = event.Content
-			}
-		})
+		_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
 		done <- err
 	}()
 
 	<-started
-	if !engine.Steer(want) {
-		t.Fatal("active engine rejected image steering")
-	}
+	prompts.send(want)
 	close(release)
 
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(delivered, want) {
-		t.Fatalf("steering event content = %+v", delivered)
 	}
 }
 
@@ -156,20 +129,16 @@ func TestEngineDeliversSteeringAfterCompleteToolBatch(t *testing.T) {
 		<-releaseTool
 		return ToolResult{Output: "result " + call.Name}, nil
 	}}
-	engine := newTestEngine(t, provider, toolbox, Options{})
-	var events []Event
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, toolbox, Options{Prompts: prompts})
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
-			events = append(events, event)
-		})
+		_, err := engine.Run(context.Background(), TextContent("start"), discardEvents)
 		done <- err
 	}()
 
 	<-toolStarted
-	if !engine.Steer(TextContent("redirect")) {
-		t.Fatal("engine rejected steering during tool execution")
-	}
+	prompts.send(TextContent("redirect"))
 	close(releaseTool)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -177,32 +146,17 @@ func TestEngineDeliversSteeringAfterCompleteToolBatch(t *testing.T) {
 	if len(executions) != 2 {
 		t.Fatalf("tool executions = %d", len(executions))
 	}
-	steeringIndex := -1
-	toolEnds := 0
-	for index, event := range events {
-		switch event.Kind {
-		case EventToolEnd:
-			toolEnds++
-		case EventSteering:
-			steeringIndex = index
-			if toolEnds != 2 {
-				t.Fatalf("steering delivered after %d tool results", toolEnds)
-			}
-		}
-	}
-	if steeringIndex < 0 {
-		t.Fatal("missing steering delivery event")
-	}
 }
 
-func TestEngineClearsQueuedSteeringAfterCancellation(t *testing.T) {
+func TestEngineLeavesQueuedPromptsAfterCancellation(t *testing.T) {
 	started := make(chan struct{})
 	provider := streamingProviderFunc(func(ctx context.Context, _ Request, _ TextSink, _ TextSink, _ ToolCallSink) (Response, error) {
 		close(started)
 		<-ctx.Done()
 		return Response{}, ctx.Err()
 	})
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
+	prompts := newTestPrompts()
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Prompts: prompts})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -211,17 +165,12 @@ func TestEngineClearsQueuedSteeringAfterCancellation(t *testing.T) {
 	}()
 
 	<-started
-	if !engine.Steer(TextContent("queued")) {
-		t.Fatal("active engine rejected steering")
-	}
+	prompts.send(TextContent("queued"))
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if queued := engine.ClearSteering(); len(queued) != 0 {
-		t.Fatalf("stale steering = %+v", queued)
-	}
-	if engine.Steer(TextContent("late")) {
-		t.Fatal("canceled engine accepted steering")
+	if _, ok := prompts.NextPrompt(); !ok {
+		t.Fatal("canceled turn took the queued prompt")
 	}
 }

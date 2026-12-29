@@ -84,11 +84,17 @@ func (c *tuiController) cancelTurn() {
 	c.dirty = true
 }
 
-func (c *tuiController) startTurn(content agent.Content) error {
-	if err := c.model.session.Send(content); err != nil {
+func (c *tuiController) send(content agent.Content) error {
+	started, err := c.model.session.Send(content)
+	switch {
+	case err != nil:
 		return err
+	case started:
+		c.model.beginTurn(activityThinking)
+	default:
+		c.model.syncConversation()
+		c.model.syncQueue()
 	}
-	c.model.beginTurn(activityThinking)
 	return nil
 }
 
@@ -125,6 +131,10 @@ func (c *tuiController) handleUpdate(ctx context.Context, update session.Update)
 	switch update.Kind {
 	case session.UpdateEvent:
 		c.model.applyAgentEvent(update.Event)
+	case session.UpdateDelivered:
+		c.model.syncConversation()
+		c.model.syncQueue()
+		c.model.setActiveActivity(activity{kind: activityThinking})
 	case session.UpdateSubagents:
 		c.model.subagentStatus = sanitizeSubagentStatus(update.Subagents)
 	case session.UpdatePermissions:

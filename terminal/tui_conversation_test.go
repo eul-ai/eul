@@ -23,7 +23,6 @@ func (terminal *testTerminal) requireOrder(wants ...string) {
 }
 
 func TestQueuedPromptFollowsConversationUntilDelivered(t *testing.T) {
-	content := agent.Content{textPart("describe "), imagePart("png")}
 	terminal := newTestTerminal(t, 60, 20, nil)
 	terminal.startTurn()
 	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "answer"})
@@ -36,10 +35,9 @@ func TestQueuedPromptFollowsConversationUntilDelivered(t *testing.T) {
 		t.Fatal("cursor hidden while agent is running")
 	}
 
-	terminal.events(
-		agent.Event{Kind: agent.EventSteering, Content: content},
-		agent.Event{Kind: agent.EventAssistantText, Text: "adjusted"},
-	)
+	terminal.receive(terminal.session.takePrompt())
+	terminal.requireStatus("thinking")
+	terminal.events(agent.Event{Kind: agent.EventAssistantText, Text: "adjusted"})
 	terminal.requireOrder("work", "answer continues", "describe "+imageAttachmentLabel, "adjusted")
 	if strings.Contains(terminal.screen(), "Queued") {
 		t.Fatalf("screen = %s", terminal.screen())

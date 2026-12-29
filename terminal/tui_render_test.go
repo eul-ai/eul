@@ -66,7 +66,8 @@ func TestIncrementalConversationMatchesFreshOne(t *testing.T) {
 	terminal.requireFreshConversation()
 	terminal.submit("inspect another file")
 	terminal.requireFreshConversation()
-	step(agent.Event{Kind: agent.EventSteering, Content: agent.TextContent("inspect another file")})
+	terminal.receive(terminal.session.takePrompt())
+	terminal.requireFreshConversation()
 }
 
 func TestUnchangedBlocksAreNotRenderedAgain(t *testing.T) {

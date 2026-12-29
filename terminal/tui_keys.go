@@ -163,7 +163,10 @@ func (c *tuiController) submit() (bool, error) {
 	}
 	input := strings.TrimSpace(content.Text())
 	if content.HasImage() || !strings.HasPrefix(input, "/") {
-		return false, c.sendPrompt(content)
+		if err := c.send(content); err != nil {
+			return false, err
+		}
+		return false, c.finishSubmission(content)
 	}
 
 	command, arg, known := findCommand(c.model.commands, input)
@@ -185,22 +188,6 @@ func (c *tuiController) submit() (bool, error) {
 		return false, err
 	}
 	return exit, c.saveWhenIdle()
-}
-
-func (c *tuiController) sendPrompt(content agent.Content) error {
-	if !c.model.running {
-		if err := c.startTurn(content); err != nil {
-			return err
-		}
-		return c.finishSubmission(content)
-	}
-
-	if err := c.model.session.Send(content); err != nil {
-		return err
-	}
-	c.model.syncConversation()
-	c.model.syncQueue()
-	return c.finishSubmission(content)
 }
 
 func (c *tuiController) finishSubmission(content agent.Content) error {
