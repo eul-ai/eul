@@ -274,7 +274,7 @@ func TestNewAgentSessionWiresUpdateGoalToEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	goal, ok := opened.Goal()
-	if result.IsError || !ok || !goal.Complete {
+	if result.IsError || !ok || goal.Status != agent.GoalComplete {
 		t.Fatalf("result=%+v goal=%+v exists=%v", result, goal, ok)
 	}
 }

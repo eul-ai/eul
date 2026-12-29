@@ -12,7 +12,7 @@ import (
 )
 
 func TestTerminalTransitionQueuesCompletionAndFreesCapacity(t *testing.T) {
-	releases := make(chan struct{}, maxActive+1)
+	releases := make(chan struct{}, MaxActive+1)
 	manager := NewManager(func(ctx context.Context, task Task, _ func(agent.Usage)) (string, error) {
 		select {
 		case <-ctx.Done():
@@ -23,7 +23,7 @@ func TestTerminalTransitionQueuesCompletionAndFreesCapacity(t *testing.T) {
 	}, Checkpoint{})
 	defer manager.Close()
 
-	if _, err := manager.Start(testTasks(maxActive)); err != nil {
+	if _, err := manager.Start(testTasks(MaxActive)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.Start(testTasks(1)); err == nil {
@@ -52,7 +52,7 @@ func TestStartValidatesTasksBeforeMutation(t *testing.T) {
 		tasks []Task
 	}{
 		{name: "no tasks"},
-		{name: "too many tasks", tasks: testTasks(maxActive + 1)},
+		{name: "too many tasks", tasks: testTasks(MaxActive + 1)},
 		{name: "blank description", tasks: []Task{{Prompt: "task"}}},
 		{name: "blank prompt", tasks: []Task{{Description: "task"}}},
 	}

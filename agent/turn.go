@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const goalContinuationPrompt = `Continue the active goal. Take the next unfinished step, or call update_goal when complete.`
+const goalContinuationPrompt = `Continue the active goal. Take the next unfinished step, or call update_goal when it is complete or blocked.`
 
 type conversationState struct {
 	state  []byte
@@ -176,7 +176,7 @@ func (t *turn) acknowledgeInbox(calls []ToolCall) error {
 	}
 
 	if len(calls) > 0 {
-		t.engine.conversation.inputs = unexecutedToolInputs(calls, errors.New("tool execution has not completed"))
+		t.engine.conversation.inputs = toolErrorInputs(calls, "tool execution was interrupted; side effects may remain")
 	}
 	if err := t.save(); err != nil {
 		return err
@@ -192,20 +192,26 @@ func (t *turn) takePrompt() bool {
 
 	prompt, ok := t.engine.prompts.NextPrompt()
 	if ok {
-		t.addUserInput(prompt)
+		t.addPrompt(prompt)
 	}
 	return ok
 }
 
 func (t *turn) continueGoal() bool {
 	goal, ok := t.engine.goal.State()
-	if !ok || goal.Complete {
+	if !ok || goal.Status != GoalActive {
 		return false
 	}
 
 	t.sink(Event{Kind: EventGoalContinuation})
 	t.addUserInput(TextContent(goalContinuationPrompt + "\n\nGoal: " + goal.Objective))
 	return true
+}
+
+// addPrompt adds input from the user, which may unblock the goal.
+func (t *turn) addPrompt(content Content) {
+	t.engine.goal.unblock()
+	t.addUserInput(content)
 }
 
 func (t *turn) addUserInput(content Content) {

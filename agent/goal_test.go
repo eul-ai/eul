@@ -254,7 +254,7 @@ func TestEngineCompletionToolStopsGoalContinuation(t *testing.T) {
 		if call.Name != "update_goal" {
 			t.Fatalf("tool = %q", call.Name)
 		}
-		return ToolResult{Output: "Goal marked complete."}, goal.Complete()
+		return ToolResult{Output: "Goal marked complete."}, goal.End(GoalComplete)
 	}}
 	engine := newTestEngine(t, provider, toolbox, Options{Goal: goal})
 	if err := goal.Set("finish"); err != nil {
@@ -269,7 +269,7 @@ func TestEngineCompletionToolStopsGoalContinuation(t *testing.T) {
 		t.Fatalf("result=%+v calls=%d error=%v", result, provider.calls, err)
 	}
 	state, ok := goal.State()
-	if !ok || !state.Complete || slices.Contains(eventKinds(events), EventGoalContinuation) {
+	if !ok || state.Status != GoalComplete || slices.Contains(eventKinds(events), EventGoalContinuation) {
 		t.Fatalf("goal=%+v exists=%v events=%v", goal, ok, eventKinds(events))
 	}
 }
@@ -307,19 +307,54 @@ func TestEngineClearGoalDuringGenerationPreventsContinuation(t *testing.T) {
 	}
 }
 
-func TestGoalRejectsInactiveAndRepeatedCompletion(t *testing.T) {
+func TestEngineStopsBlockedGoalUntilUserInput(t *testing.T) {
 	goal := &Goal{}
-	if err := goal.Complete(); !errors.Is(err, ErrNoGoal) {
-		t.Fatalf("inactive completion error = %v", err)
+	provider := &scriptedProvider{t: t, steps: []providerStep{
+		func(_ context.Context, request Request, _ TextSink) (Response, error) {
+			assertUserInput(t, request, "start")
+			return Response{Text: "which database?"}, goal.End(GoalBlocked)
+		},
+		func(_ context.Context, request Request, _ TextSink) (Response, error) {
+			assertUserInput(t, request, "use the test database")
+			return Response{Text: "partial"}, nil
+		},
+		func(_ context.Context, request Request, _ TextSink) (Response, error) {
+			if len(request.Inputs) != 1 || !strings.Contains(request.Inputs[0].PlainText(), "finish the migration") {
+				t.Fatalf("goal continuation request = %+v", request)
+			}
+			return Response{Text: "done"}, goal.End(GoalComplete)
+		},
+	}}
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal})
+	if err := goal.Set("finish the migration"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := engine.Run(context.Background(), TextContent("start"), discardEvents); err != nil || provider.calls != 1 {
+		t.Fatalf("blocked run: calls=%d error=%v", provider.calls, err)
+	}
+	if state, _ := goal.State(); state.Status != GoalBlocked {
+		t.Fatalf("blocked goal = %+v", state)
+	}
+
+	if _, err := engine.Run(context.Background(), TextContent("use the test database"), discardEvents); err != nil || provider.calls != 3 {
+		t.Fatalf("unblocked run: calls=%d error=%v", provider.calls, err)
+	}
+}
+
+func TestGoalEndRequiresActiveGoal(t *testing.T) {
+	goal := &Goal{}
+	if err := goal.End(GoalComplete); !errors.Is(err, ErrNoActiveGoal) {
+		t.Fatalf("missing goal error = %v", err)
 	}
 	if err := goal.Set("finish"); err != nil {
 		t.Fatal(err)
 	}
-	if err := goal.Complete(); err != nil {
+	if err := goal.End(GoalComplete); err != nil {
 		t.Fatal(err)
 	}
-	if err := goal.Complete(); !errors.Is(err, ErrGoalAlreadyComplete) {
-		t.Fatalf("repeated completion error = %v", err)
+	if err := goal.End(GoalBlocked); !errors.Is(err, ErrNoActiveGoal) {
+		t.Fatalf("ended goal error = %v", err)
 	}
 }
 
@@ -332,7 +367,7 @@ func TestGoalReplacesObjective(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, ok := goal.State()
-	if !ok || state.Objective != "second" || state.Complete {
+	if !ok || state.Objective != "second" || state.Status != GoalActive {
 		t.Fatalf("replacement goal = %+v, exists=%v", state, ok)
 	}
 }
@@ -352,7 +387,7 @@ func TestEngineFailureRetainsGoal(t *testing.T) {
 		t.Fatalf("run error = %v", err)
 	}
 	state, ok := goal.State()
-	if !ok || state.Objective != "continue" || state.Complete {
+	if !ok || state.Objective != "continue" || state.Status != GoalActive {
 		t.Fatalf("goal after failure = %+v, exists=%v", state, ok)
 	}
 }
@@ -382,7 +417,7 @@ func TestEngineCancellationRetainsGoal(t *testing.T) {
 		t.Fatalf("run error = %v", err)
 	}
 	state, ok := goal.State()
-	if !ok || state.Objective != "continue" || state.Complete {
+	if !ok || state.Objective != "continue" || state.Status != GoalActive {
 		t.Fatalf("goal after cancellation = %+v, exists=%v", state, ok)
 	}
 }

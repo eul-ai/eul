@@ -6,7 +6,7 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
-const maxActive = 4
+const MaxActive = 4
 
 type Profile string
 

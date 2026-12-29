@@ -175,8 +175,10 @@ func (c *tuiController) showGoal() {
 	switch {
 	case !ok:
 		c.model.appendEntry(session.EntryInfo, "No goal is set")
-	case goal.Complete:
+	case goal.Status == agent.GoalComplete:
 		c.model.appendEntry(session.EntryInfo, "Goal complete: "+goal.Objective)
+	case goal.Status == agent.GoalBlocked:
+		c.model.appendEntry(session.EntryInfo, "Goal blocked: "+goal.Objective)
 	default:
 		c.model.appendEntry(session.EntryInfo, "Goal: "+goal.Objective)
 	}

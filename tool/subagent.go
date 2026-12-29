@@ -30,15 +30,15 @@ func launchDefinition(thinkingLevels map[subagent.Profile][]agent.ThinkingLevel)
 	taskSchema := strictObject(
 		field("description", "string", "Short progress label."),
 		field("prompt", "string", "Complete task with all needed context."),
-		nullable("model_profile", "string", "fast, balanced, or main; null inherits the parent."),
+		nullable("model_profile", "string", "fast for lookups, balanced for typical research, main for hard analysis; null uses main."),
 		nullable("thinking_level", "string", subagentThinkingLevelDescription(thinkingLevels)),
 	)
 
 	return agent.ToolDefinition{
 		Name:        launchToolName,
-		Description: "Launch 1-4 independent read-only research tasks, with at most 4 active. Results arrive automatically.",
+		Description: fmt.Sprintf("Launch independent read-only research tasks, with at most %d active. Results arrive automatically.", subagent.MaxActive),
 		Parameters: strictObject(
-			array("tasks", "1-4 independent tasks.", taskSchema),
+			array("tasks", fmt.Sprintf("1-%d independent tasks.", subagent.MaxActive), taskSchema),
 		),
 	}
 }
@@ -79,7 +79,7 @@ var cancelDefinition = agent.ToolDefinition{
 	Name:        cancelToolName,
 	Description: "Cancel active subagents.",
 	Parameters: strictObject(
-		array("ids", "1-4 active subagent IDs.", json.RawMessage(`{"type":"string"}`)),
+		array("ids", "Active subagent IDs.", json.RawMessage(`{"type":"string"}`)),
 	),
 }
 
@@ -218,7 +218,7 @@ func waitResultMessage(outcome subagent.WaitOutcome) string {
 	case subagent.WaitCompletion:
 		return "A subagent completion is available."
 	case subagent.WaitSteering:
-		return "Wait interrupted by steering. The subagents remain active. Address the steering input, then continue the original task; if it still requires their results and no independent work remains, call wait_for_subagent again instead of finishing."
+		return "Wait interrupted by steering. The subagents remain active. Address the steering input, then continue the original task; if it still requires their results and no independent work remains, call " + waitToolName + " again instead of finishing."
 	case subagent.WaitTimeout:
 		return "No subagent completion is available yet."
 	default:

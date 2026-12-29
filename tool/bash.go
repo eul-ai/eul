@@ -27,11 +27,11 @@ const (
 
 var bashToolDefinition = agent.ToolDefinition{
 	Name:        bashToolName,
-	Description: "Run a noninteractive Bash command.",
+	Description: "Run a noninteractive Bash command in a new shell in the working directory. Long output keeps only the end.",
 	Parameters: strictObject(
 		field("command", "string", "Command passed to bash -c."),
-		nullable("timeout", "integer", fmt.Sprintf("Timeout in seconds; null uses the default (%d seconds).", defaultBashTimeout/time.Second)),
-		field("network", "boolean", "Allow network access; true requires approval."),
+		nullable("timeout", "integer", fmt.Sprintf("Timeout in seconds; null uses %d, maximum %d.", defaultBashTimeout/time.Second, maximumBashTimeout/time.Second)),
+		field("network", "boolean", "Needed for any network access, including localhost; the user may be asked to approve."),
 	),
 }
 

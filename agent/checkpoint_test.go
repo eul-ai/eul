@@ -24,7 +24,7 @@ func TestEngineCheckpointRoundTrip(t *testing.T) {
 	if err := goal.Set("finish migration"); err != nil {
 		t.Fatal(err)
 	}
-	if err := goal.Complete(); err != nil {
+	if err := goal.End(GoalComplete); err != nil {
 		t.Fatal(err)
 	}
 
@@ -58,7 +58,7 @@ func TestEngineCheckpointRoundTrip(t *testing.T) {
 		t.Fatalf("inputs=%+v usage=%+v", restored.conversation.inputs, restored.conversation.usage)
 	}
 	state, ok := restoredGoal.State()
-	if !ok || state.Objective != "finish migration" || !state.Complete {
+	if !ok || state.Objective != "finish migration" || state.Status != GoalComplete {
 		t.Fatalf("goal=%+v exists=%v", state, ok)
 	}
 }

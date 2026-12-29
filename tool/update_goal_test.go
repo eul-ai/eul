@@ -7,18 +7,20 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
-func TestUpdateGoalMarksActiveGoalComplete(t *testing.T) {
-	goal := &agent.Goal{}
-	if err := goal.Set("finish"); err != nil {
-		t.Fatal(err)
-	}
-	result, err := NewUpdateGoal(goal).Execute(context.Background(), testRun(`{"status":"complete"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, _ := goal.State()
-	if result.IsError || !state.Complete {
-		t.Fatalf("result=%+v goal=%+v", result, state)
+func TestUpdateGoalEndsActiveGoal(t *testing.T) {
+	for _, status := range []agent.GoalStatus{agent.GoalComplete, agent.GoalBlocked} {
+		goal := &agent.Goal{}
+		if err := goal.Set("finish"); err != nil {
+			t.Fatal(err)
+		}
+		result, err := NewUpdateGoal(goal).Execute(context.Background(), testRun(`{"status":"`+string(status)+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, _ := goal.State()
+		if result.IsError || state.Status != status {
+			t.Fatalf("result=%+v goal=%+v", result, state)
+		}
 	}
 }
 
@@ -33,7 +35,7 @@ func TestUpdateGoalRejectsInvalidStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, _ := goal.State()
-	if !result.IsError || state.Complete {
+	if !result.IsError || state.Status != agent.GoalActive {
 		t.Fatalf("result=%+v goal=%+v", result, state)
 	}
 }
@@ -43,7 +45,7 @@ func TestUpdateGoalIgnoresInactiveGoal(t *testing.T) {
 	if err := complete.Set("finish"); err != nil {
 		t.Fatal(err)
 	}
-	if err := complete.Complete(); err != nil {
+	if err := complete.End(agent.GoalComplete); err != nil {
 		t.Fatal(err)
 	}
 

@@ -21,7 +21,7 @@ var readToolDefinition = agent.ToolDefinition{
 	Parameters: strictObject(
 		field("path", "string", "Relative or absolute file path."),
 		nullable("offset", "integer", "Starting line; null uses line 1."),
-		nullable("limit", "integer", "Maximum lines; null uses 2000."),
+		nullable("limit", "integer", fmt.Sprintf("Maximum lines; null uses the maximum of %d.", defaultMaxLines)),
 	),
 }
 

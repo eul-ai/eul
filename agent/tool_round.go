@@ -27,7 +27,7 @@ func (t *turn) executeToolRound(calls []ToolCall) ([]Input, error) {
 	}
 	if err := t.ctx.Err(); err != nil {
 		t.tools.failExcept(nil, err.Error())
-		return unexecutedToolInputs(calls, err), err
+		return toolErrorInputs(calls, "tool was not executed: "+err.Error()), err
 	}
 
 	var steered <-chan struct{}
@@ -51,13 +51,13 @@ func (t *turn) executeToolRound(calls []ToolCall) ([]Input, error) {
 	return inputs, t.ctx.Err()
 }
 
-func unexecutedToolInputs(calls []ToolCall, cause error) []Input {
+func toolErrorInputs(calls []ToolCall, output string) []Input {
 	inputs := make([]Input, len(calls))
 	for index, call := range calls {
 		inputs[index] = NewToolResultInput(ToolResult{
 			CallID:  call.ID,
 			Tool:    call.Name,
-			Output:  "tool was not executed: " + cause.Error(),
+			Output:  output,
 			IsError: true,
 		})
 	}

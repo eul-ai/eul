@@ -6,14 +6,19 @@ import (
 	"sync"
 )
 
-var (
-	ErrNoGoal              = errors.New("agent: no goal is set")
-	ErrGoalAlreadyComplete = errors.New("agent: goal is already complete")
+var ErrNoActiveGoal = errors.New("agent: no goal is active")
+
+type GoalStatus string
+
+const (
+	GoalActive   GoalStatus = "active"
+	GoalBlocked  GoalStatus = "blocked"
+	GoalComplete GoalStatus = "complete"
 )
 
 type GoalState struct {
-	Objective string `json:"objective"`
-	Complete  bool   `json:"complete"`
+	Objective string     `json:"objective"`
+	Status    GoalStatus `json:"status"`
 }
 
 type Goal struct {
@@ -30,7 +35,7 @@ func (goal *Goal) Set(objective string) error {
 	goal.mu.Lock()
 	defer goal.mu.Unlock()
 
-	goal.state = &GoalState{Objective: objective}
+	goal.state = &GoalState{Objective: objective, Status: GoalActive}
 	return nil
 }
 
@@ -48,18 +53,24 @@ func (goal *Goal) Clear() {
 	goal.restore(nil)
 }
 
-func (goal *Goal) Complete() error {
+// End stops the active goal and records why as its status.
+func (goal *Goal) End(status GoalStatus) error {
 	goal.mu.Lock()
 	defer goal.mu.Unlock()
 
-	switch {
-	case goal.state == nil:
-		return ErrNoGoal
-	case goal.state.Complete:
-		return ErrGoalAlreadyComplete
-	default:
-		goal.state.Complete = true
-		return nil
+	if goal.state == nil || goal.state.Status != GoalActive {
+		return ErrNoActiveGoal
+	}
+	goal.state.Status = status
+	return nil
+}
+
+func (goal *Goal) unblock() {
+	goal.mu.Lock()
+	defer goal.mu.Unlock()
+
+	if goal.state != nil && goal.state.Status == GoalBlocked {
+		goal.state.Status = GoalActive
 	}
 }
 

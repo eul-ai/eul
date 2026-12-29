@@ -21,7 +21,7 @@ const (
 )
 
 var (
-	errCanceled      = errors.New("subagent canceled by user")
+	errCanceled      = errors.New("subagent canceled")
 	errSessionClosed = errors.New("subagent interrupted by session shutdown")
 )
 
@@ -100,8 +100,8 @@ func (m *Manager) Start(tasks []Task) ([]JobStatus, error) {
 	if m.closed {
 		return nil, errors.New("subagent manager is closed")
 	}
-	if requested := len(m.active) + len(tasks); requested > maxActive {
-		return nil, fmt.Errorf("active subagents must not exceed %d (requested: %d)", maxActive, requested)
+	if requested := len(m.active) + len(tasks); requested > MaxActive {
+		return nil, fmt.Errorf("active subagents must not exceed %d (requested: %d)", MaxActive, requested)
 	}
 
 	started := time.Now()

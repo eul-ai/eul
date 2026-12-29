@@ -48,7 +48,7 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 	conversation.Start(agent.New(provider, tools, agent.Options{
 		Model:         config.Models.Main,
 		ContextWindow: main.ContextWindow,
-		Instructions:  systemPrompt(config),
+		Instructions:  systemPrompt(mainAgentInstructions, config),
 		SessionID:     record.ID,
 		Checkpoint:    record.Agent,
 		Save:          conversation.SaveCheckpoint,

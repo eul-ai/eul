@@ -102,7 +102,7 @@ func (e *Engine) Run(ctx context.Context, content Content, sink EventSink) (RunR
 	}
 
 	t := &turn{engine: e, ctx: ctx, sink: sink}
-	t.addUserInput(content)
+	t.addPrompt(content)
 	return t.run()
 }
 

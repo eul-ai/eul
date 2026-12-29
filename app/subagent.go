@@ -9,8 +9,6 @@ import (
 	"github.com/eul-ai/eul/tool"
 )
 
-const childAgentInstructions = "This is a read-only research task. Inspect and report findings, but do not modify files. The main agent will make any edits."
-
 func modelForProfile(models backend.Models, profile subagent.Profile) string {
 	switch profile {
 	case subagent.ProfileFast:
@@ -38,7 +36,7 @@ func (runner childRunner) run(ctx context.Context, task subagent.Task, progress 
 		Model:         modelForProfile(runner.config.Models, task.ModelProfile),
 		ContextWindow: model.ContextWindow,
 		Settings:      agent.NewSettings(task.ThinkingLevel, fastMode && model.FastMode),
-		Instructions:  systemPrompt(runner.config) + "\n\n" + childAgentInstructions,
+		Instructions:  systemPrompt(childAgentInstructions, runner.config),
 	})
 
 	var usage agent.Usage
