@@ -49,7 +49,9 @@ func (b Break) SourceSeparator() string {
 }
 
 type Line struct {
-	Spans         []Span
+	Spans []Span
+	// Indent is the width of what only lays out the start of the line.
+	Indent        int
 	Break         Break
 	FencedCode    bool
 	ThematicBreak bool
@@ -351,32 +353,12 @@ func ParseInline(source string) []Span {
 }
 
 func parseInline(source string, inherited Style) []Span {
-	return parseInlineSource(source, inherited, 0, nil)
-}
-
-// inlineOrigin locates parsed inline markdown in its source.
-type inlineOrigin struct {
-	// offsets holds the source offset of every byte of the parsed span text.
-	offsets []int
-	// styled holds the text between the markers of every code span and emphasis outside links, outer before nested.
-	styled []sourceRange
-}
-
-// parseInlineSource parses like parseInline and records in a non-nil origin where the result came from, where source
-// itself starts at offset base.
-func parseInlineSource(source string, inherited Style, base int, origin *inlineOrigin) []Span {
 	var spans []Span
 	appendText := func(start, end int, style Style) {
 		spans = AppendSpan(spans, source[start:end], style)
-		if origin == nil {
-			return
-		}
-		for offset := base + start; offset < base+end; offset++ {
-			origin.offsets = append(origin.offsets, offset)
-		}
 	}
 	appendNested := func(start, end int, style Style) {
-		for _, span := range parseInlineSource(source[start:end], style, base+start, origin) {
+		for _, span := range parseInline(source[start:end], style) {
 			spans = AppendSpan(spans, span.Text, span.Style)
 		}
 	}
@@ -442,9 +424,6 @@ func parseInlineSource(source string, inherited Style, base int, origin *inlineO
 			if closing > 0 {
 				appendPlain(index)
 				contentEnd := contentStart + closing
-				if origin != nil && inherited.Link == "" {
-					origin.styled = append(origin.styled, sourceRange{start: base + contentStart, end: base + contentEnd})
-				}
 				if style.Code {
 					appendText(contentStart, contentEnd, mergeStyles(inherited, style))
 				} else {

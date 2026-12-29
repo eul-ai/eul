@@ -13,10 +13,12 @@ type lineStyle struct {
 }
 
 // styledLine is a line of content that starts at column, with a label before it.
-// Its details are at the right edge, or behind the content.
+// Its details are at the right edge, or behind the content. The first indent cells
+// of the content only lay it out.
 type styledLine struct {
 	label         text.Span
 	column        int
+	indent        int
 	text          string
 	spans         []text.Span
 	details       []text.Span
@@ -91,5 +93,6 @@ func (line styledLine) fit(width int) screenRow {
 		write(span.Text, muted.withSpan(span.Style))
 	}
 	write(strings.Repeat(" ", margin), base)
+	content.start = min(content.end, content.start+line.indent)
 	return screenRow{text: value.String(), runs: runs, style: style, content: content}
 }

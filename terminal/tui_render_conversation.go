@@ -18,18 +18,8 @@ type conversationRow struct {
 	screen screenRow
 	// breakBefore is what separates the row from the previous one in the source.
 	breakBefore text.Break
-	markdown    *conversationMarkdown
-	// markdownRow is the position of the row among those of its markdown.
-	markdownRow int
 	// command is the call ID on the first row of a command.
 	command string
-}
-
-// conversationMarkdown is the source that a number of rows were rendered from.
-type conversationMarkdown struct {
-	source string
-	spaced bool
-	rows   int
 }
 
 type renderedConversationBlock struct {
@@ -45,16 +35,9 @@ func newConversationRow(line styledLine, width int) conversationRow {
 func renderConversationBlock(block session.Entry, width int, open bool) renderedConversationBlock {
 	sanitized := sanitizeEntry(block)
 	lines := conversationBlockLines(sanitized, width, open)
-	var markdown *conversationMarkdown
-	if source, ok := markdownSource(sanitized); ok && source != "" {
-		markdown = &conversationMarkdown{source: source, spaced: spacesMarkdown(block.Kind), rows: len(lines)}
-	}
-
 	rows := make([]conversationRow, len(lines))
 	for index, line := range lines {
 		rows[index] = newConversationRow(line, width)
-		rows[index].markdown = markdown
-		rows[index].markdownRow = index
 	}
 	if isCommand(block) {
 		rows[0].command = block.ToolCallID
@@ -74,7 +57,7 @@ func conversationBlocksEqual(left, right session.Entry) bool {
 func styledLines(lines []text.Line, style lineStyle) []styledLine {
 	styled := make([]styledLine, len(lines))
 	for index, line := range lines {
-		styled[index] = styledLine{text: line.Text(), spans: line.Spans, style: style, breakBefore: line.Break}
+		styled[index] = styledLine{text: line.Text(), spans: line.Spans, indent: line.Indent, style: style, breakBefore: line.Break}
 	}
 	return styled
 }

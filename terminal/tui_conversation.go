@@ -6,7 +6,6 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/terminal/text"
 )
 
 const (
@@ -233,7 +232,7 @@ func (v *conversationView) scrollToBottom() {
 	}
 }
 
-// selectedText returns the source of the selected rows.
+// selectedText returns the selected text without the breaks that wrapping added.
 func (v *conversationView) selectedText(bounds selectionBounds) string {
 	endRow := min(len(v.rows)-1, bounds.end.row)
 	var selected strings.Builder
@@ -242,22 +241,7 @@ func (v *conversationView) selectedText(bounds selectionBounds) string {
 		if row > bounds.start.row {
 			selected.WriteString(current.breakBefore.SourceSeparator())
 		}
-		if current.markdown == nil {
-			selected.WriteString(selectedLineText(current.screen.text, row, bounds, current.screen.content))
-			continue
-		}
-
-		firstRow := row - current.markdownRow
-		selected.WriteString(text.MarkdownSelection(
-			current.markdown.source,
-			contentWidth(v.width, current.screen.content.start),
-			current.markdown.spaced,
-			bounds.start.row-firstRow,
-			bounds.start.column-current.screen.content.start,
-			bounds.end.row-firstRow,
-			bounds.end.column-current.screen.content.start,
-		))
-		row = firstRow + current.markdown.rows - 1
+		selected.WriteString(selectedLineText(current.screen.text, row, bounds, current.screen.content))
 	}
 	return selected.String()
 }

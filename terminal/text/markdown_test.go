@@ -4,7 +4,6 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -118,9 +117,6 @@ func TestSpacedMarkdownEvensOutBlankLines(t *testing.T) {
 			}
 			if !slices.Equal(got, test.want) {
 				t.Fatalf("lines = %q, want %q", got, test.want)
-			}
-			if selected := MarkdownSelection(test.source, 80, true, 0, 0, len(got), 0); selected != strings.Trim(test.source, "\n") {
-				t.Fatalf("selection = %q, want the source", selected)
 			}
 		})
 	}

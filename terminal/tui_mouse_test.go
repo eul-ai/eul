@@ -67,7 +67,7 @@ func TestDragDoesNotHighlightConversationPadding(t *testing.T) {
 	terminal.requireCopied("alpha")
 }
 
-func TestDragCopiesConversationSource(t *testing.T) {
+func TestDragCopiesShownText(t *testing.T) {
 	for _, test := range []struct {
 		name  string
 		width int
@@ -75,7 +75,11 @@ func TestDragCopiesConversationSource(t *testing.T) {
 		drag  [4]int
 		want  string
 	}{
-		{name: "markdown", width: 40, text: "Here is **some** text.\n\n- first **item**\n- second item", drag: [4]int{9, 1, 7, 3}, want: "**some** text.\n\n- first"},
+		{name: "markdown", width: 40, text: "Here is **some** text.\n\n- first **item**\n- second item", drag: [4]int{9, 1, 7, 3}, want: "some text.\n\n- first"},
+		{name: "code", width: 40, text: "Run `go vet`:\n```sh\ngo test\n```", drag: [4]int{0, 1, 39, 2}, want: "Run go vet:\ngo test"},
+		{name: "wrapped list item", width: 16, text: "- first item wraps\n- second", drag: [4]int{0, 1, 15, 3}, want: "- first item wraps\n- second"},
+		{name: "within wrapped list item", width: 16, text: "- first item wraps", drag: [4]int{0, 2, 15, 2}, want: "wraps"},
+		{name: "wrapped quote", width: 16, text: "> first quote wraps\n>\n> end", drag: [4]int{0, 1, 15, 4}, want: "first quote wraps\n\nend"},
 		{name: "backwards", width: 40, text: "alpha beta", drag: [4]int{5, 1, 1, 1}, want: "alpha"},
 		{name: "wrapped word", width: 8, text: "abcdefghij", drag: [4]int{0, 1, 7, 2}, want: "abcdefghij"},
 		{name: "wrapped spaces", width: 8, text: "abc  def", drag: [4]int{0, 1, 7, 2}, want: "abc  def"},
@@ -92,17 +96,12 @@ func TestDragCopiesConversationSource(t *testing.T) {
 	}
 }
 
-func TestDragCopiesAnswerAsWritten(t *testing.T) {
-	const answer = "Intro\n## Features\nFast\n\n\n\nSmall"
+func TestOnlyAnswersAreSpacedEvenly(t *testing.T) {
 	terminal := newTestTerminal(t, 40, 24, nil)
 	terminal.append(session.EntryUser, "one\n\n\ntwo")
-	terminal.append(session.EntryAssistant, "\n"+answer+"\n\n")
+	terminal.append(session.EntryAssistant, "\nIntro\n## Features\nFast\n\n\n\nSmall\n\n")
 	terminal.finishTool("read", agent.ToolPresentation{Arguments: "a.go"}, false)
 	terminal.requireRows(" one", "", "", " two", "", " Intro", "", " Features", "", " Fast", "", " Small", "")
-
-	terminal.drag(1, 6, 5, 12)
-	terminal.drag(1, 8, 4, 10)
-	terminal.requireCopied(answer, "## Features\nFast")
 }
 
 func TestDragCopiesAcrossBlocks(t *testing.T) {
@@ -112,7 +111,7 @@ func TestDragCopiesAcrossBlocks(t *testing.T) {
 	terminal.append(session.EntryAssistant, "the **last** answer")
 	terminal.render()
 	terminal.drag(5, 1, 8, 5)
-	terminal.requireCopied("**first** answer\n\nplain notice\n\nthe **last**")
+	terminal.requireCopied("first answer\n\nplain notice\n\nthe last")
 }
 
 func TestDragCopiesContentWithoutLabelsAndDetails(t *testing.T) {
@@ -130,7 +129,7 @@ func TestDragCopiesContentWithoutLabelsAndDetails(t *testing.T) {
 		last := terminal.frame().layout.conversationHeight - 1
 		terminal.drag(0, 0, width-1, last)
 		copied := terminal.copied()
-		want := "please **fix** it\n\nclient/retry.go\nfunc retry() {\n    return\ngo test ./...\nFAIL\n\nIt is **fixed**."
+		want := "please fix it\n\nclient/retry.go\nfunc retry() {\n    return\ngo test ./...\nFAIL\n\nIt is fixed."
 		if len(copied) != 1 || strings.Trim(copied[0], "\n") != want {
 			t.Fatalf("at width %d copied %q, want %q", width, copied, want)
 		}
@@ -148,7 +147,7 @@ func TestDragFromEdgeCopiesWrappedAnswer(t *testing.T) {
 			t.Fatalf("answer did not wrap at width %d", width)
 		}
 		terminal.drag(0, 1, width-1, rows)
-		terminal.requireCopied(answer)
+		terminal.requireCopied(strings.ReplaceAll(answer, "**", ""))
 	}
 }
 

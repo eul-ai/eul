@@ -18,7 +18,6 @@ const (
 type markdownBlock struct {
 	kind       markdownBlockKind
 	lines      []string
-	lineIndex  int
 	quoteDepth int
 	listPrefix string
 	table      markdownTable
@@ -65,7 +64,7 @@ func markdownBlocks(source string, spaced bool) []markdownBlock {
 			continue
 		}
 		if len(result) > 0 && (blank || block.kind == markdownBlockHeading || result[len(result)-1].kind == markdownBlockHeading) {
-			result = append(result, markdownBlock{kind: markdownBlockBlank, lines: []string{""}, lineIndex: block.lineIndex})
+			result = append(result, markdownBlock{kind: markdownBlockBlank, lines: []string{""}})
 		}
 		result = append(result, block)
 		blank = false
@@ -86,7 +85,7 @@ func parseMarkdownBlocks(source string) []markdownBlock {
 			for index < len(sourceLines) && strings.TrimSpace(sourceLines[index]) != "```" {
 				index++
 			}
-			blocks = append(blocks, markdownBlock{kind: markdownBlockFencedCode, lines: sourceLines[start:index], lineIndex: start})
+			blocks = append(blocks, markdownBlock{kind: markdownBlockFencedCode, lines: sourceLines[start:index]})
 			if index < len(sourceLines) {
 				index++
 			}
@@ -95,33 +94,33 @@ func parseMarkdownBlocks(source string) []markdownBlock {
 			for index < len(sourceLines) && sourceLines[index] == "" {
 				index++
 			}
-			blocks = append(blocks, markdownBlock{kind: markdownBlockBlank, lines: sourceLines[start:index], lineIndex: start})
+			blocks = append(blocks, markdownBlock{kind: markdownBlockBlank, lines: sourceLines[start:index]})
 		default:
 			if content, ok := parseMarkdownHeading(line); ok {
-				blocks = append(blocks, markdownBlock{kind: markdownBlockHeading, lines: []string{content}, lineIndex: index})
+				blocks = append(blocks, markdownBlock{kind: markdownBlockHeading, lines: []string{content}})
 				index++
 				continue
 			}
 			if isMarkdownThematicBreak(line) {
-				blocks = append(blocks, markdownBlock{kind: markdownBlockThematicBreak, lineIndex: index})
+				blocks = append(blocks, markdownBlock{kind: markdownBlockThematicBreak})
 				index++
 				continue
 			}
 			if depth, content, ok := parseMarkdownBlockQuote(line); ok {
 				blocks = append(blocks, markdownBlock{
-					kind: markdownBlockBlockQuote, lines: []string{content}, lineIndex: index, quoteDepth: depth,
+					kind: markdownBlockBlockQuote, lines: []string{content}, quoteDepth: depth,
 				})
 				index++
 				continue
 			}
 			if table, end, ok := parseMarkdownTable(sourceLines, index); ok {
-				blocks = append(blocks, markdownBlock{kind: markdownBlockTable, lineIndex: index, table: table})
+				blocks = append(blocks, markdownBlock{kind: markdownBlockTable, table: table})
 				index = end
 				continue
 			}
 			if prefix, content, ok := parseMarkdownListItem(line); ok {
 				blocks = append(blocks, markdownBlock{
-					kind: markdownBlockListItem, lines: []string{content}, lineIndex: index, listPrefix: prefix,
+					kind: markdownBlockListItem, lines: []string{content}, listPrefix: prefix,
 				})
 				index++
 				continue
@@ -131,7 +130,7 @@ func parseMarkdownBlocks(source string) []markdownBlock {
 			for index < len(sourceLines) && !startsMarkdownBlock(sourceLines, index) {
 				index++
 			}
-			blocks = append(blocks, markdownBlock{kind: markdownBlockParagraph, lines: sourceLines[start:index], lineIndex: start})
+			blocks = append(blocks, markdownBlock{kind: markdownBlockParagraph, lines: sourceLines[start:index]})
 		}
 	}
 	return blocks
@@ -422,13 +421,14 @@ func wrapMarkdownBlockQuote(depth int, content string, width int) []Line {
 	prefixStyle := Style{Foreground: ForegroundMuted}
 	if content == "" {
 		prefix := Truncate(strings.TrimRight(strings.Repeat("│ ", depth), " "), width, false)
-		return []Line{{Spans: AppendSpan(nil, prefix, prefixStyle)}}
+		return []Line{{Spans: AppendSpan(nil, prefix, prefixStyle), Indent: Width(prefix)}}
 	}
 
 	prefix := markdownQuotePrefix(depth, width)
 	prefixWidth := Width(prefix)
 	wrapped := WrapSpans(ParseInline(content), width-prefixWidth)
 	for index := range wrapped {
+		wrapped[index].Indent = prefixWidth
 		spans := AppendSpan(nil, prefix, prefixStyle)
 		for _, span := range wrapped[index].Spans {
 			spans = AppendSpan(spans, span.Text, span.Style)
@@ -455,9 +455,10 @@ func wrapMarkdownListItem(prefix, content string, width int) []Line {
 
 	wrapped := WrapSpans(contentSpans, width-prefixWidth)
 	for index := range wrapped {
-		linePrefix := strings.Repeat(" ", prefixWidth)
-		if index == 0 {
-			linePrefix = prefix
+		linePrefix := prefix
+		if index > 0 {
+			linePrefix = strings.Repeat(" ", prefixWidth)
+			wrapped[index].Indent = prefixWidth
 		}
 		spans := []Span{{Text: linePrefix, Style: Style{Foreground: ForegroundHeading}}}
 		for _, span := range wrapped[index].Spans {
