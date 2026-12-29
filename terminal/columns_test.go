@@ -69,6 +69,29 @@ func TestRuleFillsRowAfterMessage(t *testing.T) {
 	}
 }
 
+func TestRulesEncloseInputAndPicker(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 24, nil)
+	rule := strings.Repeat("─", 40)
+	requireRules := func() {
+		t.Helper()
+		layout := terminal.frame().layout
+		if above, below := terminal.rowsAt(layout.messageRow, 1)[0], terminal.rowsAt(layout.statusRow-1, 1)[0]; above != rule || below != rule {
+			t.Fatalf("rules = %q and %q\n%s", above, below, terminal.screen())
+		}
+		if want := layout.inputRow + layout.inputHeight + layout.pickerHeight; layout.statusRow-1 != want {
+			t.Fatalf("lower rule is at row %d, want %d", layout.statusRow-1, want)
+		}
+	}
+
+	terminal.render()
+	requireRules()
+	terminal.typeText("/")
+	if len(terminal.pickerRows()) == 0 {
+		t.Fatal("picker is closed")
+	}
+	requireRules()
+}
+
 func TestInputErrorDoesNotHideRunningTurn(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 12, &fakeSession{thinkingErr: errors.New("update failed")})
 	terminal.startTurn()

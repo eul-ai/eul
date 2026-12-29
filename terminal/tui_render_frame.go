@@ -61,6 +61,7 @@ func composeFrameRows(model *tuiModel, input renderedInput, layout tuiLayout) []
 	}
 	if layout.messageRow > 0 {
 		rows[layout.messageRow-1] = inputRule(renderMessage(model), width)
+		rows[layout.statusRow-2] = inputRule(styledLine{}, width)
 	}
 	return rows
 }

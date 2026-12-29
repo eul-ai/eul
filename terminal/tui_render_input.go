@@ -26,7 +26,7 @@ type renderedInput struct {
 }
 
 // calculateLayout keeps one row above the input for a rule with messages, and
-// leaves one blank above the status.
+// one above the status for a rule that closes the input and its picker.
 func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout {
 	if height <= 0 {
 		return tuiLayout{}
@@ -111,7 +111,7 @@ func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
 	return input, calculateLayout(model.height, len(input.lines), pickerHeight, jobHeight)
 }
 
-// inputRule draws a line above the input, after the message if there is one.
+// inputRule draws a line around the input, after the message if there is one.
 func inputRule(message styledLine, width int) screenRow {
 	row := message.fit(width)
 	start := 0
