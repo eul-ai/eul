@@ -7,6 +7,8 @@ import (
 	"github.com/eul-ai/eul/terminal/text"
 )
 
+const minimumSpacedConversation = 5
+
 type tuiLayout struct {
 	conversationHeight int
 	jobRow             int
@@ -26,7 +28,8 @@ type renderedInput struct {
 }
 
 // calculateLayout keeps one row above the input for a rule with messages, and
-// one above the status for a rule that closes the input and its picker.
+// one above the status for a rule that closes the input and its picker. A blank
+// row sets these apart from the conversation, unless that is small.
 func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout {
 	if height <= 0 {
 		return tuiLayout{}
@@ -47,11 +50,14 @@ func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout
 	jobHeight = max(0, min(jobHeight, height-pickerHeight-5))
 	inputHeight = max(1, min(inputHeight, height-pickerHeight-jobHeight-3))
 	conversationHeight := height - inputHeight - pickerHeight - jobHeight - 3
+	messageRow := conversationHeight + jobHeight + 1
+	if conversationHeight >= minimumSpacedConversation {
+		conversationHeight--
+	}
 	jobRow := 0
 	if jobHeight > 0 {
 		jobRow = conversationHeight + 1
 	}
-	messageRow := conversationHeight + jobHeight + 1
 	inputRow := messageRow + 1
 	pickerRow := 0
 	if pickerHeight > 0 {

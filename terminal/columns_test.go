@@ -92,6 +92,27 @@ func TestRulesEncloseInputAndPicker(t *testing.T) {
 	requireRules()
 }
 
+func TestBlankRowSeparatesInputFromContentAbove(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		height int
+		jobs   int
+		blank  int
+	}{
+		{name: "conversation", height: 24, blank: 1},
+		{name: "jobs", height: 24, jobs: 3, blank: 1},
+		{name: "small", height: 7},
+		{name: "small with jobs", height: 9, jobs: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			layout := calculateLayout(test.height, 1, 0, test.jobs)
+			if blank := layout.messageRow - 1 - layout.conversationHeight - layout.jobHeight; blank != test.blank || layout.jobHeight != test.jobs {
+				t.Fatalf("layout = %+v, blank rows = %d, want %d", layout, blank, test.blank)
+			}
+		})
+	}
+}
+
 func TestInputErrorDoesNotHideRunningTurn(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 12, &fakeSession{thinkingErr: errors.New("update failed")})
 	terminal.startTurn()
