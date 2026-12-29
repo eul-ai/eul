@@ -32,6 +32,8 @@ type ToolDiffLine struct {
 }
 
 type ToolPresentation struct {
+	// Label says what the call does in the words of the model, if it gave any.
+	Label     string         `json:"label,omitempty"`
 	Arguments string         `json:"arguments"`
 	Lines     []string       `json:"lines"`
 	Diff      []ToolDiffLine `json:"diff"`
@@ -41,7 +43,8 @@ type ToolPresentation struct {
 }
 
 func (presentation ToolPresentation) Equal(other ToolPresentation) bool {
-	return presentation.Arguments == other.Arguments &&
+	return presentation.Label == other.Label &&
+		presentation.Arguments == other.Arguments &&
 		presentation.Outcome == other.Outcome &&
 		presentation.TailLines == other.TailLines &&
 		presentation.Elapsed == other.Elapsed &&

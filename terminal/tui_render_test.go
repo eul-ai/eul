@@ -86,7 +86,7 @@ func TestConversationSeparatesBlocksButNotTools(t *testing.T) {
 	terminal.finishTool("read", agent.ToolPresentation{Arguments: "b.go"}, false)
 	terminal.append(session.EntryAssistant, "answer")
 	terminal.render()
-	want := []string{"", " user", "", " summary", "", " read a.go", " bash ls", " read b.go", "", " answer", ""}
+	want := []string{"", " user", "", " summary", " read a.go", " bash ls", " read b.go", "", " answer", ""}
 	if rows := terminal.rowsAt(1, len(want)); !slices.Equal(rows, want) {
 		t.Fatalf("rows = %q, want %q", rows, want)
 	}

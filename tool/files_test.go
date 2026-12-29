@@ -35,7 +35,7 @@ func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 		{tool: readTool, required: []string{"path", "offset", "limit"}, properties: map[string]any{"path": "string", "offset": []any{"integer", "null"}, "limit": []any{"integer", "null"}}},
 		{tool: writeTool, required: []string{"path", "content"}, properties: map[string]any{"path": "string", "content": "string"}},
 		{tool: editTool, required: []string{"path", "old_text", "new_text", "all"}, properties: map[string]any{"path": "string", "old_text": "string", "new_text": "string", "all": "boolean"}},
-		{tool: bashTool, required: []string{"command", "wait", "network"}, properties: map[string]any{"command": "string", "wait": []any{"integer", "null"}, "network": "boolean"}},
+		{tool: bashTool, required: []string{"label", "command", "wait", "network"}, properties: map[string]any{"label": "string", "command": "string", "wait": []any{"integer", "null"}, "network": "boolean"}},
 	}
 	for _, test := range tests {
 		definition := test.tool.Definition()
@@ -80,9 +80,8 @@ func TestFileToolPresentationArguments(t *testing.T) {
 		NewRead(t.TempDir()).Presentation(raw),
 		NewWrite(t.TempDir()).Presentation(raw),
 		NewEdit(t.TempDir()).Presentation(raw),
-		bashPresentation("cd app\ngo test ./...\n"),
 	}
-	wantArguments := []string{"demo.go", "demo.go", "demo.go", "cd app ↵ go test ./..."}
+	wantArguments := []string{"demo.go", "demo.go", "demo.go"}
 	for index, presentation := range presentations {
 		if presentation.Arguments != wantArguments[index] {
 			t.Fatalf("presentation %d = %+v", index, presentation)

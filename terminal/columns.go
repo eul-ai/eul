@@ -4,7 +4,9 @@ import "github.com/eul-ai/eul/terminal/text"
 
 const (
 	// sideMargin is the space left and right of all text.
-	sideMargin      = 1
+	sideMargin = 1
+	// maxToolRowWidth keeps tool calls short in wide windows.
+	maxToolRowWidth = 100
 	detailSeparator = "  "
 )
 

@@ -24,7 +24,7 @@ const (
 )
 
 func bashDefinition(canMove bool) agent.ToolDefinition {
-	description := "Run a noninteractive Bash command in a new shell in the working directory. Long output keeps only the end."
+	description := "Run a noninteractive Bash command in a new shell. It starts in the working directory, so do not cd there first. Long output keeps only the end."
 	wait := "Seconds until the command is killed"
 	if canMove {
 		description += " A command that outlasts wait, or that is running when the user sends a message, continues in the background and its result arrives automatically; do not poll for it. Start servers and watchers with wait 0 instead of &."
@@ -34,6 +34,7 @@ func bashDefinition(canMove bool) agent.ToolDefinition {
 		Name:        bashToolName,
 		Description: description,
 		Parameters: strictObject(
+			field("label", "string", "What the command does, in 3 to 10 words. The user sees this instead of the command, for example: List the backend packages"),
 			field("command", "string", "Command passed to bash -c."),
 			nullable("wait", "integer", fmt.Sprintf("%s; null uses %d, maximum %d.", wait, defaultBashWait/time.Second, maximumBashWait/time.Second)),
 			field("network", "boolean", "Needed for any network access, including localhost; the user may be asked to approve."),
@@ -50,6 +51,7 @@ type bashTool struct {
 }
 
 type bashArguments struct {
+	Label   string       `json:"label"`
 	Command string       `json:"command"`
 	Wait    *json.Number `json:"wait"`
 	Network bool         `json:"network"`
@@ -61,7 +63,7 @@ func NewBash(cwd string, authorizeNetwork NetworkAuthorizer, jobs *background.Ma
 	bash := bashTool{workspace: newWorkspace(cwd), authorizeNetwork: authorizeNetwork, background: jobs}
 	return spec[bashArguments]{
 		definition: bashDefinition(jobs != nil),
-		present:    presentBash,
+		present:    bash.present,
 		run:        bash.run,
 	}
 }
@@ -70,12 +72,12 @@ func (b bashTool) sandboxed() bool {
 	return b.authorizeNetwork != nil
 }
 
-func presentBash(args bashArguments) agent.ToolPresentation {
-	return bashPresentation(args.Command)
-}
-
-func bashPresentation(command string) agent.ToolPresentation {
-	return agent.ToolPresentation{Arguments: strings.ReplaceAll(strings.TrimSpace(command), "\n", " ↵ ")}
+func (b bashTool) present(args bashArguments) agent.ToolPresentation {
+	command := strings.TrimPrefix(strings.TrimSpace(args.Command), "cd "+b.workspace.cwd+" && ")
+	return agent.ToolPresentation{
+		Label:     strings.TrimSpace(args.Label),
+		Arguments: strings.ReplaceAll(command, "\n", " ↵ "),
+	}
 }
 
 func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun) (agent.ToolResult, error) {
@@ -93,12 +95,12 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 
 	capture := &tailCapture{}
 	if wait == 0 {
-		return b.runInBackground(args.Command, network, capture)
+		return b.runInBackground(args, network, capture)
 	}
 
 	started := time.Now()
 	present := func(output, outcome string) *agent.ToolPresentation {
-		presentation := bashOutputPresentation(args.Command, output, outcome, time.Since(started))
+		presentation := b.presentOutput(args, output, outcome, time.Since(started))
 		return &presentation
 	}
 	process, err := b.start(args.Command, network, capture)
@@ -109,9 +111,9 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 	}
 
 	stop := streamBashOutput(capture, process.started, func(output string, elapsed time.Duration) {
-		run.Update(bashOutputPresentation(args.Command, output, "", elapsed))
+		run.Update(b.presentOutput(args, output, "", elapsed))
 	})
-	id, killed := b.await(ctx, process, args.Command, wait, run.Steered)
+	id, killed := b.await(ctx, process, jobDescription(args), wait, run.Steered)
 	stop()
 
 	if id != "" {
@@ -128,12 +130,12 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 	return agent.ToolResult{Output: text, IsError: failed, Presentation: present(output, outcome)}, ctx.Err()
 }
 
-func (b bashTool) runInBackground(command string, network bool, capture *tailCapture) (agent.ToolResult, error) {
-	jobs, err := b.background.Start([]background.Job{commandJob(command, capture, func(ctx context.Context) (string, error) {
+func (b bashTool) runInBackground(args bashArguments, network bool, capture *tailCapture) (agent.ToolResult, error) {
+	jobs, err := b.background.Start([]background.Job{commandJob(jobDescription(args), capture, func(ctx context.Context) (string, error) {
 		if err := context.Cause(ctx); err != nil {
 			return err.Error(), err
 		}
-		process, err := b.start(command, network, capture)
+		process, err := b.start(args.Command, network, capture)
 		if err != nil {
 			return err.Error(), err
 		}
@@ -144,7 +146,7 @@ func (b bashTool) runInBackground(command string, network bool, capture *tailCap
 	}
 
 	status := "running in the background as " + jobs[0].ID
-	presentation := bashPresentation(command)
+	presentation := b.present(args)
 	presentation.Outcome = backgroundOutcome(jobs[0].ID)
 	return presentedResult("["+status+"]", presentation), nil
 }
@@ -156,7 +158,7 @@ func backgroundOutcome(id string) string {
 // await returns when the process has ended or continues in the background, in
 // which case it returns the job ID. Otherwise killed is the reason it killed
 // the process, if it did.
-func (b bashTool) await(ctx context.Context, process *bashProcess, command string, wait time.Duration, steered <-chan struct{}) (id, killed string) {
+func (b bashTool) await(ctx context.Context, process *bashProcess, description string, wait time.Duration, steered <-chan struct{}) (id, killed string) {
 	limit := time.NewTimer(wait)
 	defer limit.Stop()
 	var steering <-chan struct{}
@@ -186,7 +188,7 @@ func (b bashTool) await(ctx context.Context, process *bashProcess, command strin
 			process.kill()
 			return "", "canceled"
 		}
-		id, err := b.moveToBackground(process, command)
+		id, err := b.moveToBackground(process, description)
 		switch {
 		case id != "":
 			return id, ""
@@ -202,12 +204,12 @@ func (b bashTool) await(ctx context.Context, process *bashProcess, command strin
 	}
 }
 
-func (b bashTool) moveToBackground(process *bashProcess, command string) (string, error) {
+func (b bashTool) moveToBackground(process *bashProcess, description string) (string, error) {
 	if b.background == nil {
 		return "", nil
 	}
 
-	job := commandJob(command, process.capture, process.finish)
+	job := commandJob(description, process.capture, process.finish)
 	job.Started = process.started
 	jobs, err := b.background.Start([]background.Job{job})
 	if err != nil {
@@ -216,10 +218,17 @@ func (b bashTool) moveToBackground(process *bashProcess, command string) (string
 	return jobs[0].ID, nil
 }
 
-func commandJob(command string, capture *tailCapture, run func(context.Context) (string, error)) background.Job {
+func jobDescription(args bashArguments) string {
+	if label := strings.TrimSpace(args.Label); label != "" {
+		return label
+	}
+	return args.Command
+}
+
+func commandJob(description string, capture *tailCapture, run func(context.Context) (string, error)) background.Job {
 	return background.Job{
 		Kind:        background.KindCommand,
-		Description: command,
+		Description: description,
 		Run: func(ctx context.Context, _ func(agent.Usage)) (string, error) {
 			return run(ctx)
 		},

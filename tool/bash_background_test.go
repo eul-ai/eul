@@ -94,6 +94,22 @@ func TestBashMovesToBackgroundAndOutlivesTheCall(t *testing.T) {
 	}
 }
 
+func TestBashBackgroundJobIsDescribedByLabel(t *testing.T) {
+	for label, want := range map[string]string{"Start the server": "Start the server", "": "sleep 60"} {
+		bashTool, manager, _ := newBackgroundBash(t)
+		arguments, err := json.Marshal(map[string]any{"label": label, "command": "sleep 60", "wait": 0, "network": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := bashTool.Execute(context.Background(), testRun(string(arguments))); err != nil || result.IsError {
+			t.Fatalf("result = %+v, error = %v", result, err)
+		}
+		if active := manager.Snapshot().Active; len(active) != 1 || active[0].Description != want {
+			t.Fatalf("active = %+v, want description %q", active, want)
+		}
+	}
+}
+
 func TestBashSteeringDoesNotMoveShortCommands(t *testing.T) {
 	bashTool, manager, _ := newBackgroundBash(t)
 	result, err := bashTool.Execute(context.Background(), bashRun(t, "sleep 0.1; printf done", 60, closedChannel()))

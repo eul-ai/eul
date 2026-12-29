@@ -144,10 +144,10 @@ func (v *conversationView) blockRows() int {
 	return rows
 }
 
-// rowsBetween returns the number of blank rows between two entries. Tools that
-// follow each other form a list.
+// rowsBetween returns the number of blank rows between two entries. Tools form a
+// list with those before them and with the reasoning that led to them.
 func rowsBetween(previous, next session.Entry) int {
-	if isToolBlock(previous.Kind) && isToolBlock(next.Kind) {
+	if isToolBlock(next.Kind) && (isToolBlock(previous.Kind) || previous.Kind == session.EntryReasoning) {
 		return 0
 	}
 	return 1

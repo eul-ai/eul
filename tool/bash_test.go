@@ -108,8 +108,33 @@ func TestBashFinalPresentationShowsOutputTailAndDuration(t *testing.T) {
 	}
 }
 
+func TestBashPresentationHasLabelAndCommand(t *testing.T) {
+	cwd := t.TempDir()
+	for _, test := range []struct {
+		name string
+		args bashArguments
+		want agent.ToolPresentation
+	}{
+		{name: "label", args: bashArguments{Label: "List files", Command: "ls"}, want: agent.ToolPresentation{Label: "List files", Arguments: "ls"}},
+		{name: "no label", args: bashArguments{Command: "ls"}, want: agent.ToolPresentation{Arguments: "ls"}},
+		{name: "several lines", args: bashArguments{Command: "cd app\ngo test ./...\n"}, want: agent.ToolPresentation{Arguments: "cd app ↵ go test ./..."}},
+		{name: "working directory", args: bashArguments{Command: "cd " + cwd + " && ls"}, want: agent.ToolPresentation{Arguments: "ls"}},
+		{name: "other directory", args: bashArguments{Command: "cd " + cwd + "/app && ls"}, want: agent.ToolPresentation{Arguments: "cd " + cwd + "/app && ls"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw, err := json.Marshal(test.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := newTestBash(cwd).Presentation(string(raw)); !got.Equal(test.want) {
+				t.Fatalf("presentation = %+v, want %+v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestBashPresentationNormalizesCRLF(t *testing.T) {
-	presentation := bashOutputPresentation("printf", "one\r\ntwo\r\n", "", time.Second)
+	presentation := bashTool{}.presentOutput(bashArguments{Command: "printf"}, "one\r\ntwo\r\n", "", time.Second)
 
 	if !slices.Equal(presentation.Lines, []string{"one", "two"}) {
 		t.Fatalf("presentation lines = %q", presentation.Lines)

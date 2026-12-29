@@ -218,6 +218,45 @@ func TestSuccessfulCommandHidesItsOutput(t *testing.T) {
 	}
 }
 
+func TestLabeledCommandShowsItsArgumentsUntilItSucceeds(t *testing.T) {
+	command := "go test ./billing " + strings.Repeat("./package ", 15) + "end"
+	for _, test := range []struct {
+		name    string
+		kind    session.EntryKind
+		outcome string
+		behind  bool
+		below   bool
+	}{
+		{name: "running", kind: session.EntryToolPending, behind: true},
+		{name: "in background", kind: session.EntryTool, outcome: "in background as command-1", behind: true},
+		{name: "succeeded", kind: session.EntryTool},
+		{name: "failed", kind: session.EntryToolError, outcome: "exit status: 1", below: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, width := range []int{30, 80, 250} {
+				lines := conversationBlockLines(session.Entry{Kind: test.kind, ToolName: "bash", Tool: agent.ToolPresentation{
+					Label: "Test billing", Arguments: command, Outcome: test.outcome, Elapsed: 2 * time.Second,
+				}}, width)
+				first := strings.TrimRight(lines[0].fit(width).text, " ")
+				if !strings.HasPrefix(first, " bash Test billing") || !strings.HasSuffix(first, "  2.0s") || text.Width(first) > maxToolRowWidth {
+					t.Errorf("row at width %d = %q", width, first)
+				}
+				if width >= 80 && strings.Contains(first, "go test") != test.behind {
+					t.Errorf("row at width %d = %q, want command: %t", width, first, test.behind)
+				}
+
+				var below []string
+				for _, line := range lines[1:] {
+					below = append(below, line.text+text.Plain(line.spans))
+				}
+				if got := strings.Contains(strings.Join(below, " "), "./package end"); got != test.below {
+					t.Errorf("rows below at width %d = %q, want whole command: %t", width, below, test.below)
+				}
+			}
+		})
+	}
+}
+
 func TestToolCallIsCutToOneRow(t *testing.T) {
 	lines := conversationBlockLines(session.Entry{
 		Kind: session.EntryTool, ToolName: "bash", Tool: agent.ToolPresentation{Arguments: strings.Repeat("command ", 20), Elapsed: time.Second},
@@ -242,6 +281,7 @@ func TestToolDetailsDescribeOutcome(t *testing.T) {
 		below string
 	}{
 		{name: "running", kind: session.EntryToolPending, tool: agent.ToolPresentation{Elapsed: 1200 * time.Millisecond}, width: 80, want: "1.2s"},
+		{name: "short", kind: session.EntryTool, tool: agent.ToolPresentation{Elapsed: 900 * time.Millisecond}, width: 80},
 		{name: "minutes", kind: session.EntryTool, tool: agent.ToolPresentation{Elapsed: 72*time.Second + 300*time.Millisecond}, width: 80, want: "1m12s"},
 		{name: "changes", kind: session.EntryTool, tool: agent.ToolPresentation{Diff: []agent.ToolDiffLine{removed, added, added}}, width: 80, want: "+2 -1"},
 		{name: "failure", kind: session.EntryToolError, tool: agent.ToolPresentation{Outcome: "exit status: 1", Elapsed: time.Second}, width: 80, want: "exit status: 1  1.0s"},

@@ -142,7 +142,8 @@ func markdownConversationLines(source string, width int, style lineStyle) []styl
 }
 
 // toolConversationLines shows a tool call on one line, followed by its changes
-// and by the output of a command that is running or has failed.
+// and by the output of a command that is running or has failed. A labeled call
+// shows its arguments until it has succeeded.
 func toolConversationLines(block session.Entry, width int) []styledLine {
 	outcomeStyle, outcomeColor := text.Style{Foreground: text.ForegroundMuted}, currentTheme.muted
 	labelStyle := text.Style{Foreground: text.ForegroundTool}
@@ -155,12 +156,16 @@ func toolConversationLines(block session.Entry, width int) []styledLine {
 	}
 	label := text.Span{Text: toolLabel(block.ToolName), Style: labelStyle}
 	column := contentColumn(width, label.Text)
-	available := contentWidth(width, column)
+	available := contentWidth(min(width, maxToolRowWidth), column)
+	title, arguments := block.Tool.Arguments, ""
+	if block.Tool.Label != "" {
+		title, arguments = block.Tool.Label, block.Tool.Arguments
+	}
 
 	outcome := text.AppendSpan(nil, block.Tool.Outcome, outcomeStyle)
 	measures := joinDetails(diffCounts(block.Tool.Diff), elapsedDetail(block.Tool.Elapsed))
 	details := joinDetails(outcome, measures)
-	room := max(available/2, available-text.Width(block.Tool.Arguments)) - len(detailSeparator)
+	room := max(available/2, available-text.Width(title)) - len(detailSeparator)
 	var outcomeBelow []styledLine
 	if len(outcome) > 0 && spansWidth(details) > room {
 		outcomeBelow = styledLines(text.WrapSpans([]text.Span{{Text: block.Tool.Outcome}}, contentWidth(width, sideMargin)), lineStyle{foreground: outcomeColor})
@@ -169,20 +174,45 @@ func toolConversationLines(block session.Entry, width int) []styledLine {
 	if spansWidth(details) > room {
 		details = nil
 	}
+	if len(details) > 0 {
+		available -= spansWidth(details) + len(detailSeparator)
+	}
+	title = text.Truncate(title, available, true)
+
+	var argumentsBelow []styledLine
+	switch {
+	case block.Kind == session.EntryToolError:
+		argumentsBelow = toolArgumentLines(arguments, width)
+	case block.Kind == session.EntryToolPending || block.Tool.Outcome != "":
+		behind := text.Truncate(arguments, available-text.Width(title)-len(detailSeparator), true)
+		details = joinDetails(text.AppendSpan(nil, behind, text.Style{}), details)
+	}
 
 	lines := []styledLine{{
 		label:         label,
 		column:        column,
-		text:          block.Tool.Arguments,
+		text:          title,
 		details:       details,
 		detailsBehind: true,
 		style:         lineStyle{foreground: currentTheme.text},
 	}}
 	lines = append(lines, inColumn(outcomeBelow, text.Span{}, contentColumn(width, ""))...)
+	lines = append(lines, argumentsBelow...)
 	if block.ToolName != "bash" || block.Kind != session.EntryTool {
 		lines = append(lines, toolOutputLines(block.Tool, width)...)
 	}
 	return append(lines, toolDiffLines(block.Tool.Diff, width)...)
+}
+
+func toolArgumentLines(arguments string, width int) []styledLine {
+	if arguments == "" {
+		return nil
+	}
+
+	prompt := mutedSpan("$")
+	column := contentColumn(width, prompt.Text)
+	wrapped := text.WrapSpans([]text.Span{{Text: arguments}}, contentWidth(width, column))
+	return inColumn(styledLines(wrapped, lineStyle{foreground: currentTheme.muted}), prompt, column)
 }
 
 func diffCounts(diff []agent.ToolDiffLine) []text.Span {
@@ -211,7 +241,7 @@ func diffCounts(diff []agent.ToolDiffLine) []text.Span {
 
 func elapsedDetail(elapsed time.Duration) []text.Span {
 	switch {
-	case elapsed <= 0:
+	case elapsed < time.Second:
 		return nil
 	case elapsed < time.Minute:
 		return []text.Span{{Text: fmt.Sprintf("%.1fs", elapsed.Seconds())}}
