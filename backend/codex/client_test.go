@@ -120,7 +120,7 @@ func TestClientUsesOAuthEndpointHeadersShapeAndSSE(t *testing.T) {
 			agent.NewTextInput("hello"),
 			agent.NewInboxInput("subagent result"),
 		},
-		Tools: []agent.ToolDefinition{{Name: "read", Parameters: agent.JSONSchema{Type: "object"}}},
+		Tools: []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}, agent.StreamObserver{
 		Text:      func(text string) { delivered += text },
 		Reasoning: func(text string) { reasoning += text },

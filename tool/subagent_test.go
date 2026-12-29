@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -49,22 +50,19 @@ func TestSubagentLaunchUsesPerTaskPolicyDefaultsAndValidation(t *testing.T) {
 }
 
 func TestSubagentLaunchSchemaPlacesPolicyOnTasks(t *testing.T) {
-	definition := NewLaunchSubagents(nil, uniformThinkingLevels(agent.ThinkingMedium), nil).Definition()
-	if _, ok := definition.Parameters.Properties["model_profile"]; ok {
-		t.Fatal("launch-level model profile remains in schema")
-	}
-	if _, ok := definition.Parameters.Properties["thinking_level"]; ok {
-		t.Fatal("launch-level thinking level remains in schema")
+	schema := decodeSchema(t, NewLaunchSubagents(nil, uniformThinkingLevels(agent.ThinkingMedium), nil).Definition().Parameters)
+	if !slices.Equal(schema.Required, []string{"tasks"}) || schema.Properties["tasks"].Items == nil {
+		t.Fatalf("launch schema = %+v", schema)
 	}
 
-	task := definition.Parameters.Properties["tasks"].Items
-	if task == nil || !slices.Equal(task.Required, []string{"description", "prompt", "model_profile", "thinking_level"}) {
+	task := schema.Properties["tasks"].Items
+	if !slices.Equal(task.Required, []string{"description", "prompt", "model_profile", "thinking_level"}) {
 		t.Fatalf("task schema = %+v", task)
 	}
-	modelProfile := task.Properties["model_profile"]
-	thinkingLevel := task.Properties["thinking_level"]
-	if !slices.Equal(modelProfile.Type.([]string), []string{"string", "null"}) || !slices.Equal(thinkingLevel.Type.([]string), []string{"string", "null"}) {
-		t.Fatalf("task policy schema = %+v", task)
+	for _, name := range []string{"model_profile", "thinking_level"} {
+		if !reflect.DeepEqual(task.Properties[name].Type, []any{"string", "null"}) {
+			t.Fatalf("task %s schema = %+v", name, task.Properties[name])
+		}
 	}
 }
 
@@ -74,7 +72,7 @@ func TestSubagentLaunchSchemaUsesProfileThinkingLevels(t *testing.T) {
 		subagent.ProfileBalanced: {agent.ThinkingMedium},
 		subagent.ProfileMain:     {agent.ThinkingHigh},
 	}, nil).Definition()
-	description := definition.Parameters.Properties["tasks"].Items.Properties["thinking_level"].Description
+	description := decodeSchema(t, definition.Parameters).Properties["tasks"].Items.Properties["thinking_level"].Description
 	for _, supported := range []string{"fast: low", "balanced: medium", "main: high"} {
 		if !strings.Contains(description, supported) {
 			t.Fatalf("thinking level description does not include %q: %q", supported, description)
@@ -102,8 +100,8 @@ func TestSubagentWaitDefaultTimeout(t *testing.T) {
 	if defaultWaitTimeout != 30*time.Second || defaultWaitTimeoutMS != 30_000 {
 		t.Fatalf("default wait timeout = %s (%dms)", defaultWaitTimeout, defaultWaitTimeoutMS)
 	}
-	if !slices.Equal(waitDefinition.Parameters.Required, []string{"timeout_ms"}) {
-		t.Fatalf("required wait arguments = %v", waitDefinition.Parameters.Required)
+	if required := decodeSchema(t, waitDefinition.Parameters).Required; !slices.Equal(required, []string{"timeout_ms"}) {
+		t.Fatalf("required wait arguments = %v", required)
 	}
 }
 

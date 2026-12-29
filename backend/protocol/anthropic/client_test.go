@@ -98,7 +98,7 @@ func TestClientContinuesThinkingAndToolUse(t *testing.T) {
 		Model:        "model",
 		Instructions: "instructions",
 		Inputs:       []agent.Input{agent.NewTextInput("hello")},
-		Tools:        []agent.ToolDefinition{{Name: "read", Parameters: agent.JSONSchema{Type: "object"}}},
+		Tools:        []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}, agent.StreamObserver{})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestSemanticCompactStoresValidAnthropicExchange(t *testing.T) {
 	compacted, err := client.Compact(context.Background(), agent.Request{
 		Model:  "model",
 		Inputs: []agent.Input{agent.NewTextInput("pending")},
-		Tools:  []agent.ToolDefinition{{Name: "read", Parameters: agent.JSONSchema{Type: "object"}}},
+		Tools:  []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -51,7 +51,7 @@ func TestAbliterationLoadsModelsAndCreatesProvider(t *testing.T) {
 		SessionID:     "session-123",
 		Model:         "reasoning",
 		ThinkingLevel: agent.ThinkingXHigh,
-		Tools:         []agent.ToolDefinition{{Name: "read", Parameters: agent.JSONSchema{Type: "object"}}},
+		Tools:         []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}, agent.StreamObserver{})
 	if err != nil {
 		t.Fatal(err)

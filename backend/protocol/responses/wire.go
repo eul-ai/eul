@@ -1,10 +1,6 @@
 package responses
 
-import (
-	"encoding/json"
-
-	"github.com/eul-ai/eul/agent"
-)
+import "encoding/json"
 
 type createResponseRequest struct {
 	SessionID         string            `json:"session_id,omitempty"`
@@ -32,11 +28,11 @@ type Reasoning struct {
 }
 
 type functionTool struct {
-	Type        string           `json:"type"`
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Parameters  agent.JSONSchema `json:"parameters"`
-	Strict      bool             `json:"strict"`
+	Type        string          `json:"type"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters"`
+	Strict      bool            `json:"strict"`
 }
 
 type inputMessage struct {

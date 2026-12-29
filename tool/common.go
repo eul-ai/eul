@@ -45,23 +45,6 @@ func (w workspace) display(name string) string {
 	return filepath.ToSlash(name)
 }
 
-func strictObject(properties map[string]agent.JSONSchema, required ...string) agent.JSONSchema {
-	additionalProperties := false
-	return agent.JSONSchema{
-		Type:                 "object",
-		Properties:           properties,
-		Required:             required,
-		AdditionalProperties: &additionalProperties,
-	}
-}
-
-func nullable(schemaType string, description string) agent.JSONSchema {
-	return agent.JSONSchema{
-		Type:        []string{schemaType, "null"},
-		Description: description,
-	}
-}
-
 func errorResult(toolName string, err error) agent.ToolResult {
 	return agent.ToolResult{
 		Output:  bound(fmt.Sprintf("%s: %v", toolName, err), "", false),

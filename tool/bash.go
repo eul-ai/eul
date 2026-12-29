@@ -28,11 +28,11 @@ const (
 var bashToolDefinition = agent.ToolDefinition{
 	Name:        bashToolName,
 	Description: "Run a noninteractive Bash command.",
-	Parameters: strictObject(map[string]agent.JSONSchema{
-		"command": {Type: "string", Description: "Command passed to bash -c."},
-		"timeout": nullable("integer", fmt.Sprintf("Timeout in seconds; null uses the default (%d seconds).", defaultBashTimeout/time.Second)),
-		"network": {Type: "boolean", Description: "Allow network access; true requires approval."},
-	}, "command", "timeout", "network"),
+	Parameters: strictObject(
+		field("command", "string", "Command passed to bash -c."),
+		nullable("timeout", "integer", fmt.Sprintf("Timeout in seconds; null uses the default (%d seconds).", defaultBashTimeout/time.Second)),
+		field("network", "boolean", "Allow network access; true requires approval."),
+	),
 }
 
 type NetworkAuthorizer func(context.Context, string) (bool, error)

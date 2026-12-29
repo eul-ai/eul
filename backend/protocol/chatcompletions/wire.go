@@ -1,10 +1,6 @@
 package chatcompletions
 
-import (
-	"encoding/json"
-
-	"github.com/eul-ai/eul/agent"
-)
+import "encoding/json"
 
 type createRequest struct {
 	Model             string            `json:"model"`
@@ -30,10 +26,10 @@ type functionTool struct {
 }
 
 type toolDefinition struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Parameters  agent.JSONSchema `json:"parameters"`
-	Strict      bool             `json:"strict"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters"`
+	Strict      bool            `json:"strict"`
 }
 
 type message struct {

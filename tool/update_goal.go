@@ -12,9 +12,9 @@ const updateGoalToolName = "update_goal"
 var updateGoalToolDefinition = agent.ToolDefinition{
 	Name:        updateGoalToolName,
 	Description: "Complete the active goal after verifying all requirements; succeeds without changes if no incomplete goal is active.",
-	Parameters: strictObject(map[string]agent.JSONSchema{
-		"status": {Type: "string", Description: `Must be "complete".`},
-	}, "status"),
+	Parameters: strictObject(
+		field("status", "string", `Must be "complete".`),
+	),
 }
 
 type updateGoalArguments struct {

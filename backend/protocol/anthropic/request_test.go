@@ -23,7 +23,7 @@ func TestBuildRequestEncodesAnthropicInputs(t *testing.T) {
 		Tools: []agent.ToolDefinition{{
 			Name:        "read",
 			Description: "Read a file",
-			Parameters:  agent.JSONSchema{Type: "object"},
+			Parameters:  json.RawMessage(`{"type":"object"}`),
 		}},
 	}, nil)
 	if err != nil {

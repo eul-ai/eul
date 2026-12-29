@@ -21,10 +21,10 @@ const (
 var writeToolDefinition = agent.ToolDefinition{
 	Name:        writeToolName,
 	Description: "Create or overwrite a file, creating parent directories.",
-	Parameters: strictObject(map[string]agent.JSONSchema{
-		"path":    {Type: "string", Description: "Relative or absolute file path."},
-		"content": {Type: "string", Description: "Complete file content."},
-	}, "path", "content"),
+	Parameters: strictObject(
+		field("path", "string", "Relative or absolute file path."),
+		field("content", "string", "Complete file content."),
+	),
 }
 
 type writeArguments struct {

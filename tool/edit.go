@@ -14,12 +14,12 @@ const editToolName = "edit"
 var editToolDefinition = agent.ToolDefinition{
 	Name:        editToolName,
 	Description: "Edit a file by replacing one or all exact text matches.",
-	Parameters: strictObject(map[string]agent.JSONSchema{
-		"path":     {Type: "string", Description: "Relative or absolute file path."},
-		"old_text": {Type: "string", Description: "Exact nonempty text to replace."},
-		"new_text": {Type: "string", Description: "Replacement text; empty deletes matches."},
-		"all":      {Type: "boolean", Description: "Replace all matches; false requires exactly one."},
-	}, "path", "old_text", "new_text", "all"),
+	Parameters: strictObject(
+		field("path", "string", "Relative or absolute file path."),
+		field("old_text", "string", "Exact nonempty text to replace."),
+		field("new_text", "string", "Replacement text; empty deletes matches."),
+		field("all", "boolean", "Replace all matches; false requires exactly one."),
+	),
 }
 
 type editArguments struct {

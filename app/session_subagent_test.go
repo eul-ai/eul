@@ -87,9 +87,7 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 			for _, definition := range request.Tools {
 				definitions[definition.Name] = definition
 			}
-			waitDefinition := definitions["wait_for_subagent"]
-			timeoutTypes, _ := waitDefinition.Parameters.Properties["timeout_ms"].Type.([]string)
-			if definitions["launch_subagents"].Name != "launch_subagents" || waitDefinition.Name != "wait_for_subagent" || !slices.Equal(timeoutTypes, []string{"integer", "null"}) || definitions["cancel_subagents"].Name != "cancel_subagents" {
+			if definitions["launch_subagents"].Name != "launch_subagents" || definitions["wait_for_subagent"].Name != "wait_for_subagent" || definitions["cancel_subagents"].Name != "cancel_subagents" {
 				t.Fatalf("subagent definitions = %+v", definitions)
 			}
 			return agent.Response{ToolCalls: []agent.ToolCall{{

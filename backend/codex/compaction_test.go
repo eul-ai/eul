@@ -95,7 +95,7 @@ func TestProviderCompactsAndReplaysCanonicalState(t *testing.T) {
 		Instructions:  "system",
 		State:         state,
 		Inputs:        []agent.Input{agent.NewTextInput("pending user")},
-		Tools:         []agent.ToolDefinition{{Name: "read", Parameters: agent.JSONSchema{Type: "object"}}},
+		Tools:         []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	})
 	if err != nil {
 		t.Fatalf("Compact() error = %v", err)

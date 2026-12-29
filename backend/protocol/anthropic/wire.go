@@ -3,8 +3,6 @@ package anthropic
 import (
 	"encoding/json"
 	"fmt"
-
-	"github.com/eul-ai/eul/agent"
 )
 
 type createRequest struct {
@@ -42,10 +40,10 @@ func marshalWireMessage(role string, blocks []contentBlock) (json.RawMessage, er
 }
 
 type toolDefinition struct {
-	Name         string           `json:"name"`
-	Description  string           `json:"description,omitempty"`
-	InputSchema  agent.JSONSchema `json:"input_schema"`
-	CacheControl *cacheControl    `json:"cache_control,omitempty"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description,omitempty"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	CacheControl *cacheControl   `json:"cache_control,omitempty"`
 }
 
 type cacheControl struct {

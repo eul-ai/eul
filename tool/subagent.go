@@ -27,29 +27,19 @@ const (
 var subagentProfiles = []subagent.Profile{subagent.ProfileFast, subagent.ProfileBalanced, subagent.ProfileMain}
 
 func launchDefinition(thinkingLevels map[subagent.Profile][]agent.ThinkingLevel) agent.ToolDefinition {
-	taskSchema := strictObject(map[string]agent.JSONSchema{
-		"description": {
-			Type:        "string",
-			Description: "Short progress label.",
-		},
-		"prompt": {
-			Type:        "string",
-			Description: "Complete task with all needed context.",
-		},
-		"model_profile":  nullable("string", "fast, balanced, or main; null inherits the parent."),
-		"thinking_level": nullable("string", subagentThinkingLevelDescription(thinkingLevels)),
-	}, "description", "prompt", "model_profile", "thinking_level")
+	taskSchema := strictObject(
+		field("description", "string", "Short progress label."),
+		field("prompt", "string", "Complete task with all needed context."),
+		nullable("model_profile", "string", "fast, balanced, or main; null inherits the parent."),
+		nullable("thinking_level", "string", subagentThinkingLevelDescription(thinkingLevels)),
+	)
 
 	return agent.ToolDefinition{
 		Name:        launchToolName,
 		Description: "Launch 1-4 independent read-only research tasks, with at most 4 active. Results arrive automatically.",
-		Parameters: strictObject(map[string]agent.JSONSchema{
-			"tasks": {
-				Type:        "array",
-				Description: "1-4 independent tasks.",
-				Items:       &taskSchema,
-			},
-		}, "tasks"),
+		Parameters: strictObject(
+			array("tasks", "1-4 independent tasks.", taskSchema),
+		),
 	}
 }
 
@@ -80,21 +70,17 @@ func formatThinkingLevelChoices(levels []agent.ThinkingLevel) string {
 var waitDefinition = agent.ToolDefinition{
 	Name:        waitToolName,
 	Description: "Wait for subagent results only when no other work remains. Steering interrupts the wait.",
-	Parameters: strictObject(map[string]agent.JSONSchema{
-		"timeout_ms": nullable("integer", fmt.Sprintf("Timeout in milliseconds; null uses %d, maximum %d.", defaultWaitTimeoutMS, maximumWaitTimeoutMS)),
-	}, "timeout_ms"),
+	Parameters: strictObject(
+		nullable("timeout_ms", "integer", fmt.Sprintf("Timeout in milliseconds; null uses %d, maximum %d.", defaultWaitTimeoutMS, maximumWaitTimeoutMS)),
+	),
 }
 
 var cancelDefinition = agent.ToolDefinition{
 	Name:        cancelToolName,
 	Description: "Cancel active subagents.",
-	Parameters: strictObject(map[string]agent.JSONSchema{
-		"ids": {
-			Type:        "array",
-			Description: "1-4 active subagent IDs.",
-			Items:       &agent.JSONSchema{Type: "string"},
-		},
-	}, "ids"),
+	Parameters: strictObject(
+		array("ids", "1-4 active subagent IDs.", json.RawMessage(`{"type":"string"}`)),
+	),
 }
 
 type launchArguments struct {

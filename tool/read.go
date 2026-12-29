@@ -18,11 +18,11 @@ const readToolName = "read"
 var readToolDefinition = agent.ToolDefinition{
 	Name:        readToolName,
 	Description: "Read all or part of a text file.",
-	Parameters: strictObject(map[string]agent.JSONSchema{
-		"path":   {Type: "string", Description: "Relative or absolute file path."},
-		"offset": nullable("integer", "Starting line; null uses line 1."),
-		"limit":  nullable("integer", "Maximum lines; null uses 2000."),
-	}, "path", "offset", "limit"),
+	Parameters: strictObject(
+		field("path", "string", "Relative or absolute file path."),
+		nullable("offset", "integer", "Starting line; null uses line 1."),
+		nullable("limit", "integer", "Maximum lines; null uses 2000."),
+	),
 }
 
 type readArguments struct {

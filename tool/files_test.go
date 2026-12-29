@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -29,62 +30,39 @@ func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 	tests := []struct {
 		tool       agent.Tool
 		required   []string
-		properties map[string][]string
+		properties map[string]any
 	}{
-		{tool: readTool, required: []string{"path", "offset", "limit"}, properties: map[string][]string{"path": {"string"}, "offset": {"integer", "null"}, "limit": {"integer", "null"}}},
-		{tool: writeTool, required: []string{"path", "content"}, properties: map[string][]string{"path": {"string"}, "content": {"string"}}},
-		{tool: editTool, required: []string{"path", "old_text", "new_text", "all"}, properties: map[string][]string{"path": {"string"}, "old_text": {"string"}, "new_text": {"string"}, "all": {"boolean"}}},
-		{tool: bashTool, required: []string{"command", "timeout", "network"}, properties: map[string][]string{"command": {"string"}, "timeout": {"integer", "null"}, "network": {"boolean"}}},
+		{tool: readTool, required: []string{"path", "offset", "limit"}, properties: map[string]any{"path": "string", "offset": []any{"integer", "null"}, "limit": []any{"integer", "null"}}},
+		{tool: writeTool, required: []string{"path", "content"}, properties: map[string]any{"path": "string", "content": "string"}},
+		{tool: editTool, required: []string{"path", "old_text", "new_text", "all"}, properties: map[string]any{"path": "string", "old_text": "string", "new_text": "string", "all": "boolean"}},
+		{tool: bashTool, required: []string{"command", "timeout", "network"}, properties: map[string]any{"command": "string", "timeout": []any{"integer", "null"}, "network": "boolean"}},
 	}
 	for _, test := range tests {
 		definition := test.tool.Definition()
 		t.Run(definition.Name, func(t *testing.T) {
-			if definition.Parameters.Type != "object" {
-				t.Fatalf("schema type = %q", definition.Parameters.Type)
+			schema := decodeSchema(t, definition.Parameters)
+			if schema.Type != "object" {
+				t.Fatalf("schema type = %q", schema.Type)
 			}
-			if definition.Parameters.AdditionalProperties == nil || *definition.Parameters.AdditionalProperties {
+			if schema.AdditionalProperties == nil || *schema.AdditionalProperties {
 				t.Fatal("schema does not reject additional properties")
 			}
-			if !slices.Equal(definition.Parameters.Required, test.required) {
-				t.Fatalf("required fields = %v, want %v", definition.Parameters.Required, test.required)
+			if !slices.Equal(schema.Required, test.required) {
+				t.Fatalf("required fields = %v, want %v", schema.Required, test.required)
 			}
-			if len(definition.Parameters.Properties) != len(test.properties) {
-				t.Fatalf("properties = %v, want %v", definition.Parameters.Properties, test.properties)
+			if len(schema.Properties) != len(test.properties) {
+				t.Fatalf("properties = %v, want %v", schema.Properties, test.properties)
 			}
-			for name, wantTypes := range test.properties {
-				property, exists := definition.Parameters.Properties[name]
+			for name, want := range test.properties {
+				property, exists := schema.Properties[name]
 				if !exists {
 					t.Fatalf("missing property %q", name)
 				}
-				var gotTypes []string
-				switch schemaType := property.Type.(type) {
-				case string:
-					gotTypes = []string{schemaType}
-				case []string:
-					gotTypes = schemaType
-				}
-				if !slices.Equal(gotTypes, wantTypes) {
-					t.Fatalf("property %q types = %v, want %v", name, gotTypes, wantTypes)
+				if !reflect.DeepEqual(property.Type, want) {
+					t.Fatalf("property %q type = %v, want %v", name, property.Type, want)
 				}
 			}
 		})
-	}
-}
-
-func TestNullableSchemaMarshalsAsTypeUnion(t *testing.T) {
-	encoded, err := json.Marshal(nullable("integer", "optional integer"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var schema struct {
-		Type  []string        `json:"type"`
-		AnyOf json.RawMessage `json:"anyOf"`
-	}
-	if err := json.Unmarshal(encoded, &schema); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(schema.Type, []string{"integer", "null"}) || len(schema.AnyOf) != 0 {
-		t.Fatalf("nullable schema = %s", encoded)
 	}
 }
 
