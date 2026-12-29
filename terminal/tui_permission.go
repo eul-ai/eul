@@ -105,7 +105,7 @@ func permissionHeight(available int) int {
 }
 
 // permissionPanel arranges a prompt of the given height around the command,
-// which gets the rows that remain.
+// which gets the rows that remain: at least one unless only the buttons fit.
 func permissionPanel(height int, description, notice, buttons, blank styledLine) (above, below []styledLine) {
 	switch {
 	case height <= 2:
@@ -113,10 +113,12 @@ func permissionPanel(height int, description, notice, buttons, blank styledLine)
 	case height == 3:
 		return []styledLine{description}, []styledLine{buttons}
 	case height == 4:
-		return nil, []styledLine{notice, blank, buttons, blank}
+		return []styledLine{description}, []styledLine{notice, buttons}
 	case height == 5:
-		return []styledLine{blank}, []styledLine{notice, blank, buttons, blank}
-	case height <= 7:
+		return []styledLine{description}, []styledLine{notice, blank, buttons}
+	case height == 6:
+		return []styledLine{description}, []styledLine{blank, notice, blank, buttons}
+	case height <= 8:
 		return []styledLine{description}, []styledLine{blank, notice, blank, buttons, blank}
 	default:
 		return []styledLine{blank, description, blank}, []styledLine{blank, notice, blank, buttons, blank}
@@ -153,7 +155,7 @@ func (p *permissionPrompt) render(width, height int) []styledLine {
 		{Text: " needs access to the network"},
 	}}
 	notice := styledLine{text: "This command and its descendants will have network access.", style: mutedStyle, padding: 2}
-	if len(command) > visible && visible > 0 {
+	if len(command) > visible {
 		notice.rightText = fmt.Sprintf("lines %d–%d of %d", start+1, end, len(command))
 	}
 

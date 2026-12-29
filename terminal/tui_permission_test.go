@@ -126,6 +126,9 @@ func TestPermissionFitsEveryHeight(t *testing.T) {
 		if height >= 2 {
 			terminal.requireScreen("[d]eny once", "[a]llow once", "allow for [s]ession")
 		}
+		if height >= 5 {
+			terminal.requireScreen("$ git push origin main")
+		}
 		if height >= 12 {
 			terminal.requireScreen("bash needs access to the network", "$ git push origin main", "will have network access")
 		}
