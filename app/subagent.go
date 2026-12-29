@@ -42,7 +42,7 @@ func (runner childRunner) run(ctx context.Context, task subagent.Task, progress 
 	})
 
 	var usage agent.Usage
-	result, err := child.Run(ctx, agent.TextContent(task.Prompt), func(event agent.Event) error {
+	result, err := child.Run(ctx, agent.TextContent(task.Prompt), func(event agent.Event) {
 		switch event.Kind {
 		case agent.EventCompactionEnd, agent.EventContextUsage:
 			usage.InputTokens += event.Usage.InputTokens
@@ -50,7 +50,6 @@ func (runner childRunner) run(ctx context.Context, task subagent.Task, progress 
 			usage.TotalTokens += event.Usage.TotalTokens
 			progress(usage)
 		}
-		return nil
 	})
 	return result.Text, err
 }

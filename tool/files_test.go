@@ -15,7 +15,7 @@ import (
 func testRun(arguments string) agent.ToolRun {
 	return agent.ToolRun{
 		Arguments: json.RawMessage(arguments),
-		Update:    func(agent.ToolPresentation) error { return nil },
+		Update:    func(agent.ToolPresentation) {},
 	}
 }
 

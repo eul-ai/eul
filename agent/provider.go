@@ -48,12 +48,11 @@ type CompactResponse struct {
 	CostUSD float64
 }
 
-type TextSink func(text string) error
+type TextSink func(text string)
 
-type ToolCallSink func(ToolCallSnapshot) error
+type ToolCallSink func(ToolCallSnapshot)
 
 // StreamObserver callbacks may be called concurrently while Generate is running.
-// Returning an error stops delivery and terminates generation.
 type StreamObserver struct {
 	Text      TextSink
 	Reasoning TextSink

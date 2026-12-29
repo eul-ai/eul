@@ -11,23 +11,20 @@ func NewObserver(sinks agent.StreamObserver) Observer {
 	return Observer{sinks: sinks}
 }
 
-func (observer Observer) Text(text string) error {
-	if text == "" || observer.sinks.Text == nil {
-		return nil
+func (observer Observer) Text(text string) {
+	if text != "" && observer.sinks.Text != nil {
+		observer.sinks.Text(text)
 	}
-	return observer.sinks.Text(text)
 }
 
-func (observer Observer) Reasoning(text string) error {
-	if text == "" || observer.sinks.Reasoning == nil {
-		return nil
+func (observer Observer) Reasoning(text string) {
+	if text != "" && observer.sinks.Reasoning != nil {
+		observer.sinks.Reasoning(text)
 	}
-	return observer.sinks.Reasoning(text)
 }
 
-func (observer Observer) ToolCall(id, name, arguments string) error {
-	if observer.sinks.ToolCall == nil {
-		return nil
+func (observer Observer) ToolCall(id, name, arguments string) {
+	if observer.sinks.ToolCall != nil {
+		observer.sinks.ToolCall(agent.ToolCallSnapshot{ID: id, Name: name, RawArguments: arguments})
 	}
-	return observer.sinks.ToolCall(agent.ToolCallSnapshot{ID: id, Name: name, RawArguments: arguments})
 }

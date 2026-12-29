@@ -136,9 +136,8 @@ func TestBashStreamsOutputBeforeCommandCompletes(t *testing.T) {
 	go func() {
 		result, err := bashTool.Execute(context.Background(), agent.ToolRun{
 			Arguments: arguments,
-			Update: func(update agent.ToolPresentation) error {
+			Update: func(update agent.ToolPresentation) {
 				updates <- update
-				return nil
 			},
 		})
 		done <- outcome{result: result, err: err}
@@ -162,24 +161,6 @@ func TestBashStreamsOutputBeforeCommandCompletes(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for bash completion")
-	}
-}
-
-func TestBashUpdateFailureCancelsCommand(t *testing.T) {
-	bashTool := newTestBash(t.TempDir())
-	started := time.Now()
-	result, err := bashTool.Execute(context.Background(), agent.ToolRun{
-		Arguments: json.RawMessage(`{"command":"printf started; while :; do :; done","network":true}`),
-		Update:    func(agent.ToolPresentation) error { return errors.New("update failed") },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("update failure took %s", elapsed)
-	}
-	if !result.IsError || !strings.Contains(result.Output, "started") {
-		t.Fatalf("result = %+v", result)
 	}
 }
 

@@ -90,9 +90,7 @@ func (decoder *streamDecoder) handleData(data []byte) (bool, error) {
 		if choice.Index != 0 {
 			continue
 		}
-		if err := decoder.consumeDelta(choice.Delta); err != nil {
-			return false, err
-		}
+		decoder.consumeDelta(choice.Delta)
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
 			decoder.finishReason = *choice.FinishReason
 		}
@@ -100,39 +98,26 @@ func (decoder *streamDecoder) handleData(data []byte) (bool, error) {
 	return false, nil
 }
 
-func (decoder *streamDecoder) consumeDelta(delta completionDelta) error {
+func (decoder *streamDecoder) consumeDelta(delta completionDelta) {
 	visible := delta.Content
 	if visible == "" {
 		visible = delta.Refusal
 	}
 	decoder.text.WriteString(visible)
-	if err := decoder.observer.Text(visible); err != nil {
-		return err
-	}
+	decoder.observer.Text(visible)
 
 	reasoning := delta.ReasoningContent
 	if reasoning == "" {
 		reasoning = delta.Reasoning
 	}
 	decoder.reasoning.WriteString(reasoning)
-	if err := decoder.observer.Reasoning(reasoning); err != nil {
-		return err
-	}
+	decoder.observer.Reasoning(reasoning)
 
 	for _, deltaCall := range delta.ToolCalls {
-		call := decoder.toolCalls.apply(deltaCall)
-		if err := decoder.deliverToolCall(call); err != nil {
-			return err
+		if call := decoder.toolCalls.apply(deltaCall); call.id != "" && call.name != "" {
+			decoder.observer.ToolCall(call.id, call.name, call.arguments)
 		}
 	}
-	return nil
-}
-
-func (decoder *streamDecoder) deliverToolCall(call streamedToolCall) error {
-	if call.id == "" || call.name == "" {
-		return nil
-	}
-	return decoder.observer.ToolCall(call.id, call.name, call.arguments)
 }
 
 func (decoder *streamDecoder) finish() (protocol.Result, error) {

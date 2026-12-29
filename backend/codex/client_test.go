@@ -122,8 +122,8 @@ func TestClientUsesOAuthEndpointHeadersShapeAndSSE(t *testing.T) {
 		},
 		Tools: []agent.ToolDefinition{{Name: "read", Parameters: agent.JSONSchema{Type: "object"}}},
 	}, agent.StreamObserver{
-		Text:      func(text string) error { delivered += text; return nil },
-		Reasoning: func(text string) error { reasoning += text; return nil },
+		Text:      func(text string) { delivered += text },
+		Reasoning: func(text string) { reasoning += text },
 	})
 	if err != nil {
 		t.Fatal(err)

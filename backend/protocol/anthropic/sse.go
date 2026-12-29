@@ -126,7 +126,8 @@ func (decoder *streamDecoder) startBlock(index int, raw json.RawMessage) error {
 		return err
 	}
 	decoder.blocks[index] = block
-	return decoder.deliverBlockUpdate(block, update)
+	decoder.deliverBlockUpdate(block, update)
+	return nil
 }
 
 func (decoder *streamDecoder) updateBlock(index int, delta streamDelta) error {
@@ -139,7 +140,8 @@ func (decoder *streamDecoder) updateBlock(index int, delta streamDelta) error {
 	if err != nil {
 		return err
 	}
-	return decoder.deliverBlockUpdate(block, update)
+	decoder.deliverBlockUpdate(block, update)
+	return nil
 }
 
 func (decoder *streamDecoder) stopBlock(index int) error {
@@ -151,17 +153,12 @@ func (decoder *streamDecoder) stopBlock(index int) error {
 	return block.stop()
 }
 
-func (decoder *streamDecoder) deliverBlockUpdate(block *blockAccumulator, update blockUpdate) error {
-	if err := decoder.observer.Text(update.text); err != nil {
-		return err
-	}
-	if err := decoder.observer.Reasoning(update.reasoning); err != nil {
-		return err
-	}
+func (decoder *streamDecoder) deliverBlockUpdate(block *blockAccumulator, update blockUpdate) {
+	decoder.observer.Text(update.text)
+	decoder.observer.Reasoning(update.reasoning)
 	if update.tool {
-		return decoder.observer.ToolCall(block.toolID, block.toolName, block.toolArguments())
+		decoder.observer.ToolCall(block.toolID, block.toolName, block.toolArguments())
 	}
-	return nil
 }
 
 func (decoder *streamDecoder) finish() (protocol.Result, error) {

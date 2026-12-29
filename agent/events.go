@@ -28,4 +28,4 @@ type Event struct {
 	Attempt      int
 }
 
-type EventSink func(Event) error
+type EventSink func(Event)

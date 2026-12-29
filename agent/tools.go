@@ -151,7 +151,7 @@ type ToolRun struct {
 	Arguments json.RawMessage
 	// Update shows the progress of the run. It may be called concurrently until
 	// Execute returns.
-	Update func(ToolPresentation) error
+	Update func(ToolPresentation)
 	// Steered is closed when the user sends input that waits for the run to end.
 	Steered <-chan struct{}
 }

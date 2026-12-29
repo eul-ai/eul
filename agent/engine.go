@@ -101,9 +101,8 @@ func (e *Engine) Run(ctx context.Context, content Content, sink EventSink) (RunR
 	e.continuations.setRunning(true)
 	defer e.continuations.setRunning(false)
 
-	t := &turn{engine: e, ctx: ctx, sink: sink, current: e.conversation}
-	t.current.inputs = append(slices.Clip(t.current.inputs), NewUserInput(content...))
-	defer func() { e.conversation = t.current }()
+	e.conversation.inputs = append(slices.Clip(e.conversation.inputs), NewUserInput(content...))
+	t := &turn{engine: e, ctx: ctx, sink: sink}
 	return t.run()
 }
 
@@ -121,8 +120,7 @@ func (e *Engine) Compact(ctx context.Context, sink EventSink) error {
 		return errors.New("agent: no context to compact")
 	}
 
-	t := &turn{engine: e, ctx: ctx, sink: sink, current: e.conversation}
-	defer func() { e.conversation = t.current }()
+	t := &turn{engine: e, ctx: ctx, sink: sink}
 	return t.compact()
 }
 

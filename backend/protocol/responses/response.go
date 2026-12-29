@@ -55,9 +55,7 @@ func (createResponseRequest) Read(body io.Reader, observer agent.StreamObserver)
 		return protocol.Result{}, err
 	}
 	if !stream.sawTextDelta {
-		if err := protocol.NewObserver(observer).Text(result.Text); err != nil {
-			return protocol.Result{}, err
-		}
+		protocol.NewObserver(observer).Text(result.Text)
 	}
 	return result, nil
 }

@@ -91,9 +91,8 @@ func TestEngineSavesAtResumableBoundaries(t *testing.T) {
 		return nil
 	}})
 
-	if _, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+	if _, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 		steps = append(steps, event.Kind)
-		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

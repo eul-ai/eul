@@ -55,8 +55,8 @@ func (c *tailCapture) writeCount() int {
 }
 
 // streamBashOutput publishes the captured output on each tick where it or the
-// elapsed second changed, until publish fails or the returned stop is called.
-func streamBashOutput(capture *tailCapture, started time.Time, publish func(string, time.Duration) error) func() {
+// elapsed second changed, until the returned stop is called.
+func streamBashOutput(capture *tailCapture, started time.Time, publish func(string, time.Duration)) func() {
 	stop := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -77,9 +77,7 @@ func streamBashOutput(capture *tailCapture, started time.Time, publish func(stri
 				}
 				lastWrites, lastSecond = writes, second
 				output, _ := capture.String()
-				if publish(output, elapsed) != nil {
-					return
-				}
+				publish(output, elapsed)
 			}
 		}
 	}()

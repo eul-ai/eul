@@ -116,11 +116,10 @@ func TestClientRetriesTransientGenerationThroughEngine(t *testing.T) {
 	engine := agent.New(client, nil, agent.Options{Model: "test-model"})
 
 	var retries []agent.Event
-	result, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "hello"}}, func(event agent.Event) error {
+	result, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "hello"}}, func(event agent.Event) {
 		if event.Kind == agent.EventGenerationRetry {
 			retries = append(retries, event)
 		}
-		return nil
 	})
 	if err != nil || result.Text != "recovered" || calls != 2 {
 		t.Fatalf("result = %+v, error = %v, calls = %d", result, err, calls)
@@ -145,7 +144,7 @@ func TestClientRetriesInterruptedStreamAfterToolCallDelivery(t *testing.T) {
 	client := newTestClient(t, "key", Options{HTTPClient: server})
 	engine := agent.New(client, nil, agent.Options{Model: "test-model"})
 
-	result, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "hello"}}, func(agent.Event) error { return nil })
+	result, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "hello"}}, func(agent.Event) {})
 	if err != nil || result.Text != "recovered" || calls.Load() != 2 {
 		t.Fatalf("result = %+v, error = %v, calls = %d", result, err, calls.Load())
 	}
@@ -170,9 +169,8 @@ func TestClientRetriesTerminalFailureAfterDelivery(t *testing.T) {
 	})
 
 	delivered := 0
-	_, err := generate(client, context.Background(), baseRequest(), func(string) error {
+	_, err := generate(client, context.Background(), baseRequest(), func(string) {
 		delivered++
-		return nil
 	}, nil, nil)
 	if delivered != 1 || err == nil {
 		t.Fatalf("deliveries=%d error=%v", delivered, err)
@@ -196,9 +194,8 @@ func TestClientRetriesDeadlineAfterDelivery(t *testing.T) {
 	})
 
 	delivered := 0
-	_, err := generate(client, context.Background(), baseRequest(), func(string) error {
+	_, err := generate(client, context.Background(), baseRequest(), func(string) {
 		delivered++
-		return nil
 	}, nil, nil)
 	if delivered != 1 || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("deliveries=%d error=%v", delivered, err)
@@ -290,7 +287,7 @@ func TestClientClassifiesTransientGenerationErrorsForRetry(t *testing.T) {
 	})
 }
 
-func TestClientReportsPermanentAndObserverErrors(t *testing.T) {
+func TestClientReportsPermanentErrors(t *testing.T) {
 	server := responseServer(t, http.StatusBadRequest, `{"error":{"type":"invalid_request_error","message":"bad request"}}`)
 	client := newTestClient(t, "key", Options{HTTPClient: server})
 	_, err := generate(client, context.Background(), baseRequest(), nil, nil, nil)
@@ -299,13 +296,5 @@ func TestClientReportsPermanentAndObserverErrors(t *testing.T) {
 	}
 	if errors.Is(err, agent.ErrContextLimit) {
 		t.Fatalf("permanent HTTP error was classified for compaction: %v", err)
-	}
-
-	server = responseServer(t, http.StatusOK, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}]}`)
-	client = newTestClient(t, "key", Options{HTTPClient: server})
-	sinkErr := errors.New("sink failed")
-	_, err = generate(client, context.Background(), baseRequest(), func(string) error { return sinkErr }, nil, nil)
-	if !errors.Is(err, sinkErr) {
-		t.Fatalf("observer error = %v", err)
 	}
 }

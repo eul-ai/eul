@@ -34,9 +34,8 @@ func TestEngineContinuesActiveGoalBeforeSettling(t *testing.T) {
 	}
 
 	var events []Event
-	result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 		events = append(events, event)
-		return nil
 	})
 	if err != nil || result.Text != "done" || provider.calls != 2 {
 		t.Fatalf("result=%+v calls=%d error=%v", result, provider.calls, err)
@@ -75,9 +74,8 @@ func TestEngineGivesSteeringPriorityOverGoal(t *testing.T) {
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 			events = append(events, event)
-			return nil
 		})
 		done <- err
 	}()
@@ -130,9 +128,8 @@ func TestEngineDrainsSteeringBeforeGoalContinuation(t *testing.T) {
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 			events = append(events, event)
-			return nil
 		})
 		done <- err
 	}()
@@ -183,9 +180,8 @@ func TestEngineDoesNotInjectGoalAfterToolBatch(t *testing.T) {
 	}
 
 	var events []Event
-	if _, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+	if _, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 		events = append(events, event)
-		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -231,9 +227,8 @@ func TestEngineClearGoalDuringToolBatchFinishesResultsAndStopsContinuation(t *te
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 			events = append(events, event)
-			return nil
 		})
 		done <- err
 	}()
@@ -277,9 +272,8 @@ func TestEngineCompletionToolStopsGoalContinuation(t *testing.T) {
 	}
 
 	var events []Event
-	result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 		events = append(events, event)
-		return nil
 	})
 	if err != nil || result.Text != "complete" || provider.calls != 2 {
 		t.Fatalf("result=%+v calls=%d error=%v", result, provider.calls, err)
@@ -287,43 +281,6 @@ func TestEngineCompletionToolStopsGoalContinuation(t *testing.T) {
 	state, ok := goal.State()
 	if !ok || !state.Complete || slices.Contains(eventKinds(events), EventGoalContinuation) {
 		t.Fatalf("goal=%+v exists=%v events=%v", goal, ok, eventKinds(events))
-	}
-}
-
-func TestEngineRollsBackGoalInputWhenEventFails(t *testing.T) {
-	goal := &Goal{}
-	sinkErr := errors.New("sink failed")
-	provider := &scriptedProvider{t: t, steps: []providerStep{
-		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			assertUserInput(t, request, "first")
-			return Response{Text: "partial", State: []byte("partial-state")}, nil
-		},
-		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			assertUserInput(t, request, "recover")
-			if string(request.State) != "partial-state" {
-				t.Fatalf("recovery state = %q", request.State)
-			}
-			goal.Clear()
-			return Response{Text: "recovered"}, nil
-		},
-	}}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal})
-	if err := goal.Set("continue"); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := engine.Run(context.Background(), TextContent("first"), func(event Event) error {
-		if event.Kind == EventGoalContinuation {
-			return sinkErr
-		}
-		return nil
-	})
-	if !errors.Is(err, sinkErr) {
-		t.Fatalf("first run error = %v", err)
-	}
-	result, err := engine.Run(context.Background(), TextContent("recover"), discardEvents)
-	if err != nil || result.Text != "recovered" {
-		t.Fatalf("recovery result=%+v error=%v", result, err)
 	}
 }
 
@@ -387,38 +344,6 @@ func TestGoalReplacesObjective(t *testing.T) {
 	state, ok := goal.State()
 	if !ok || state.Objective != "second" || state.Complete {
 		t.Fatalf("replacement goal = %+v, exists=%v", state, ok)
-	}
-}
-
-func TestEngineToolLifecycleFailureRetainsGoalWithoutContinuing(t *testing.T) {
-	goal := &Goal{}
-	sinkErr := errors.New("sink failed")
-	provider := &scriptedProvider{t: t, steps: []providerStep{
-		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			assertUserInput(t, request, "start")
-			return Response{
-				ToolCalls: []ToolCall{{ID: "tool", Name: "tool", Arguments: json.RawMessage(`{}`)}},
-				State:     []byte("tool-state"),
-			}, nil
-		},
-	}}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{Goal: goal})
-	if err := goal.Set("continue"); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
-		if event.Kind == EventToolExecute {
-			return sinkErr
-		}
-		return nil
-	})
-	if !errors.Is(err, sinkErr) || provider.calls != 1 {
-		t.Fatalf("run error=%v calls=%d", err, provider.calls)
-	}
-	state, ok := goal.State()
-	if !ok || state.Objective != "continue" || state.Complete {
-		t.Fatalf("goal after tool lifecycle failure = %+v, exists=%v", state, ok)
 	}
 }
 

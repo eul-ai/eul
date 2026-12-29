@@ -161,7 +161,7 @@ func (s *Session) prompt(content agent.Content) operation {
 	}
 }
 
-func (s *Session) sink(event agent.Event) error {
+func (s *Session) sink(event agent.Event) {
 	s.mu.Lock()
 	s.transcript.Apply(event)
 	if event.Kind == agent.EventSteering {
@@ -170,7 +170,6 @@ func (s *Session) sink(event agent.Event) error {
 	}
 	s.mu.Unlock()
 	s.publish(Update{Kind: UpdateEvent, Event: event})
-	return nil
 }
 
 func queuedInputs(queue []agent.Content) []string {

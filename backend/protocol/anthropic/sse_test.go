@@ -48,17 +48,14 @@ func TestReadMessagesSSEStreamsAndPreservesBlocks(t *testing.T) {
 	var text, reasoning string
 	var snapshots []agent.ToolCallSnapshot
 	result, err := readMessagesSSE(fragmentedReader{reader: strings.NewReader(stream)}, agent.StreamObserver{
-		Text: func(delta string) error {
+		Text: func(delta string) {
 			text += delta
-			return nil
 		},
-		Reasoning: func(delta string) error {
+		Reasoning: func(delta string) {
 			reasoning += delta
-			return nil
 		},
-		ToolCall: func(snapshot agent.ToolCallSnapshot) error {
+		ToolCall: func(snapshot agent.ToolCallSnapshot) {
 			snapshots = append(snapshots, snapshot)
-			return nil
 		},
 	})
 	if err != nil {
@@ -154,7 +151,7 @@ func TestReadMessagesSSERetriesAfterDelivery(t *testing.T) {
 		sseContentBlockStart(t, 0, contentBlock{Type: "text"}),
 		sseContentBlockDelta(0, streamDelta{Type: "text_delta", Text: "partial"}),
 	)
-	_, err := readMessagesSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(string) error { return nil }})
+	_, err := readMessagesSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(string) {}})
 	if !errors.Is(err, protocol.ErrIncompleteStream) {
 		t.Fatalf("error = %v", err)
 	}

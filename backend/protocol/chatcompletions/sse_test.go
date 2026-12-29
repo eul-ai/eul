@@ -43,17 +43,14 @@ func TestReadCompletionSSEStreamsAndNormalizes(t *testing.T) {
 	var text, reasoning string
 	var snapshots []agent.ToolCallSnapshot
 	result, err := readCompletionSSE(fragmentedReader{reader: strings.NewReader(stream)}, agent.StreamObserver{
-		Text: func(delta string) error {
+		Text: func(delta string) {
 			text += delta
-			return nil
 		},
-		Reasoning: func(delta string) error {
+		Reasoning: func(delta string) {
 			reasoning += delta
-			return nil
 		},
-		ToolCall: func(snapshot agent.ToolCallSnapshot) error {
+		ToolCall: func(snapshot agent.ToolCallSnapshot) {
 			snapshots = append(snapshots, snapshot)
-			return nil
 		},
 	}, false)
 	if err != nil {
@@ -79,9 +76,8 @@ func TestReadCompletionSSEStreamsAndNormalizes(t *testing.T) {
 func TestReadCompletionSSEStreamsRefusal(t *testing.T) {
 	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"cannot help\"},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n"
 	var delivered string
-	result, err := readCompletionSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(delta string) error {
+	result, err := readCompletionSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(delta string) {
 		delivered += delta
-		return nil
 	}}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +98,8 @@ func TestReadCompletionSSEAcceptsSplitToolMetadata(t *testing.T) {
 	}, "\n")
 
 	var snapshots []agent.ToolCallSnapshot
-	result, err := readCompletionSSE(strings.NewReader(stream), agent.StreamObserver{ToolCall: func(snapshot agent.ToolCallSnapshot) error {
+	result, err := readCompletionSSE(strings.NewReader(stream), agent.StreamObserver{ToolCall: func(snapshot agent.ToolCallSnapshot) {
 		snapshots = append(snapshots, snapshot)
-		return nil
 	}}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +158,7 @@ func TestReadCompletionSSERequiresFinishReason(t *testing.T) {
 
 func TestReadCompletionSSERetriesAfterDelivery(t *testing.T) {
 	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n"
-	_, err := readCompletionSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(string) error { return nil }}, false)
+	_, err := readCompletionSSE(strings.NewReader(stream), agent.StreamObserver{Text: func(string) {}}, false)
 	if !errors.Is(err, protocol.ErrIncompleteStream) {
 		t.Fatalf("error = %v", err)
 	}

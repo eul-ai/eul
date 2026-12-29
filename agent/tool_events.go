@@ -1,6 +1,9 @@
 package agent
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 type toolEventTracker struct {
 	mu            sync.Mutex
@@ -9,8 +12,6 @@ type toolEventTracker struct {
 	streamed      map[string]streamedTool
 	order         []string
 	observerEvent bool
-	sinkErr       error
-	updateErrs    map[string]error
 }
 
 type streamedTool struct {
@@ -19,37 +20,21 @@ type streamedTool struct {
 }
 
 func newToolEventTracker(tools map[string]Tool, sink EventSink) *toolEventTracker {
-	return &toolEventTracker{
-		tools:      tools,
-		sink:       sink,
-		streamed:   make(map[string]streamedTool),
-		updateErrs: make(map[string]error),
-	}
+	return &toolEventTracker{tools: tools, sink: sink, streamed: make(map[string]streamedTool)}
 }
 
-func (tracker *toolEventTracker) emitProvider(event Event) error {
+func (tracker *toolEventTracker) emitProvider(event Event) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
 	tracker.observerEvent = true
-	return tracker.emitLocked(event)
+	tracker.sink(event)
 }
 
 func (tracker *toolEventTracker) sawObserverEvent() bool {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 	return tracker.observerEvent
-}
-
-func (tracker *toolEventTracker) emitLocked(event Event) error {
-	if tracker.sinkErr != nil {
-		return tracker.sinkErr
-	}
-	if err := tracker.sink(event); err != nil {
-		tracker.sinkErr = err
-		return err
-	}
-	return nil
 }
 
 func (tracker *toolEventTracker) presentation(name, rawArguments string) ToolPresentation {
@@ -60,111 +45,58 @@ func (tracker *toolEventTracker) presentation(name, rawArguments string) ToolPre
 	return tool.Presentation(rawArguments)
 }
 
-func (tracker *toolEventTracker) observeSnapshot(snapshot ToolCallSnapshot) error {
-	tracker.mu.Lock()
-	defer tracker.mu.Unlock()
-
+func (tracker *toolEventTracker) observeSnapshot(snapshot ToolCallSnapshot) {
 	if snapshot.ID == "" || snapshot.Name == "" {
-		return nil
+		return
 	}
-	presentation := tracker.presentation(snapshot.Name, snapshot.RawArguments)
+
+	tracker.mu.Lock()
+	defer tracker.mu.Unlock()
 	call := ToolCall{ID: snapshot.ID, Name: snapshot.Name, Arguments: []byte(snapshot.RawArguments)}
-	current, exists := tracker.streamed[snapshot.ID]
-	if exists && current.presentation.Equal(presentation) {
-		current.call = call
-		tracker.streamed[snapshot.ID] = current
-		return nil
+	if tracker.showLocked(call) {
+		tracker.observerEvent = true
 	}
-
-	kind := EventToolUpdate
-	if !exists {
-		kind = EventToolStart
-		tracker.order = append(tracker.order, snapshot.ID)
-	}
-	tracker.observerEvent = true
-	if err := tracker.emitLocked(Event{Kind: kind, Call: call, Presentation: presentation}); err != nil {
-		return err
-	}
-	tracker.streamed[snapshot.ID] = streamedTool{call: call, presentation: presentation}
-	return nil
 }
 
-func (tracker *toolEventTracker) reconcileFinal(calls []ToolCall) error {
+func (tracker *toolEventTracker) beginExecution(call ToolCall) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
-	final := make(map[string]struct{}, len(calls))
-	for _, call := range calls {
-		final[call.ID] = struct{}{}
-	}
-	for _, callID := range tracker.order {
-		streamed, exists := tracker.streamed[callID]
-		if !exists {
-			continue
-		}
-		if _, exists := final[callID]; exists {
-			continue
-		}
-		result := ToolResult{CallID: callID, Tool: streamed.call.Name, Output: "tool call did not complete", IsError: true}
-		if err := tracker.emitLocked(Event{Kind: EventToolEnd, Call: streamed.call, Presentation: streamed.presentation, Result: result}); err != nil {
-			return err
-		}
-		delete(tracker.streamed, callID)
-	}
-	return nil
+	tracker.showLocked(call)
+	tracker.sink(Event{Kind: EventToolExecute, Call: call, Presentation: tracker.streamed[call.ID].presentation})
 }
 
-func (tracker *toolEventTracker) beginExecution(call ToolCall) error {
-	tracker.mu.Lock()
-	defer tracker.mu.Unlock()
-
+// showLocked reports whether the call had to be shown, because it is new or its
+// arguments changed how it looks.
+func (tracker *toolEventTracker) showLocked(call ToolCall) bool {
 	presentation := tracker.presentation(call.Name, string(call.Arguments))
-	streamed, exists := tracker.streamed[call.ID]
-	if !exists {
-		if err := tracker.emitLocked(Event{Kind: EventToolStart, Call: call, Presentation: presentation}); err != nil {
-			return err
-		}
-		streamed = streamedTool{call: call, presentation: presentation}
+	current, exists := tracker.streamed[call.ID]
+	tracker.streamed[call.ID] = streamedTool{call: call, presentation: presentation}
+
+	switch {
+	case !exists:
 		tracker.order = append(tracker.order, call.ID)
-	} else if !streamed.presentation.Equal(presentation) {
-		if err := tracker.emitLocked(Event{Kind: EventToolUpdate, Call: call, Presentation: presentation}); err != nil {
-			return err
-		}
-		streamed.presentation = presentation
+		tracker.sink(Event{Kind: EventToolStart, Call: call, Presentation: presentation})
+	case !current.presentation.Equal(presentation):
+		tracker.sink(Event{Kind: EventToolUpdate, Call: call, Presentation: presentation})
+	default:
+		return false
 	}
-	streamed.call = call
-	tracker.streamed[call.ID] = streamed
-	return tracker.emitLocked(Event{Kind: EventToolExecute, Call: call, Presentation: streamed.presentation})
+	return true
 }
 
-func (tracker *toolEventTracker) update(call ToolCall, next ToolPresentation) error {
+func (tracker *toolEventTracker) update(call ToolCall, next ToolPresentation) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
-	if tracker.sinkErr != nil {
-		tracker.updateErrs[call.ID] = tracker.sinkErr
-		return tracker.sinkErr
+	if tracker.streamed[call.ID].presentation.Equal(next) {
+		return
 	}
-	streamed := tracker.streamed[call.ID]
-	if streamed.presentation.Equal(next) {
-		return nil
-	}
-	if err := tracker.emitLocked(Event{Kind: EventToolUpdate, Call: call, Presentation: next}); err != nil {
-		tracker.updateErrs[call.ID] = err
-		return err
-	}
-	streamed.presentation = next
-	tracker.streamed[call.ID] = streamed
-	return nil
+	tracker.streamed[call.ID] = streamedTool{call: call, presentation: next}
+	tracker.sink(Event{Kind: EventToolUpdate, Call: call, Presentation: next})
 }
 
-func (tracker *toolEventTracker) updateError(call ToolCall) error {
-	tracker.mu.Lock()
-	defer tracker.mu.Unlock()
-	return tracker.updateErrs[call.ID]
-}
-
-func (tracker *toolEventTracker) end(call ToolCall, result ToolResult) error {
+func (tracker *toolEventTracker) end(call ToolCall, result ToolResult) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
@@ -173,33 +105,21 @@ func (tracker *toolEventTracker) end(call ToolCall, result ToolResult) error {
 		presentation = *result.Presentation
 	}
 	delete(tracker.streamed, call.ID)
-	delete(tracker.updateErrs, call.ID)
-	return tracker.emitLocked(Event{Kind: EventToolEnd, Call: call, Presentation: presentation, Result: result})
+	tracker.sink(Event{Kind: EventToolEnd, Call: call, Presentation: presentation, Result: result})
 }
 
-func (tracker *toolEventTracker) closeRemaining(cause error) error {
+// failExcept ends the calls that were shown but are not among calls.
+func (tracker *toolEventTracker) failExcept(calls []ToolCall, reason string) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
-	if tracker.sinkErr != nil {
-		return tracker.sinkErr
-	}
-
-	for _, callID := range tracker.order {
-		streamed, exists := tracker.streamed[callID]
-		if !exists {
+	for _, id := range tracker.order {
+		streamed, exists := tracker.streamed[id]
+		if !exists || slices.ContainsFunc(calls, func(call ToolCall) bool { return call.ID == id }) {
 			continue
 		}
-		result := ToolResult{
-			CallID:  streamed.call.ID,
-			Tool:    streamed.call.Name,
-			Output:  cause.Error(),
-			IsError: true,
-		}
-		if err := tracker.emitLocked(Event{Kind: EventToolEnd, Call: streamed.call, Presentation: streamed.presentation, Result: result}); err != nil {
-			return err
-		}
-		delete(tracker.streamed, callID)
+		delete(tracker.streamed, id)
+		result := ToolResult{CallID: id, Tool: streamed.call.Name, Output: reason, IsError: true}
+		tracker.sink(Event{Kind: EventToolEnd, Call: streamed.call, Presentation: streamed.presentation, Result: result})
 	}
-	return nil
 }

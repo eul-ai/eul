@@ -50,17 +50,14 @@ func TestResponsesSSERetriesAfterDelivery(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			deliveries := 0
 			observer := agent.StreamObserver{
-				Text: func(string) error {
+				Text: func(string) {
 					deliveries++
-					return nil
 				},
-				Reasoning: func(string) error {
+				Reasoning: func(string) {
 					deliveries++
-					return nil
 				},
-				ToolCall: func(agent.ToolCallSnapshot) error {
+				ToolCall: func(agent.ToolCallSnapshot) {
 					deliveries++
-					return nil
 				},
 			}
 			_, err := readResponsesSSE(strings.NewReader(test.body), observer)
@@ -107,10 +104,9 @@ func TestClientStreamsTextDeltas(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		response, err := generate(client, context.Background(), baseRequest(), func(delta string) error {
+		response, err := generate(client, context.Background(), baseRequest(), func(delta string) {
 			deltas = append(deltas, delta)
 			seenDelta <- delta
-			return nil
 		}, nil, nil)
 		done <- outcome{response: response, err: err}
 	}()
@@ -143,7 +139,7 @@ func TestClientStreamsRefusal(t *testing.T) {
 
 	client := newTestClient(t, "key", Options{HTTPClient: server})
 	var delivered string
-	response, err := generate(client, context.Background(), baseRequest(), func(delta string) error { delivered += delta; return nil }, nil, nil)
+	response, err := generate(client, context.Background(), baseRequest(), func(delta string) { delivered += delta }, nil, nil)
 	if err != nil || response.Text != "Cannot comply." || delivered != response.Text {
 		t.Fatalf("response=%+v delivered=%q error=%v", response, delivered, err)
 	}
@@ -184,9 +180,8 @@ func TestClientRejectsMalformedResponses(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			server := responseServer(t, http.StatusOK, test.body)
 			client := newTestClient(t, "key", Options{HTTPClient: server})
-			_, err := generate(client, context.Background(), baseRequest(), func(string) error {
+			_, err := generate(client, context.Background(), baseRequest(), func(string) {
 				t.Fatal("text sink called for malformed response")
-				return nil
 			}, nil, nil)
 			if err == nil {
 				t.Fatal("Generate() succeeded")

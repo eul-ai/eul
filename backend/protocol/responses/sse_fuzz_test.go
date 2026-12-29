@@ -75,17 +75,14 @@ func FuzzResponsesSSE(f *testing.F) {
 func decodeFuzzSSE(reader io.Reader) (createResponseEnvelope, fuzzSSECapture, error) {
 	var capture fuzzSSECapture
 	observer := agent.StreamObserver{
-		Text: func(delta string) error {
+		Text: func(delta string) {
 			capture.text += delta
-			return nil
 		},
-		Reasoning: func(delta string) error {
+		Reasoning: func(delta string) {
 			capture.reasoning += delta
-			return nil
 		},
-		ToolCall: func(snapshot agent.ToolCallSnapshot) error {
+		ToolCall: func(snapshot agent.ToolCallSnapshot) {
 			capture.tools = append(capture.tools, snapshot)
-			return nil
 		},
 	}
 	result, err := readResponsesSSE(reader, observer)

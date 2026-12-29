@@ -108,12 +108,8 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 		result.Presentation = finalPresentation("", "")
 		return result, nil
 	}
-	stop := streamBashOutput(capture, started, func(output string, elapsed time.Duration) error {
-		err := run.Update(bashOutputPresentation(args.Command, output, "", elapsed, timeout))
-		if err != nil {
-			cancel()
-		}
-		return err
+	stop := streamBashOutput(capture, started, func(output string, elapsed time.Duration) {
+		run.Update(bashOutputPresentation(args.Command, output, "", elapsed, timeout))
 	})
 	waitErr := command.Wait()
 	stop()

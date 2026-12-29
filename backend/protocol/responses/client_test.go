@@ -137,9 +137,8 @@ func TestClientResponsesRoundTripAndRawReplay(t *testing.T) {
 		Instructions:  "system instructions",
 		Inputs:        []agent.Input{agent.NewTextInput("inspect")},
 		Tools:         tools,
-	}, func(text string) error {
+	}, func(text string) {
 		sinkText = append(sinkText, text)
-		return nil
 	}, nil, nil)
 	if err != nil {
 		t.Fatalf("first Generate() error = %v", err)
@@ -192,7 +191,7 @@ func TestClientResponsesRoundTripAndRawReplay(t *testing.T) {
 	}
 }
 
-func TestClientCancellationTimeoutSinkAndRedirect(t *testing.T) {
+func TestClientCancellationTimeoutAndRedirect(t *testing.T) {
 	t.Run("pre-canceled", func(t *testing.T) {
 		client := newTestClient(t, "key", Options{})
 		ctx, cancel := context.WithCancel(context.Background())
@@ -223,27 +222,6 @@ func TestClientCancellationTimeoutSinkAndRedirect(t *testing.T) {
 			t.Fatalf("Generate() error = %v", err)
 		}
 	})
-	t.Run("sink", func(t *testing.T) {
-		server := responseServer(t, http.StatusOK, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}]}`)
-		client := newTestClient(t, "key", Options{HTTPClient: server})
-		sinkError := errors.New("sink failed")
-		_, err := generate(client, context.Background(), baseRequest(), func(string) error { return sinkError }, nil, nil)
-		if !errors.Is(err, sinkError) {
-			t.Fatalf("Generate() error = %v", err)
-		}
-	})
-	t.Run("streaming sink", func(t *testing.T) {
-		server := handlerClient(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			writer.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(writer, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}\n\n")
-		}))
-		client := newTestClient(t, "key", Options{HTTPClient: server})
-		sinkError := errors.New("streaming sink failed")
-		_, err := generate(client, context.Background(), baseRequest(), func(string) error { return sinkError }, nil, nil)
-		if !errors.Is(err, sinkError) {
-			t.Fatalf("Generate() error = %v", err)
-		}
-	})
 	t.Run("stream cancellation", func(t *testing.T) {
 		server := streamingClient(func(request *http.Request, writer *io.PipeWriter) {
 			fmt.Fprint(writer, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
@@ -255,7 +233,7 @@ func TestClientCancellationTimeoutSinkAndRedirect(t *testing.T) {
 		seen := make(chan struct{}, 1)
 		done := make(chan error, 1)
 		go func() {
-			_, err := generate(client, ctx, baseRequest(), func(string) error { seen <- struct{}{}; return nil }, nil, nil)
+			_, err := generate(client, ctx, baseRequest(), func(string) { seen <- struct{}{} }, nil, nil)
 			done <- err
 		}()
 		select {

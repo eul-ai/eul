@@ -43,212 +43,74 @@ func TestEngineGenerationFailurePreservesPriorContextAndUserInput(t *testing.T) 
 	}
 }
 
-func TestEngineCompactionSinkFailuresPreservePhaseContinuation(t *testing.T) {
-	failure := errors.New("sink failed")
-	for _, test := range []struct {
-		name     string
-		failKind EventKind
-		want     conversationState
-	}{
-		{
-			name:     "start",
-			failKind: EventCompactionStart,
-			want: conversationState{
-				state:  []byte("stable"),
-				usage:  Usage{TotalTokens: 100},
-				inputs: []Input{NewTextInput("first")},
-			},
-		},
-		{
-			name:     "end",
-			failKind: EventCompactionEnd,
-			want:     conversationState{state: []byte("compact")},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			generateCalls := 0
-			provider := &compactingProvider{
-				Provider: streamingProviderFunc(func(context.Context, Request, TextSink, TextSink, ToolCallSink) (Response, error) {
-					generateCalls++
-					return Response{Text: "recovered", State: []byte("recovered")}, nil
-				}),
-				compact: func(context.Context, Request) (CompactResponse, error) {
-					return CompactResponse{State: []byte("compact"), Usage: Usage{TotalTokens: 42}}, nil
-				},
-			}
-			engine := newTestEngine(t, provider, &fakeToolbox{}, Options{ContextWindow: 100})
-			engine.conversation.state = []byte("stable")
-			engine.conversation.usage = Usage{TotalTokens: 100}
-
-			failed := false
-			_, err := engine.Run(context.Background(), TextContent("first"), func(event Event) error {
-				if event.Kind == test.failKind && !failed {
-					failed = true
-					return failure
-				}
-				return nil
-			})
-			if !errors.Is(err, failure) {
-				t.Fatalf("Run() error = %v, want sink failure", err)
-			}
-			if !reflect.DeepEqual(engine.conversation, test.want) {
-				t.Fatalf("conversation = %+v, want %+v", engine.conversation, test.want)
-			}
-			result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
-			if err != nil || result.Text != "recovered" || generateCalls != 1 {
-				t.Fatalf("continued result = %+v, error = %v, generate calls = %d", result, err, generateCalls)
-			}
-		})
-	}
-}
-
-func TestEngineEventSinkFailuresPreserveResponseContinuation(t *testing.T) {
-	failure := errors.New("sink failed")
-	synthetic := func(id, tool string) Input {
-		return Input{Kind: InputToolResult, CallID: id, Tool: tool, IsError: true}
+func TestEngineCancellationBeforeToolExecutionAnswersEveryCall(t *testing.T) {
+	calls := []ToolCall{
+		{ID: "one", Name: "write", Arguments: json.RawMessage(`{"content":"complete"}`)},
+		{ID: "two", Name: "read", Arguments: json.RawMessage(`{}`)},
 	}
 
-	for _, test := range []struct {
-		name         string
-		failKind     EventKind
-		response     Response
-		stream       func(ToolCallSink) error
-		toolbox      *fakeToolbox
-		wantPending  []Input
-		wantExecuted int
-	}{
-		{
-			name:     "context usage",
-			failKind: EventContextUsage,
-			response: Response{State: []byte("calls"), ToolCalls: []ToolCall{
-				{ID: "one", Name: "write", Arguments: json.RawMessage(`{}`)},
-				{ID: "two", Name: "read", Arguments: json.RawMessage(`{}`)},
-			}},
-			toolbox:     &fakeToolbox{},
-			wantPending: []Input{synthetic("one", "write"), synthetic("two", "read")},
-		},
-		{
-			name:     "tool start",
-			failKind: EventToolStart,
-			response: Response{State: []byte("calls"), ToolCalls: []ToolCall{
-				{ID: "one", Name: "write", Arguments: json.RawMessage(`{}`)},
-				{ID: "two", Name: "read", Arguments: json.RawMessage(`{}`)},
-			}},
-			toolbox:     &fakeToolbox{},
-			wantPending: []Input{synthetic("one", "write"), synthetic("two", "read")},
-		},
-		{
-			name:     "final tool update",
-			failKind: EventToolUpdate,
-			response: Response{State: []byte("calls"), ToolCalls: []ToolCall{
-				{ID: "one", Name: "write", Arguments: json.RawMessage(`{"content":"complete"}`)},
-			}},
-			stream: func(sink ToolCallSink) error {
-				return sink(ToolCallSnapshot{ID: "one", Name: "write", RawArguments: `{"content":"partial"}`})
-			},
-			toolbox: &fakeToolbox{presentation: func(_, rawArguments string) ToolPresentation {
-				return ToolPresentation{Lines: []string{rawArguments}}
-			}},
-			wantPending: []Input{synthetic("one", "write")},
-		},
-		{
-			name:        "tool execute",
-			failKind:    EventToolExecute,
-			response:    Response{State: []byte("calls"), ToolCalls: []ToolCall{{ID: "one", Name: "write", Arguments: json.RawMessage(`{}`)}}},
-			toolbox:     &fakeToolbox{},
-			wantPending: []Input{synthetic("one", "write")},
-		},
-		{
-			name:     "tool progress update",
-			failKind: EventToolUpdate,
-			response: Response{State: []byte("calls"), ToolCalls: []ToolCall{{ID: "one", Name: "write", Arguments: json.RawMessage(`{}`)}}},
-			toolbox: &fakeToolbox{run: func(_ context.Context, _ ToolCall, run ToolRun) (ToolResult, error) {
-				_ = run.Update(ToolPresentation{Lines: []string{"changed"}})
-				return ToolResult{Output: "changed"}, nil
-			}},
-			wantPending:  []Input{{Kind: InputToolResult, CallID: "one", Tool: "write", Text: "changed", IsError: true}},
-			wantExecuted: 1,
-		},
-		{
-			name:     "tool end",
-			failKind: EventToolEnd,
-			response: Response{State: []byte("calls"), ToolCalls: []ToolCall{{ID: "one", Name: "write", Arguments: json.RawMessage(`{}`)}}},
-			toolbox: &fakeToolbox{execute: func(context.Context, ToolCall) (ToolResult, error) {
-				return ToolResult{Output: "changed", Presentation: &ToolPresentation{
-					Diff: []ToolDiffLine{{Kind: ToolDiffLineAdded, NewLine: 1, Text: "changed"}},
-				}}, nil
-			}},
-			wantPending:  []Input{{Kind: InputToolResult, CallID: "one", Tool: "write", Text: "changed"}},
-			wantExecuted: 1,
-		},
-		{
-			name:     "incomplete streamed tool end",
-			failKind: EventToolEnd,
-			response: Response{State: []byte("complete")},
-			stream: func(sink ToolCallSink) error {
-				return sink(ToolCallSnapshot{ID: "ghost", Name: "write", RawArguments: `{}`})
-			},
-			toolbox: &fakeToolbox{},
-		},
+	for name, cancelOn := range map[string]EventKind{
+		"context usage": EventContextUsage,
+		"tool start":    EventToolStart,
+		"tool update":   EventToolUpdate,
+		"tool execute":  EventToolExecute,
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			providerCalls := 0
-			executed := 0
-			test.toolbox.definitions = toolDefinitions("read", "write")
-			if test.toolbox.execute != nil {
-				execute := test.toolbox.execute
-				test.toolbox.execute = func(ctx context.Context, call ToolCall) (ToolResult, error) {
-					executed++
-					return execute(ctx, call)
-				}
-			}
-			if test.toolbox.run != nil {
-				execute := test.toolbox.run
-				test.toolbox.run = func(ctx context.Context, call ToolCall, run ToolRun) (ToolResult, error) {
-					executed++
-					return execute(ctx, call, run)
-				}
-			}
 			provider := streamingProviderFunc(func(_ context.Context, request Request, _ TextSink, _ TextSink, onToolCall ToolCallSink) (Response, error) {
 				providerCalls++
 				if providerCalls == 1 {
-					if test.stream != nil {
-						if err := test.stream(onToolCall); err != nil {
-							return Response{}, err
-						}
-					}
-					return test.response, nil
+					onToolCall(ToolCallSnapshot{ID: "one", Name: "write", RawArguments: `{"content":"partial"}`})
+					return Response{State: []byte("calls"), ToolCalls: calls}, nil
 				}
 
-				if string(request.State) != string(test.response.State) || len(request.Inputs) != len(test.wantPending)+1 {
-					t.Fatalf("continued request = %+v, want state %q and %d pending inputs", request, test.response.State, len(test.wantPending))
+				if string(request.State) != "calls" || len(request.Inputs) != len(calls)+1 {
+					t.Fatalf("continued request = %+v", request)
 				}
-				for i, want := range test.wantPending {
-					got := request.Inputs[i]
-					if got.Kind != want.Kind || got.CallID != want.CallID || got.Tool != want.Tool || got.IsError != want.IsError || (want.Text != "" && got.Text != want.Text) {
-						t.Fatalf("pending input %d = %+v, want fields %+v", i, got, want)
+				for index, call := range calls {
+					if got := request.Inputs[index]; got.Kind != InputToolResult || got.CallID != call.ID || got.Tool != call.Name || !got.IsError {
+						t.Fatalf("pending input %d = %+v, want a failed result for %+v", index, got, call)
 					}
 				}
-				if got := request.Inputs[len(test.wantPending)]; !reflect.DeepEqual(got, NewTextInput("continue")) {
+				if got := request.Inputs[len(calls)]; !reflect.DeepEqual(got, NewTextInput("continue")) {
 					t.Fatalf("continuation input = %+v", got)
 				}
 				return Response{Text: "recovered", State: []byte("recovered")}, nil
 			})
-			engine := newTestEngine(t, provider, test.toolbox, Options{})
-			failed := false
-			_, err := engine.Run(context.Background(), TextContent("first"), func(event Event) error {
-				if event.Kind == test.failKind && !failed {
-					failed = true
-					return failure
-				}
-				return nil
-			})
-			if !errors.Is(err, failure) {
-				t.Fatalf("Run() error = %v, want sink failure", err)
+			toolbox := &fakeToolbox{
+				definitions:  toolDefinitions("read", "write"),
+				presentation: func(_, rawArguments string) ToolPresentation { return ToolPresentation{Lines: []string{rawArguments}} },
+				execute: func(_ context.Context, call ToolCall) (ToolResult, error) {
+					t.Errorf("executed %q after cancellation", call.Name)
+					return ToolResult{}, nil
+				},
 			}
+			engine := newTestEngine(t, provider, toolbox, Options{})
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			shown := make(map[string]bool)
+			_, err := engine.Run(ctx, TextContent("first"), func(event Event) {
+				switch event.Kind {
+				case EventToolStart:
+					shown[event.Call.ID] = true
+				case EventToolEnd:
+					delete(shown, event.Call.ID)
+				}
+				if event.Kind == cancelOn {
+					cancel()
+				}
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run() error = %v, want context.Canceled", err)
+			}
+			if len(shown) != 0 {
+				t.Fatalf("tool calls still shown as running: %v", shown)
+			}
+
 			result, err := engine.Run(context.Background(), TextContent("continue"), discardEvents)
-			if err != nil || result.Text != "recovered" || executed != test.wantExecuted {
-				t.Fatalf("continued result = %+v, error = %v, executions = %d", result, err, executed)
+			if err != nil || result.Text != "recovered" {
+				t.Fatalf("continued result = %+v, error = %v", result, err)
 			}
 		})
 	}
@@ -277,11 +139,10 @@ func TestEngineCancellationAfterCompletedToolRoundPreservesResult(t *testing.T) 
 	}}
 	engine := newTestEngine(t, provider, toolbox, Options{})
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := engine.Run(ctx, TextContent("first"), func(event Event) error {
+	_, err := engine.Run(ctx, TextContent("first"), func(event Event) {
 		if event.Kind == EventToolEnd {
 			cancel()
 		}
-		return nil
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
@@ -323,9 +184,8 @@ func TestEngineCompactsBeforeNextUserGeneration(t *testing.T) {
 		t.Fatalf("first Run() error = %v", err)
 	}
 	var events []Event
-	result, err := engine.Run(context.Background(), TextContent("next"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("next"), func(event Event) {
 		events = append(events, event)
-		return nil
 	})
 	if err != nil {
 		t.Fatalf("second Run() error = %v", err)
@@ -431,9 +291,8 @@ func TestEngineCompactsToolContinuationAfterGenerationError(t *testing.T) {
 	}}
 	var events []Event
 	engine := newTestEngine(t, compacting, toolbox, Options{})
-	result, err := engine.Run(context.Background(), TextContent("inspect"), func(event Event) error {
+	result, err := engine.Run(context.Background(), TextContent("inspect"), func(event Event) {
 		events = append(events, event)
-		return nil
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -573,9 +432,8 @@ func TestEngineCompactsOnDemand(t *testing.T) {
 	engine.conversation.inputs = []Input{{Kind: InputToolResult, Text: "large output", CallID: "call-1", Tool: "read"}}
 	var events []Event
 
-	err := engine.Compact(context.Background(), func(event Event) error {
+	err := engine.Compact(context.Background(), func(event Event) {
 		events = append(events, event)
-		return nil
 	})
 	if err != nil {
 		t.Fatalf("Compact() error = %v", err)

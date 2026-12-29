@@ -42,9 +42,7 @@ func (p *scriptedProvider) Generate(ctx context.Context, request Request, observ
 		p.t.Fatalf("unexpected provider call %d", p.calls+1)
 	}
 	if p.calls == 0 && p.reasoning != "" {
-		if err := onReasoning(p.reasoning); err != nil {
-			return Response{}, err
-		}
+		onReasoning(p.reasoning)
 	}
 
 	step := p.steps[p.calls]
@@ -352,7 +350,7 @@ func newTestEngine(t *testing.T, provider Provider, toolbox *fakeToolbox, option
 	return New(provider, toolbox.tools(), options)
 }
 
-func discardEvents(Event) error { return nil }
+func discardEvents(Event) {}
 
 func assertUserInput(t *testing.T, request Request, text string) {
 	t.Helper()

@@ -42,9 +42,8 @@ func TestEngineQueuesSteeringDuringGenerationOneAtATime(t *testing.T) {
 		err    error
 	}, 1)
 	go func() {
-		result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+		result, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 			events = append(events, event)
-			return nil
 		})
 		done <- struct {
 			result RunResult
@@ -101,11 +100,10 @@ func TestEnginePreservesImageSteeringContent(t *testing.T) {
 	done := make(chan error, 1)
 	var delivered Content
 	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 			if event.Kind == EventSteering {
 				delivered = event.Content
 			}
-			return nil
 		})
 		done <- err
 	}()
@@ -162,9 +160,8 @@ func TestEngineDeliversSteeringAfterCompleteToolBatch(t *testing.T) {
 	var events []Event
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
+		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) {
 			events = append(events, event)
-			return nil
 		})
 		done <- err
 	}()
@@ -195,99 +192,6 @@ func TestEngineDeliversSteeringAfterCompleteToolBatch(t *testing.T) {
 	}
 	if steeringIndex < 0 {
 		t.Fatal("missing steering delivery event")
-	}
-}
-
-func TestEngineDoesNotCheckpointSteeringWhenDeliveryEventFails(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
-	sinkErr := errors.New("sink failed")
-	provider := &scriptedProvider{t: t, steps: []providerStep{
-		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			assertUserInput(t, request, "start")
-			close(started)
-			<-release
-			return Response{Text: "initial", State: []byte("initial")}, nil
-		},
-		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			assertUserInput(t, request, "steer")
-			if string(request.State) != "initial" {
-				t.Fatalf("recovery state = %q", request.State)
-			}
-			return Response{Text: "recovered", State: []byte("recovered")}, nil
-		},
-	}}
-	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
-	done := make(chan error, 1)
-	go func() {
-		_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
-			if event.Kind == EventSteering {
-				return sinkErr
-			}
-			return nil
-		})
-		done <- err
-	}()
-
-	<-started
-	if !engine.Steer(TextContent("steer")) {
-		t.Fatal("active engine rejected steering")
-	}
-	close(release)
-	if err := <-done; !errors.Is(err, sinkErr) {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	result, err := engine.Run(context.Background(), TextContent("steer"), discardEvents)
-	if err != nil || result.Text != "recovered" {
-		t.Fatalf("recovery result = %+v, error = %v", result, err)
-	}
-}
-
-func TestEnginePreservesToolResultsWhenSteeringDeliveryEventFails(t *testing.T) {
-	sinkErr := errors.New("sink failed")
-	provider := &scriptedProvider{t: t, steps: []providerStep{
-		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			assertUserInput(t, request, "start")
-			return Response{
-				ToolCalls: []ToolCall{{ID: "tool", Name: "tool", Arguments: json.RawMessage(`{}`)}},
-				State:     []byte("tools"),
-			}, nil
-		},
-		func(_ context.Context, request Request, _ TextSink) (Response, error) {
-			want := []Input{
-				{Kind: InputToolResult, CallID: "tool", Tool: "tool", Text: "result"},
-				NewTextInput("steer"),
-			}
-			if string(request.State) != "tools" || !reflect.DeepEqual(request.Inputs, want) {
-				t.Fatalf("recovery request = %+v", request)
-			}
-			return Response{Text: "recovered", State: []byte("recovered")}, nil
-		},
-	}}
-	engine := newTestEngine(t, provider, &fakeToolbox{definitions: toolDefinitions("tool"), execute: func(context.Context, ToolCall) (ToolResult, error) {
-		return ToolResult{Output: "result"}, nil
-	}}, Options{})
-	queued := false
-	_, err := engine.Run(context.Background(), TextContent("start"), func(event Event) error {
-		switch event.Kind {
-		case EventToolExecute:
-			queued = engine.Steer(TextContent("steer"))
-		case EventSteering:
-			return sinkErr
-		}
-		return nil
-	})
-	if !queued {
-		t.Fatal("active engine rejected steering")
-	}
-	if !errors.Is(err, sinkErr) {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	result, err := engine.Run(context.Background(), TextContent("steer"), discardEvents)
-	if err != nil || result.Text != "recovered" {
-		t.Fatalf("recovery result = %+v, error = %v", result, err)
 	}
 }
 

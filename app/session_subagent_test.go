@@ -28,9 +28,7 @@ func TestAgentSessionWiresModelAndTools(t *testing.T) {
 	var gotRequest agent.Request
 	backendRuntime := testBackendRuntime(providerFunction(func(_ context.Context, request agent.Request, sink agent.TextSink) (agent.Response, error) {
 		gotRequest = request
-		if err := sink("answer"); err != nil {
-			return agent.Response{}, err
-		}
+		sink("answer")
 		return agent.Response{Text: "answer"}, nil
 	}))
 
@@ -126,9 +124,7 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 			if len(request.Inputs) != 2 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].CallID != "wait" || request.Inputs[0].Tool != "wait_for_subagent" || request.Inputs[0].IsError || request.Inputs[1].Kind != agent.InputInbox || !strings.Contains(request.Inputs[1].PlainText(), "finding for review") {
 				t.Fatalf("wait continuation inputs = %+v", request.Inputs)
 			}
-			if err := sink("combined answer"); err != nil {
-				return agent.Response{}, err
-			}
+			sink("combined answer")
 			return agent.Response{Text: "combined answer"}, nil
 		case 5:
 			if len(request.Inputs) != 1 || request.Inputs[0].Kind != agent.InputInbox || !strings.Contains(request.Inputs[0].PlainText(), "finding for review") {
@@ -265,11 +261,10 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingChild(t *testing.T) 
 	waitStarted := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "start"}}, func(event agent.Event) error {
+		_, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "start"}}, func(event agent.Event) {
 			if event.Kind == agent.EventToolStart && event.Call.Name == "wait_for_subagent" {
 				close(waitStarted)
 			}
-			return nil
 		})
 		done <- err
 	}()

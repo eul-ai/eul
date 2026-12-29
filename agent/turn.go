@@ -15,12 +15,11 @@ type conversationState struct {
 }
 
 type turn struct {
-	engine  *Engine
-	ctx     context.Context
-	sink    EventSink
-	current conversationState
-	inbox   InboxBatch
-	tools   *toolEventTracker
+	engine *Engine
+	ctx    context.Context
+	sink   EventSink
+	inbox  InboxBatch
+	tools  *toolEventTracker
 }
 
 func (t *turn) run() (RunResult, error) {
@@ -55,9 +54,9 @@ func (t *turn) request() Request {
 		ThinkingLevel: thinkingLevel,
 		FastMode:      fastMode,
 		Instructions:  t.engine.instructions,
-		Inputs:        slices.Clip(t.current.inputs),
+		Inputs:        slices.Clip(t.engine.conversation.inputs),
 		Tools:         t.engine.definitions,
-		State:         t.current.state,
+		State:         t.engine.conversation.state,
 	}
 }
 
@@ -72,10 +71,7 @@ func (t *turn) decorate(request Request) Request {
 }
 
 func (t *turn) compact() error {
-	if err := t.sink(Event{Kind: EventCompactionStart}); err != nil {
-		return err
-	}
-
+	t.sink(Event{Kind: EventCompactionStart})
 	compacted, err := t.engine.provider.Compact(t.ctx, t.request())
 	if err != nil {
 		if ctxErr := t.ctx.Err(); ctxErr != nil {
@@ -87,11 +83,9 @@ func (t *turn) compact() error {
 		return errors.New("agent: compact context: provider returned empty state")
 	}
 
-	t.current = conversationState{state: compacted.State}
-	if err := t.sink(Event{Kind: EventCompactionEnd, Usage: compacted.Usage}); err != nil {
-		return err
-	}
-	return t.commit()
+	t.engine.conversation = conversationState{state: compacted.State}
+	t.sink(Event{Kind: EventCompactionEnd, Usage: compacted.Usage})
+	return t.save()
 }
 
 func (t *turn) generate() (Response, error) {
@@ -99,7 +93,7 @@ func (t *turn) generate() (Response, error) {
 		t.inbox = t.engine.inbox.Snapshot()
 	}
 	request := t.decorate(t.request())
-	if shouldCompact(request, t.current.usage, t.engine.contextWindow) {
+	if shouldCompact(request, t.engine.conversation.usage, t.engine.contextWindow) {
 		if err := t.compact(); err != nil {
 			return Response{}, err
 		}
@@ -122,11 +116,11 @@ func (t *turn) generateWithRetry(request Request) (Response, bool, error) {
 		tools := newToolEventTracker(t.engine.tools, t.sink)
 		t.tools = tools
 		response, err := t.engine.provider.Generate(t.ctx, request, StreamObserver{
-			Text: func(text string) error {
-				return tools.emitProvider(Event{Kind: EventAssistantText, Text: text})
+			Text: func(text string) {
+				tools.emitProvider(Event{Kind: EventAssistantText, Text: text})
 			},
-			Reasoning: func(text string) error {
-				return tools.emitProvider(Event{Kind: EventAssistantReasoning, Text: text})
+			Reasoning: func(text string) {
+				tools.emitProvider(Event{Kind: EventAssistantReasoning, Text: text})
 			},
 			ToolCall: tools.observeSnapshot,
 		})
@@ -135,21 +129,16 @@ func (t *turn) generateWithRetry(request Request) (Response, bool, error) {
 		}
 
 		observed := tools.sawObserverEvent()
-		closeErr := tools.closeRemaining(err)
+		tools.failExcept(nil, err.Error())
 		if ctxErr := t.ctx.Err(); ctxErr != nil {
 			return Response{}, observed, ctxErr
-		}
-		if closeErr != nil {
-			return Response{}, true, closeErr
 		}
 
 		delay, retry := generationRetryDelay(err, failedAttempts)
 		if !retry {
 			return Response{}, observed, fmt.Errorf("agent: generate response: %w", err)
 		}
-		if err := t.sink(Event{Kind: EventGenerationRetry, Attempt: failedAttempts + 1}); err != nil {
-			return Response{}, true, err
-		}
+		t.sink(Event{Kind: EventGenerationRetry, Attempt: failedAttempts + 1})
 		if err := waitForRetry(t.ctx, delay); err != nil {
 			return Response{}, observed, err
 		}
@@ -157,15 +146,10 @@ func (t *turn) generateWithRetry(request Request) (Response, bool, error) {
 }
 
 func (t *turn) accept(response Response) (bool, error) {
-	t.current = conversationState{state: response.State, usage: response.Usage}
-	if err := t.sink(Event{Kind: EventContextUsage, Usage: response.Usage}); err != nil {
-		t.current.inputs = unexecutedToolInputs(response.ToolCalls, err)
-		return false, err
-	}
-	if err := t.tools.reconcileFinal(response.ToolCalls); err != nil {
-		t.current.inputs = unexecutedToolInputs(response.ToolCalls, err)
-		return false, err
-	}
+	t.engine.conversation = conversationState{state: response.State, usage: response.Usage}
+	t.sink(Event{Kind: EventContextUsage, Usage: response.Usage})
+	t.tools.failExcept(response.ToolCalls, "tool call did not complete")
+
 	if err := t.acknowledgeInbox(response.ToolCalls); err != nil {
 		return false, err
 	}
@@ -174,12 +158,13 @@ func (t *turn) accept(response Response) (bool, error) {
 	}
 
 	if len(t.inbox.MessageIDs) == 0 {
-		if err := t.commit(); err != nil {
+		if err := t.save(); err != nil {
 			return false, err
 		}
 	}
 	if next, ok := t.engine.continuations.nextBeforeSettle(); ok {
-		return false, t.deliver(next)
+		t.deliver(next)
+		return false, nil
 	}
 	return t.engine.inbox == nil || len(t.engine.inbox.Snapshot().MessageIDs) == 0, nil
 }
@@ -190,29 +175,24 @@ func (t *turn) acknowledgeInbox(calls []ToolCall) error {
 	}
 
 	if len(calls) > 0 {
-		t.current.inputs = unexecutedToolInputs(calls, errors.New("tool execution has not completed"))
+		t.engine.conversation.inputs = unexecutedToolInputs(calls, errors.New("tool execution has not completed"))
 	}
-	if err := t.commit(); err != nil {
+	if err := t.save(); err != nil {
 		return err
 	}
 	return t.engine.inbox.Acknowledge(t.inbox)
 }
 
-func (t *turn) deliver(next pendingContinuation) error {
+func (t *turn) deliver(next pendingContinuation) {
 	event := Event{Kind: EventSteering, Content: next.content}
 	if next.kind == continuationGoal {
 		event = Event{Kind: EventGoalContinuation}
 	}
-	if err := t.sink(event); err != nil {
-		return err
-	}
-
-	t.current.inputs = append(t.current.inputs, NewUserInput(next.content...))
-	return nil
+	t.sink(event)
+	t.engine.conversation.inputs = append(t.engine.conversation.inputs, NewUserInput(next.content...))
 }
 
-func (t *turn) commit() error {
-	t.engine.conversation = t.current
+func (t *turn) save() error {
 	if t.engine.save == nil {
 		return nil
 	}

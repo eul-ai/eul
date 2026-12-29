@@ -141,9 +141,7 @@ func TestSessionSavesTurnCheckpointsWithLastDraft(t *testing.T) {
 		agent.TextContent("queued"),
 		{{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png", Data: []byte("png")}}},
 	}
-	if err := conversation.sink(agent.Event{Kind: agent.EventAssistantText, Text: "answer"}); err != nil {
-		t.Fatal(err)
-	}
+	conversation.sink(agent.Event{Kind: agent.EventAssistantText, Text: "answer"})
 	if err := conversation.SaveCheckpoint(agent.Checkpoint{State: []byte("state")}); err != nil {
 		t.Fatal(err)
 	}
