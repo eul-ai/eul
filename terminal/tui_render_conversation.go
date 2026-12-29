@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -20,6 +21,8 @@ type conversationRow struct {
 	markdown    *conversationMarkdown
 	// markdownRow is the position of the row among those of its markdown.
 	markdownRow int
+	// command is the call ID on the first row of a command.
+	command string
 }
 
 // conversationMarkdown is the source that a number of rows were rendered from.
@@ -30,6 +33,7 @@ type conversationMarkdown struct {
 
 type renderedConversationBlock struct {
 	block session.Entry
+	open  bool
 	rows  []conversationRow
 }
 
@@ -37,9 +41,9 @@ func newConversationRow(line styledLine, width int) conversationRow {
 	return conversationRow{screen: line.fit(width), breakBefore: line.breakBefore}
 }
 
-func renderConversationBlock(block session.Entry, width int) renderedConversationBlock {
+func renderConversationBlock(block session.Entry, width int, open bool) renderedConversationBlock {
 	sanitized := sanitizeEntry(block)
-	lines := conversationBlockLines(sanitized, width)
+	lines := conversationBlockLines(sanitized, width, open)
 	var markdown *conversationMarkdown
 	if source, ok := markdownSource(sanitized); ok && source != "" {
 		markdown = &conversationMarkdown{source: source, rows: len(lines)}
@@ -51,7 +55,10 @@ func renderConversationBlock(block session.Entry, width int) renderedConversatio
 		rows[index].markdown = markdown
 		rows[index].markdownRow = index
 	}
-	return renderedConversationBlock{block: block, rows: rows}
+	if isCommand(block) {
+		rows[0].command = block.ToolCallID
+	}
+	return renderedConversationBlock{block: block, open: open, rows: rows}
 }
 
 func conversationBlocksEqual(left, right session.Entry) bool {
@@ -96,9 +103,9 @@ func contentDisplaySpans(content agent.Content) []text.Span {
 	return spans
 }
 
-func conversationBlockLines(block session.Entry, width int) []styledLine {
+func conversationBlockLines(block session.Entry, width int, open bool) []styledLine {
 	if isToolBlock(block.Kind) {
-		return toolConversationLines(block, width)
+		return toolConversationLines(block, width, open)
 	}
 
 	label, style := blockPresentation(block.Kind)
@@ -155,30 +162,27 @@ func inOneColor(lines []styledLine, foreground terminalColor) []styledLine {
 	return lines
 }
 
-// toolConversationLines shows a tool call on one line, followed by its changes
-// and by the output of a command that has failed.
-func toolConversationLines(block session.Entry, width int) []styledLine {
+// toolConversationLines shows a tool call on one line, followed by its output and
+// changes. The output of a command, and the command itself, only show when open.
+func toolConversationLines(block session.Entry, width int, open bool) []styledLine {
 	outcomeStyle, outcomeColor := text.Style{Foreground: text.ForegroundMuted}, currentTheme.muted
 	labelStyle := text.Style{Foreground: text.ForegroundTool, Bold: true}
-	rowWidth := min(width, maxToolRowWidth)
+	elapsed := block.Tool.Elapsed
 	switch block.Kind {
 	case session.EntryToolPending:
 		labelStyle.Foreground = text.ForegroundWorking
+		elapsed = elapsed.Truncate(time.Second)
 	case session.EntryToolError:
 		outcomeStyle, outcomeColor = text.Style{Foreground: text.ForegroundFailure}, currentTheme.failure
 		labelStyle.Foreground = text.ForegroundFailure
-		rowWidth = width
 	}
 	label := text.Span{Text: toolLabel(block.ToolName), Style: labelStyle}
 	column := contentColumn(width, label.Text)
-	available := contentWidth(rowWidth, column)
-	title, arguments := block.Tool.Arguments, ""
-	if block.Tool.Label != "" {
-		title, arguments = block.Tool.Label, block.Tool.Arguments
-	}
+	available := contentWidth(min(width, maxToolRowWidth), column)
+	title := cmp.Or(block.Tool.Label, block.Tool.Arguments)
 
 	outcome := text.AppendSpan(nil, block.Tool.Outcome, outcomeStyle)
-	measures := joinDetails(diffCounts(block.Tool.Diff), elapsedDetail(block.Tool.Elapsed))
+	measures := joinDetails(diffCounts(block.Tool.Diff), elapsedDetail(elapsed))
 	details := joinDetails(outcome, measures)
 	room := max(available/2, available-text.Width(title)) - len(detailSeparator)
 	var outcomeBelow []styledLine
@@ -194,9 +198,6 @@ func toolConversationLines(block session.Entry, width int) []styledLine {
 	}
 	title = text.Truncate(title, available, true)
 
-	arguments = text.Truncate(arguments, available-text.Width(title)-len(detailSeparator), true)
-	details = joinDetails(text.AppendSpan(nil, arguments, text.Style{}), details)
-
 	lines := []styledLine{{
 		label:         label,
 		column:        column,
@@ -206,10 +207,20 @@ func toolConversationLines(block session.Entry, width int) []styledLine {
 		style:         lineStyle{foreground: currentTheme.text},
 	}}
 	lines = append(lines, inColumn(outcomeBelow, text.Span{}, contentColumn(width, ""))...)
-	if block.ToolName != "bash" || block.Kind == session.EntryToolError {
+	if open && title != block.Tool.Arguments {
+		lines = append(lines, commandLines(block.Tool.Arguments, width)...)
+	}
+	if open || !isCommand(block) {
 		lines = append(lines, toolOutputLines(block.Tool, width)...)
 	}
 	return append(lines, toolDiffLines(block.Tool.Diff, width)...)
+}
+
+func commandLines(command string, width int) []styledLine {
+	prompt := mutedSpan("$")
+	column := contentColumn(width, prompt.Text)
+	wrapped := text.WrapSpans([]text.Span{{Text: command}}, contentWidth(width, column))
+	return inColumn(styledLines(wrapped, lineStyle{foreground: currentTheme.muted}), prompt, column)
 }
 
 func diffCounts(diff []agent.ToolDiffLine) []text.Span {
@@ -308,6 +319,15 @@ func diffLabel(line agent.ToolDiffLine) text.Span {
 	default:
 		return text.Span{}
 	}
+}
+
+func isCommand(entry session.Entry) bool {
+	return isToolBlock(entry.Kind) && entry.ToolName == "bash"
+}
+
+// startsOpen reports whether a command shows in full until the user closes it.
+func startsOpen(entry session.Entry) bool {
+	return isCommand(entry) && entry.Kind == session.EntryToolError
 }
 
 func isToolBlock(kind session.EntryKind) bool {

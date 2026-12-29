@@ -24,6 +24,8 @@ const (
 type conversationView struct {
 	entries []session.Entry
 	queued  []agent.Content
+	// open has the commands that the user opened or closed, by call ID.
+	open    map[string]bool
 	version uint64
 
 	blocks          []renderedConversationBlock
@@ -100,11 +102,39 @@ func (v *conversationView) updateBlocks() {
 	for index, entry := range entries {
 		switch {
 		case index == len(v.blocks):
-			v.blocks = append(v.blocks, renderConversationBlock(entry, v.width))
-		case !conversationBlocksEqual(v.blocks[index].block, entry):
-			v.blocks[index] = renderConversationBlock(entry, v.width)
+			v.blocks = append(v.blocks, v.renderEntry(entry))
+		case v.blocks[index].open != v.isOpen(entry) || !conversationBlocksEqual(v.blocks[index].block, entry):
+			v.blocks[index] = v.renderEntry(entry)
 		}
 	}
+}
+
+func (v *conversationView) renderEntry(entry session.Entry) renderedConversationBlock {
+	return renderConversationBlock(entry, v.width, v.isOpen(entry))
+}
+
+func (v *conversationView) isOpen(entry session.Entry) bool {
+	if open, chosen := v.open[entry.ToolCallID]; chosen && isCommand(entry) {
+		return open
+	}
+	return startsOpen(entry)
+}
+
+// toggleCommand opens or closes the command that has its first line at row.
+func (v *conversationView) toggleCommand(row int) {
+	id := v.rows[row].command
+	index := slices.IndexFunc(v.blocks, func(block renderedConversationBlock) bool {
+		return block.block.ToolCallID == id
+	})
+	if id == "" || index < 0 {
+		return
+	}
+
+	if v.open == nil {
+		v.open = make(map[string]bool)
+	}
+	v.open[id] = !v.blocks[index].open
+	v.version++
 }
 
 // prependBlocks renders older entries until there are enough rows, or all of
@@ -115,7 +145,7 @@ func (v *conversationView) prependBlocks(minimumRows int, complete bool) int {
 	var blocks []renderedConversationBlock
 	for v.firstBlock > 0 && (complete || rows+added < minimumRows) {
 		v.firstBlock--
-		block := renderConversationBlock(v.entries[v.firstBlock], v.width)
+		block := v.renderEntry(v.entries[v.firstBlock])
 		blocks = append(blocks, block)
 		added += len(block.rows)
 		if v.firstBlock+1 < len(v.entries) {
@@ -156,7 +186,7 @@ func rowsBetween(previous, next session.Entry) int {
 func (v *conversationView) joinBlocks() {
 	blocks := v.blocks
 	for _, content := range v.queued {
-		blocks = append(blocks, renderConversationBlock(session.Entry{Kind: entryQueued, Content: content}, v.width))
+		blocks = append(blocks, renderConversationBlock(session.Entry{Kind: entryQueued, Content: content}, v.width, false))
 	}
 
 	blank := newConversationRow(styledLine{}, v.width)

@@ -176,6 +176,73 @@ func TestClickDoesNotCopy(t *testing.T) {
 	terminal.requireCopied()
 }
 
+func (terminal *testTerminal) click(column, row int) {
+	terminal.t.Helper()
+	terminal.drag(column, row, column, row)
+}
+
+func (terminal *testTerminal) requireRows(wants ...string) {
+	terminal.t.Helper()
+	if rows := terminal.rowsAt(2, len(wants)); !slices.Equal(rows, wants) {
+		terminal.t.Fatalf("rows = %q, want %q", rows, wants)
+	}
+}
+
+func TestClickOpensAndClosesCommand(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 16, nil)
+	terminal.finishTool("bash", agent.ToolPresentation{Label: "List files", Arguments: "ls", Lines: []string{"a.go"}}, false)
+	terminal.finishTool("bash", agent.ToolPresentation{Label: "Test", Arguments: "go test", Lines: []string{"FAIL"}, Outcome: "exit status: 1"}, true)
+	closed := []string{" bash List files", " bash Test  exit status: 1", " $ go test", " FAIL", ""}
+	terminal.requireRows(closed...)
+
+	terminal.click(30, 1)
+	terminal.requireRows(" bash List files", " $ ls", " a.go", " bash Test  exit status: 1", " $ go test", " FAIL", "")
+	terminal.click(3, 4)
+	terminal.requireRows(" bash List files", " $ ls", " a.go", " bash Test  exit status: 1", "")
+	terminal.click(3, 1)
+	terminal.click(3, 2)
+	terminal.requireRows(closed...)
+	terminal.requireCopied()
+}
+
+func TestOnlyClickOnCommandRowOpensIt(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 16, nil)
+	terminal.finishTool("read", agent.ToolPresentation{Arguments: "a.go"}, false)
+	terminal.finishTool("bash", agent.ToolPresentation{Label: "List files", Arguments: "ls"}, false)
+	terminal.click(3, 0)
+	terminal.click(3, 1)
+	terminal.click(3, 5)
+	terminal.click(3, 15)
+	terminal.drag(6, 2, 10, 2)
+	terminal.requireRows(" read a.go", " bash List files", "")
+	terminal.requireCopied("List")
+}
+
+func TestCommandStaysAsTheUserLeftIt(t *testing.T) {
+	call := agent.ToolCall{ID: "call-1", Name: "bash"}
+	running := agent.ToolPresentation{Label: "Build", Arguments: "make", Lines: []string{"step 1"}}
+	finished := agent.ToolPresentation{Label: "Build", Arguments: "make", Lines: []string{"step 1", "step 2"}}
+	for _, failed := range []bool{false, true} {
+		terminal := newTestTerminal(t, 40, 16, nil)
+		terminal.events(agent.Event{Kind: agent.EventToolStart, Call: call, Presentation: running})
+		terminal.requireRows(" bash Build", "")
+
+		terminal.click(3, 1)
+		terminal.requireRows(" bash Build", " $ make", " step 1", "")
+		terminal.events(agent.Event{
+			Kind: agent.EventToolEnd, Call: call, Presentation: finished,
+			Result: agent.ToolResult{IsError: failed, Presentation: &finished},
+		})
+		if rows := terminal.rowsAt(3, 3); !slices.Equal(rows, []string{" $ make", " step 1", " step 2"}) {
+			t.Fatalf("failed: %t, rows = %q", failed, rows)
+		}
+		terminal.click(3, 1)
+		if row := terminal.rowsAt(3, 1)[0]; row != "" {
+			t.Fatalf("failed: %t, row below the closed command = %q", failed, row)
+		}
+	}
+}
+
 func TestDragSelectsShownConversation(t *testing.T) {
 	terminal := newTestTerminal(t, 20, 10, nil)
 	terminal.startTurn()

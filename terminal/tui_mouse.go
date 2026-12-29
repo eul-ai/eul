@@ -33,7 +33,8 @@ type cellRange struct {
 	end   int
 }
 
-// selectWithMouse scrolls and selects. It returns the selected text when the
+// selectWithMouse scrolls, selects, and opens or closes a command that is
+// clicked. It returns the selected text when the
 // selection is finished.
 func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) string {
 	switch event.Kind {
@@ -54,6 +55,10 @@ func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) str
 		}
 		model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, model, frame)
 		text := selectedText(model, frame)
+		clicked := model.selection.anchor
+		if clicked.conversation && clicked == model.selection.focus && clicked.row == frame.conversationTop+event.Row {
+			model.conversation.toggleCommand(clicked.row)
+		}
 		model.selection = textSelection{}
 		return text
 	}

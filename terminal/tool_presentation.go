@@ -9,13 +9,16 @@ import (
 	"github.com/eul-ai/eul/session"
 )
 
-const maxToolPresentationSummaryBytes = 500
+const (
+	maxToolPresentationSummaryBytes = 500
+	maxToolArgumentsBytes           = 2000
+)
 
 func sanitizeEntry(entry session.Entry) session.Entry {
 	entry.Text = sanitizeAssistantText(entry.Text)
 	entry.ToolName = clip.SingleLine(entry.ToolName, maxToolPresentationSummaryBytes)
 	entry.Tool.Label = clip.SingleLine(entry.Tool.Label, maxToolPresentationSummaryBytes)
-	entry.Tool.Arguments = clip.SingleLine(entry.Tool.Arguments, maxToolPresentationSummaryBytes)
+	entry.Tool.Arguments = clip.SingleLine(entry.Tool.Arguments, maxToolArgumentsBytes)
 	entry.Tool.Outcome = clip.SingleLine(entry.Tool.Outcome, maxToolPresentationSummaryBytes)
 	content := make(agent.Content, len(entry.Content))
 	for index, part := range entry.Content {

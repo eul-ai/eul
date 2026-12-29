@@ -31,7 +31,7 @@ func TestConversationEntriesHaveLabelsAndColors(t *testing.T) {
 		{entry: session.Entry{Kind: session.EntryError, Text: "content"}, style: lineStyle{foreground: currentTheme.failure}},
 	} {
 		t.Run(string(test.entry.Kind), func(t *testing.T) {
-			lines := conversationBlockLines(test.entry, 80)
+			lines := blockLines(test.entry, 80)
 			if len(lines) != 1 || lines[0].text != "content" || lines[0].style != test.style || lines[0].label.Text != test.label {
 				t.Fatalf("lines = %+v", lines)
 			}
@@ -174,7 +174,7 @@ func TestAssistantAndReasoningRenderInlineMarkdown(t *testing.T) {
 
 func TestReasoningHasOneColor(t *testing.T) {
 	const reasoning = "# Plan\n- run `go vet`\n> quote\n---\n| a | b |\n|---|---|\n| c | d |\n```\ncode\n```"
-	for _, line := range conversationBlockLines(session.Entry{Kind: session.EntryReasoning, Text: reasoning}, 80) {
+	for _, line := range blockLines(session.Entry{Kind: session.EntryReasoning, Text: reasoning}, 80) {
 		for _, run := range line.fit(80).runs {
 			if run.style.foreground != currentTheme.thought {
 				t.Errorf("line = %+v, color = %+v", line, run.style.foreground)
@@ -214,43 +214,40 @@ func TestFailedCommandShowsOutputTailAndDuration(t *testing.T) {
 	}
 }
 
-func TestOnlyFailedCommandShowsItsOutput(t *testing.T) {
-	for kind, shown := range map[session.EntryKind]bool{
-		session.EntryToolPending: false,
-		session.EntryToolError:   true,
-		session.EntryTool:        false,
-	} {
-		lines := conversationBlockLines(session.Entry{
-			Kind: kind, ToolName: "bash", Tool: agent.ToolPresentation{Arguments: "go test", Lines: []string{"output"}},
-		}, 80)
-		if got := len(lines) == 2 && lines[1].text == "output"; got != shown {
-			t.Errorf("%s: lines = %+v, want output shown: %t", kind, lines, shown)
-		}
-	}
-}
-
-func TestLabeledCommandShowsItsArgumentsBehindTheLabel(t *testing.T) {
-	command := "go test ./billing " + strings.Repeat("./package ", 15) + "end"
+func TestOpenCommandShowsAllOfIt(t *testing.T) {
+	long := "go test ./billing " + strings.Repeat("./package ", 15) + "end"
 	for _, test := range []struct {
-		kind    session.EntryKind
-		outcome string
-		limit   int
+		name    string
+		label   string
+		command string
+		repeats bool
 	}{
-		{kind: session.EntryToolPending, limit: maxToolRowWidth},
-		{kind: session.EntryTool, limit: maxToolRowWidth},
-		{kind: session.EntryToolError, outcome: "exit status: 1", limit: 250},
+		{name: "label", label: "Test billing", command: "go test", repeats: true},
+		{name: "no label", command: "go test"},
+		{name: "long without label", command: long, repeats: true},
 	} {
-		t.Run(string(test.kind), func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			for _, width := range []int{30, 80, 250} {
-				lines := conversationBlockLines(session.Entry{Kind: test.kind, ToolName: "bash", Tool: agent.ToolPresentation{
-					Label: "Test billing", Arguments: command, Outcome: test.outcome, Elapsed: 2 * time.Second,
-				}}, width)
-				row := strings.TrimRight(lines[0].fit(width).text, " ")
-				if !strings.HasPrefix(row, " bash Test billing  go") || !strings.HasSuffix(row, "  2.0s") {
-					t.Errorf("row at width %d = %q", width, row)
+				entry := session.Entry{Kind: session.EntryTool, ToolName: "bash", Tool: agent.ToolPresentation{
+					Label: test.label, Arguments: test.command, Lines: []string{"output"}, Elapsed: 2 * time.Second,
+				}}
+				closed := conversationBlockLines(entry, width, false)
+				row := strings.TrimRight(closed[0].fit(width).text, " ")
+				if len(closed) != 1 || !strings.HasSuffix(row, "  2.0s") || text.Width(row) > maxToolRowWidth {
+					t.Errorf("closed at width %d = %q", width, row)
 				}
-				if whole := strings.Contains(row, command); whole != (width == 250 && test.limit == 250) || text.Width(row) > test.limit {
-					t.Errorf("row at width %d = %q, limit %d", width, row, test.limit)
+
+				open := conversationBlockLines(entry, width, true)
+				var below []string
+				for _, line := range open[1:] {
+					below = append(below, line.text)
+				}
+				want := "output"
+				if test.repeats {
+					want = test.command + " output"
+				}
+				if got := strings.Join(below, " "); got != want {
+					t.Errorf("below the row at width %d = %q, want %q", width, got, want)
 				}
 			}
 		})
@@ -258,7 +255,7 @@ func TestLabeledCommandShowsItsArgumentsBehindTheLabel(t *testing.T) {
 }
 
 func TestToolCallIsCutToOneRow(t *testing.T) {
-	lines := conversationBlockLines(session.Entry{
+	lines := blockLines(session.Entry{
 		Kind: session.EntryTool, ToolName: "bash", Tool: agent.ToolPresentation{Arguments: strings.Repeat("command ", 20), Elapsed: time.Second},
 	}, 40)
 	if len(lines) != 1 {
@@ -280,7 +277,7 @@ func TestToolDetailsDescribeOutcome(t *testing.T) {
 		want  string
 		below string
 	}{
-		{name: "running", kind: session.EntryToolPending, tool: agent.ToolPresentation{Elapsed: 1200 * time.Millisecond}, width: 80, want: "1.2s"},
+		{name: "running", kind: session.EntryToolPending, tool: agent.ToolPresentation{Elapsed: 1200 * time.Millisecond}, width: 80, want: "1.0s"},
 		{name: "short", kind: session.EntryTool, tool: agent.ToolPresentation{Elapsed: 900 * time.Millisecond}, width: 80},
 		{name: "minutes", kind: session.EntryTool, tool: agent.ToolPresentation{Elapsed: 72*time.Second + 300*time.Millisecond}, width: 80, want: "1m12s"},
 		{name: "changes", kind: session.EntryTool, tool: agent.ToolPresentation{Diff: []agent.ToolDiffLine{removed, added, added}}, width: 80, want: "+2 -1"},
@@ -290,7 +287,7 @@ func TestToolDetailsDescribeOutcome(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.tool.Arguments = "title"
-			lines := conversationBlockLines(session.Entry{Kind: test.kind, ToolName: "bash", Tool: test.tool}, test.width)
+			lines := blockLines(session.Entry{Kind: test.kind, ToolName: "bash", Tool: test.tool}, test.width)
 			if got := text.Plain(lines[0].details); got != test.want || lines[0].text != "title" {
 				t.Fatalf("line = %+v, details = %q, want %q", lines[0], got, test.want)
 			}
@@ -382,7 +379,7 @@ func TestSubmittedImageMarkerWrapsAtomically(t *testing.T) {
 		{Kind: agent.ContentPartText, Text: "12345"},
 		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}},
 	}
-	lines := conversationBlockLines(session.Entry{Kind: session.EntryUser, Content: content}, 20)
+	lines := blockLines(session.Entry{Kind: session.EntryUser, Content: content}, 20)
 	if len(lines) != 2 || lines[0].text != "12345" || lines[1].text == "" {
 		t.Fatalf("lines = %+v", lines)
 	}
@@ -394,10 +391,15 @@ func TestSubmittedImagesRenderInline(t *testing.T) {
 		{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}},
 		{Kind: agent.ContentPartText, Text: " after"},
 	}
-	lines := conversationBlockLines(session.Entry{Kind: session.EntryUser, Content: content}, 80)
+	lines := blockLines(session.Entry{Kind: session.EntryUser, Content: content}, 80)
 	if len(lines) != 1 || !strings.Contains(lines[0].text, "before ") || !strings.Contains(lines[0].text, " after") || strings.Index(lines[0].text, "before ") >= strings.Index(lines[0].text, " after") {
 		t.Fatalf("lines = %+v", lines)
 	}
+}
+
+// blockLines shows an entry that the user has not opened or closed.
+func blockLines(entry session.Entry, width int) []styledLine {
+	return conversationBlockLines(entry, width, startsOpen(entry))
 }
 
 func conversationLines(entries []session.Entry, width int) []styledLine {
@@ -406,7 +408,7 @@ func conversationLines(entries []session.Entry, width int) []styledLine {
 		if index > 0 {
 			lines = append(lines, styledLine{})
 		}
-		lines = append(lines, conversationBlockLines(entry, width)...)
+		lines = append(lines, blockLines(entry, width)...)
 	}
 	return lines
 }
