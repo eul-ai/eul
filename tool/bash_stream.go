@@ -24,14 +24,12 @@ type tailCapture struct {
 	mu        sync.Mutex
 	data      []byte
 	truncated bool
-	writes    int
 }
 
 func (c *tailCapture) Write(data []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.writes++
 	c.data = append(c.data, data...)
 	if excess := len(c.data) - defaultMaxBytes; excess > 0 {
 		c.data = c.data[excess:]
@@ -47,16 +45,9 @@ func (c *tailCapture) String() (string, bool) {
 	return strings.ToValidUTF8(string(c.data), "�"), c.truncated
 }
 
-func (c *tailCapture) writeCount() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.writes
-}
-
-// streamBashOutput publishes the captured output on each tick where it or the
-// elapsed second changed, until the returned stop is called.
-func streamBashOutput(capture *tailCapture, started time.Time, publish func(string, time.Duration)) func() {
+// reportElapsed publishes the running time at a regular interval until the
+// returned stop is called.
+func reportElapsed(started time.Time, publish func(time.Duration)) func() {
 	stop := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -64,20 +55,12 @@ func streamBashOutput(capture *tailCapture, started time.Time, publish func(stri
 		ticker := time.NewTicker(bashUpdateInterval)
 		defer ticker.Stop()
 
-		lastWrites, lastSecond := 0, time.Duration(-1)
 		for {
 			select {
 			case <-stop:
 				return
 			case now := <-ticker.C:
-				elapsed := now.Sub(started)
-				writes, second := capture.writeCount(), elapsed/time.Second
-				if writes == lastWrites && second == lastSecond {
-					continue
-				}
-				lastWrites, lastSecond = writes, second
-				output, _ := capture.String()
-				publish(output, elapsed)
+				publish(now.Sub(started))
 			}
 		}
 	}()

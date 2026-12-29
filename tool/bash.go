@@ -20,7 +20,7 @@ const (
 	bashSteeringDelay  = time.Second
 	bashWaitDelay      = time.Second
 	bashPreviewLines   = 5
-	bashUpdateInterval = 100 * time.Millisecond
+	bashUpdateInterval = time.Second
 )
 
 func bashDefinition(canMove bool) agent.ToolDefinition {
@@ -110,8 +110,8 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 		return result, nil
 	}
 
-	stop := streamBashOutput(capture, process.started, func(output string, elapsed time.Duration) {
-		run.Update(b.presentOutput(args, output, "", elapsed))
+	stop := reportElapsed(process.started, func(elapsed time.Duration) {
+		run.Update(b.presentOutput(args, "", "", elapsed))
 	})
 	id, killed := b.await(ctx, process, jobDescription(args), wait, run.Steered)
 	stop()

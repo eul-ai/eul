@@ -22,7 +22,7 @@ func TestConversationEntriesHaveLabelsAndColors(t *testing.T) {
 	}{
 		{entry: session.Entry{Kind: session.EntryUser, Text: "content"}, style: you},
 		{entry: session.Entry{Kind: session.EntryAssistant, Text: "content"}, style: lineStyle{foreground: currentTheme.text}},
-		{entry: session.Entry{Kind: session.EntryReasoning, Text: "content"}, style: lineStyle{foreground: currentTheme.muted, italic: true}},
+		{entry: session.Entry{Kind: session.EntryReasoning, Text: "content"}, style: lineStyle{foreground: currentTheme.thought, italic: true}},
 		{entry: session.Entry{Kind: session.EntryToolPending, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.working, style: lineStyle{foreground: currentTheme.text}},
 		{entry: session.Entry{Kind: session.EntryTool, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.tool, style: lineStyle{foreground: currentTheme.text}},
 		{entry: session.Entry{Kind: session.EntryToolError, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.failure, style: lineStyle{foreground: currentTheme.text}},
@@ -69,7 +69,7 @@ func TestConversationProseWrapsAtWordBoundaries(t *testing.T) {
 
 func TestRawToolOutputRemainsHardWrapped(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryToolPending,
+		Kind:     session.EntryToolError,
 		ToolName: "bash", Tool: agent.ToolPresentation{Lines: []string{"abc def"}},
 	}}, 7)
 	if !slices.ContainsFunc(lines, func(line styledLine) bool { return line.text == "abc d" }) {
@@ -172,9 +172,20 @@ func TestAssistantAndReasoningRenderInlineMarkdown(t *testing.T) {
 	}
 }
 
-func TestBashToolShowsOutputTailAndDuration(t *testing.T) {
+func TestReasoningHasOneColor(t *testing.T) {
+	const reasoning = "# Plan\n- run `go vet`\n> quote\n---\n| a | b |\n|---|---|\n| c | d |\n```\ncode\n```"
+	for _, line := range conversationBlockLines(session.Entry{Kind: session.EntryReasoning, Text: reasoning}, 80) {
+		for _, run := range line.fit(80).runs {
+			if run.style.foreground != currentTheme.thought {
+				t.Errorf("line = %+v, color = %+v", line, run.style.foreground)
+			}
+		}
+	}
+}
+
+func TestFailedCommandShowsOutputTailAndDuration(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryToolPending,
+		Kind:     session.EntryToolError,
 		ToolName: "bash",
 		Tool: agent.ToolPresentation{
 			Arguments: "go test ./...",
@@ -203,9 +214,9 @@ func TestBashToolShowsOutputTailAndDuration(t *testing.T) {
 	}
 }
 
-func TestSuccessfulCommandHidesItsOutput(t *testing.T) {
+func TestOnlyFailedCommandShowsItsOutput(t *testing.T) {
 	for kind, shown := range map[session.EntryKind]bool{
-		session.EntryToolPending: true,
+		session.EntryToolPending: false,
 		session.EntryToolError:   true,
 		session.EntryTool:        false,
 	} {
@@ -218,39 +229,28 @@ func TestSuccessfulCommandHidesItsOutput(t *testing.T) {
 	}
 }
 
-func TestLabeledCommandShowsItsArgumentsUntilItSucceeds(t *testing.T) {
+func TestLabeledCommandShowsItsArgumentsBehindTheLabel(t *testing.T) {
 	command := "go test ./billing " + strings.Repeat("./package ", 15) + "end"
 	for _, test := range []struct {
-		name    string
 		kind    session.EntryKind
 		outcome string
-		behind  bool
-		below   bool
+		limit   int
 	}{
-		{name: "running", kind: session.EntryToolPending, behind: true},
-		{name: "in background", kind: session.EntryTool, outcome: "in background as command-1", behind: true},
-		{name: "succeeded", kind: session.EntryTool},
-		{name: "failed", kind: session.EntryToolError, outcome: "exit status: 1", below: true},
+		{kind: session.EntryToolPending, limit: maxToolRowWidth},
+		{kind: session.EntryTool, limit: maxToolRowWidth},
+		{kind: session.EntryToolError, outcome: "exit status: 1", limit: 250},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(string(test.kind), func(t *testing.T) {
 			for _, width := range []int{30, 80, 250} {
 				lines := conversationBlockLines(session.Entry{Kind: test.kind, ToolName: "bash", Tool: agent.ToolPresentation{
 					Label: "Test billing", Arguments: command, Outcome: test.outcome, Elapsed: 2 * time.Second,
 				}}, width)
-				first := strings.TrimRight(lines[0].fit(width).text, " ")
-				if !strings.HasPrefix(first, " bash Test billing") || !strings.HasSuffix(first, "  2.0s") || text.Width(first) > maxToolRowWidth {
-					t.Errorf("row at width %d = %q", width, first)
+				row := strings.TrimRight(lines[0].fit(width).text, " ")
+				if !strings.HasPrefix(row, " bash Test billing  go") || !strings.HasSuffix(row, "  2.0s") {
+					t.Errorf("row at width %d = %q", width, row)
 				}
-				if width >= 80 && strings.Contains(first, "go test") != test.behind {
-					t.Errorf("row at width %d = %q, want command: %t", width, first, test.behind)
-				}
-
-				var below []string
-				for _, line := range lines[1:] {
-					below = append(below, line.text+text.Plain(line.spans))
-				}
-				if got := strings.Contains(strings.Join(below, " "), "./package end"); got != test.below {
-					t.Errorf("rows below at width %d = %q, want whole command: %t", width, below, test.below)
+				if whole := strings.Contains(row, command); whole != (width == 250 && test.limit == 250) || text.Width(row) > test.limit {
+					t.Errorf("row at width %d = %q, limit %d", width, row, test.limit)
 				}
 			}
 		})
@@ -303,7 +303,7 @@ func TestToolDetailsDescribeOutcome(t *testing.T) {
 
 func TestToolTailLimitCountsWrappedVisualLines(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryToolPending,
+		Kind:     session.EntryToolError,
 		ToolName: "bash",
 		Tool: agent.ToolPresentation{
 			Lines:     []string{strings.Repeat("x", 100)},

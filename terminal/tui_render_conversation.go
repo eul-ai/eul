@@ -115,6 +115,9 @@ func conversationBlockLines(block session.Entry, width int) []styledLine {
 		lines[0].detailsBehind = true
 	case isMarkdown:
 		lines = markdownConversationLines(markdown, available, style)
+		if block.Kind == session.EntryReasoning {
+			lines = inOneColor(lines, style.foreground)
+		}
 	case block.Kind == session.EntryUser:
 		lines = styledLines(text.WrapSpans(contentDisplaySpans(block.Content), available), style)
 	default:
@@ -141,22 +144,34 @@ func markdownConversationLines(source string, width int, style lineStyle) []styl
 	return styled
 }
 
+func inOneColor(lines []styledLine, foreground terminalColor) []styledLine {
+	for index := range lines {
+		lines[index].style.foreground = foreground
+		for span := range lines[index].spans {
+			lines[index].spans[span].Style.Foreground = text.ForegroundDefault
+			lines[index].spans[span].Style.Code = false
+		}
+	}
+	return lines
+}
+
 // toolConversationLines shows a tool call on one line, followed by its changes
-// and by the output of a command that is running or has failed. A labeled call
-// shows its arguments until it has succeeded.
+// and by the output of a command that has failed.
 func toolConversationLines(block session.Entry, width int) []styledLine {
 	outcomeStyle, outcomeColor := text.Style{Foreground: text.ForegroundMuted}, currentTheme.muted
-	labelStyle := text.Style{Foreground: text.ForegroundTool}
+	labelStyle := text.Style{Foreground: text.ForegroundTool, Bold: true}
+	rowWidth := min(width, maxToolRowWidth)
 	switch block.Kind {
 	case session.EntryToolPending:
 		labelStyle.Foreground = text.ForegroundWorking
 	case session.EntryToolError:
 		outcomeStyle, outcomeColor = text.Style{Foreground: text.ForegroundFailure}, currentTheme.failure
-		labelStyle = outcomeStyle
+		labelStyle.Foreground = text.ForegroundFailure
+		rowWidth = width
 	}
 	label := text.Span{Text: toolLabel(block.ToolName), Style: labelStyle}
 	column := contentColumn(width, label.Text)
-	available := contentWidth(min(width, maxToolRowWidth), column)
+	available := contentWidth(rowWidth, column)
 	title, arguments := block.Tool.Arguments, ""
 	if block.Tool.Label != "" {
 		title, arguments = block.Tool.Label, block.Tool.Arguments
@@ -179,14 +194,8 @@ func toolConversationLines(block session.Entry, width int) []styledLine {
 	}
 	title = text.Truncate(title, available, true)
 
-	var argumentsBelow []styledLine
-	switch {
-	case block.Kind == session.EntryToolError:
-		argumentsBelow = toolArgumentLines(arguments, width)
-	case block.Kind == session.EntryToolPending || block.Tool.Outcome != "":
-		behind := text.Truncate(arguments, available-text.Width(title)-len(detailSeparator), true)
-		details = joinDetails(text.AppendSpan(nil, behind, text.Style{}), details)
-	}
+	arguments = text.Truncate(arguments, available-text.Width(title)-len(detailSeparator), true)
+	details = joinDetails(text.AppendSpan(nil, arguments, text.Style{}), details)
 
 	lines := []styledLine{{
 		label:         label,
@@ -197,22 +206,10 @@ func toolConversationLines(block session.Entry, width int) []styledLine {
 		style:         lineStyle{foreground: currentTheme.text},
 	}}
 	lines = append(lines, inColumn(outcomeBelow, text.Span{}, contentColumn(width, ""))...)
-	lines = append(lines, argumentsBelow...)
-	if block.ToolName != "bash" || block.Kind != session.EntryTool {
+	if block.ToolName != "bash" || block.Kind == session.EntryToolError {
 		lines = append(lines, toolOutputLines(block.Tool, width)...)
 	}
 	return append(lines, toolDiffLines(block.Tool.Diff, width)...)
-}
-
-func toolArgumentLines(arguments string, width int) []styledLine {
-	if arguments == "" {
-		return nil
-	}
-
-	prompt := mutedSpan("$")
-	column := contentColumn(width, prompt.Text)
-	wrapped := text.WrapSpans([]text.Span{{Text: arguments}}, contentWidth(width, column))
-	return inColumn(styledLines(wrapped, lineStyle{foreground: currentTheme.muted}), prompt, column)
 }
 
 func diffCounts(diff []agent.ToolDiffLine) []text.Span {
@@ -346,7 +343,7 @@ func blockPresentation(kind session.EntryKind) (text.Span, lineStyle) {
 	case session.EntryAssistant:
 		return text.Span{}, lineStyle{foreground: currentTheme.text}
 	case session.EntryReasoning:
-		return text.Span{}, lineStyle{foreground: currentTheme.muted, italic: true}
+		return text.Span{}, lineStyle{foreground: currentTheme.thought, italic: true}
 	case session.EntryError:
 		return text.Span{}, lineStyle{foreground: currentTheme.failure}
 	default:

@@ -141,43 +141,18 @@ func TestBashPresentationNormalizesCRLF(t *testing.T) {
 	}
 }
 
-func TestBashStreamsOutputBeforeCommandCompletes(t *testing.T) {
-	bashTool := newTestBash(t.TempDir())
-	arguments := json.RawMessage(`{"command":"printf 'first\\n'; sleep 0.4; printf 'second\\n'","network":true}`)
-	updates := make(chan agent.ToolPresentation, 16)
-	type outcome struct {
-		result agent.ToolResult
-		err    error
+func TestBashReportsRunningTime(t *testing.T) {
+	var updates []agent.ToolPresentation
+	run := testRun(`{"label":"Wait","command":"printf output; sleep 1.3","network":true}`)
+	run.Update = func(update agent.ToolPresentation) {
+		updates = append(updates, update)
 	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, err := bashTool.Execute(context.Background(), agent.ToolRun{
-			Arguments: arguments,
-			Update: func(update agent.ToolPresentation) {
-				updates <- update
-			},
-		})
-		done <- outcome{result: result, err: err}
-	}()
-
-	select {
-	case update := <-updates:
-		if !slices.Equal(update.Lines, []string{"first"}) || update.Outcome != "" || update.Elapsed <= 0 {
-			t.Fatalf("streamed presentation = %+v", update)
-		}
-	case result := <-done:
-		t.Fatalf("command completed before streaming output: %+v", result)
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for streamed bash output")
+	result, err := newTestBash(t.TempDir()).Execute(context.Background(), run)
+	if err != nil || result.IsError {
+		t.Fatalf("result = %+v, error = %v", result, err)
 	}
-
-	select {
-	case completed := <-done:
-		if completed.err != nil || completed.result.IsError || !strings.Contains(completed.result.Output, "second") {
-			t.Fatalf("completed result = %+v, err = %v", completed.result, completed.err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for bash completion")
+	if len(updates) != 1 || updates[0].Label != "Wait" || updates[0].Elapsed < time.Second || len(updates[0].Lines) != 0 {
+		t.Fatalf("updates = %+v", updates)
 	}
 }
 
