@@ -86,6 +86,7 @@ func newSessionTools(
 		config.WorkingDirectory,
 		fullToolAccess,
 		authorizeNetwork,
+		manager,
 		tool.NewLaunchSubagents(manager, runner.run, thinkingLevels, settings),
 		tool.NewWait(manager),
 		tool.NewCancel(manager),

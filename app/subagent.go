@@ -31,7 +31,7 @@ type subagentRunner struct {
 }
 
 func (runner subagentRunner) run(ctx context.Context, task subagent.Task, progress func(agent.Usage)) (string, error) {
-	tools := buildToolset(runner.config.WorkingDirectory, subagentToolAccess, runner.authorizeNetwork)
+	tools := buildToolset(runner.config.WorkingDirectory, subagentToolAccess, runner.authorizeNetwork, nil)
 	_, fastMode := runner.settings.Snapshot()
 	model := runner.models[task.ModelProfile]
 	engine := agent.New(runner.provider, tools, agent.Options{

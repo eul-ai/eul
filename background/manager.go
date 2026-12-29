@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -39,22 +40,23 @@ type Manager struct {
 
 type job struct {
 	Job
-	id      string
-	ctx     context.Context
-	cancel  context.CancelCauseFunc
-	state   State
-	started time.Time
-	usage   agent.Usage
+	id     string
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	state  State
+	usage  agent.Usage
 }
 
 func (job *job) status() JobStatus {
 	return JobStatus{
+		Kind:        job.Kind,
 		ID:          job.id,
 		Description: job.Description,
 		Details:     job.Details,
 		State:       job.state,
-		Started:     job.started,
+		Started:     job.Started,
 		Usage:       job.usage,
+		Output:      job.Output,
 	}
 }
 
@@ -98,19 +100,21 @@ func (m *Manager) Start(jobs []Job) ([]JobStatus, error) {
 		return nil, fmt.Errorf("active %ss must not exceed %d (requested: %d)", kind, kind.limit(), requested)
 	}
 
-	started := time.Now()
+	now := time.Now()
 	statuses := make([]JobStatus, len(jobs))
 	for index, requested := range jobs {
 		m.nextID++
-		requested.Description = truncateUTF8Lines(strings.TrimSpace(requested.Description), maxDescriptionBytes, 1)
+		requested.Description = clip.SingleLine(requested.Description, maxDescriptionBytes)
+		if requested.Started.IsZero() {
+			requested.Started = now
+		}
 		ctx, cancel := context.WithCancelCause(m.ctx)
 		job := &job{
-			Job:     requested,
-			id:      fmt.Sprintf("%s-%d", kind, m.nextID),
-			ctx:     ctx,
-			cancel:  cancel,
-			state:   StateRunning,
-			started: started,
+			Job:    requested,
+			id:     fmt.Sprintf("%s-%d", kind, m.nextID),
+			ctx:    ctx,
+			cancel: cancel,
+			state:  StateRunning,
 		}
 		m.active = append(m.active, job)
 		statuses[index] = job.status()
@@ -151,11 +155,11 @@ func (m *Manager) runJob(job *job) {
 		ID:          job.id,
 		Description: job.Description,
 		Status:      completionState(runErr),
-		Started:     job.started,
+		Started:     job.Started,
 		Finished:    time.Now(),
 		Result:      strings.TrimSpace(result),
 	}
-	m.inbox = append(m.inbox, boundCompletion(completion))
+	m.inbox = append(m.inbox, boundCompletion(completion, job.Kind == KindCommand))
 	m.publishLocked()
 }
 
@@ -172,54 +176,40 @@ func completionState(err error) State {
 	}
 }
 
-// boundCompletion limits the result to maxCompletionLines lines and shortens it
-// until the encoded completion fits in maxCompletionBytes.
-func boundCompletion(completion Completion) Completion {
-	completion.Result = truncateUTF8Lines(completion.Result, len(completion.Result), maxCompletionLines)
-	for {
-		encoded, _ := json.Marshal(completion)
-		excess := len(encoded) - maxCompletionBytes
-		if excess <= 0 || completion.Result == "" {
-			return completion
-		}
-		completion.Result = truncateUTF8Lines(completion.Result, len(completion.Result)-excess, maxCompletionLines)
+// boundCompletion shortens the result, at its start when keepEnd is set, to at
+// most maxCompletionLines lines and until the encoded completion fits in
+// maxCompletionBytes.
+func boundCompletion(completion Completion, keepEnd bool) Completion {
+	shortened := func(maxBytes int) Completion {
+		result := completion
+		result.Result = truncateLines(completion.Result, maxBytes, maxCompletionLines, keepEnd)
+		return result
 	}
+	oversized := sort.Search(len(completion.Result)+1, func(maxBytes int) bool {
+		encoded, _ := json.Marshal(shortened(maxBytes))
+		return len(encoded) > maxCompletionBytes
+	})
+	return shortened(oversized - 1)
 }
 
-func truncateUTF8Lines(text string, maxBytes, maxLines int) string {
-	if text == "" || maxBytes <= 0 || maxLines <= 0 {
-		return ""
-	}
-
-	end := lineEnd(text, maxLines)
-	if end <= maxBytes && end == len(text) {
+func truncateLines(text string, maxBytes, maxLines int, keepEnd bool) string {
+	lines := strings.SplitAfter(text, "\n")
+	if len(text) <= maxBytes && len(lines) <= maxLines {
 		return text
 	}
 
-	marker := "\n[truncated]"
-	if maxLines == 1 {
-		marker = " [truncated]"
-	} else {
-		end = min(end, lineEnd(text, maxLines-1))
+	const marker = "[truncated]"
+	maxBytes -= len(marker) + 1
+	switch {
+	case maxBytes <= 0:
+		return ""
+	case keepEnd:
+		lines = lines[max(0, len(lines)-maxLines+1):]
+		return marker + "\n" + strings.TrimSpace(clip.Suffix(strings.Join(lines, ""), maxBytes))
+	default:
+		lines = lines[:min(len(lines), maxLines-1)]
+		return strings.TrimSpace(clip.Prefix(strings.Join(lines, ""), maxBytes)) + "\n" + marker
 	}
-	if maxBytes <= len(marker) {
-		return marker[:maxBytes]
-	}
-	return strings.TrimSpace(clip.Prefix(text, min(end, maxBytes-len(marker)))) + marker
-}
-
-func lineEnd(text string, maxLines int) int {
-	lines := 1
-	for index, character := range text {
-		if character != '\n' {
-			continue
-		}
-		lines++
-		if lines > maxLines {
-			return index
-		}
-	}
-	return len(text)
 }
 
 func (m *Manager) Cancel(ids []string) ([]string, error) {

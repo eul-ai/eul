@@ -47,7 +47,7 @@ func TestAgentSessionAsksForNetworkApproval(t *testing.T) {
 	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
 	defer opened.Close()
 
-	done := callToolAsync(caller, opened, "bash", `{"command":"printf approved","timeout":null,"network":true}`)
+	done := callToolAsync(caller, opened, "bash", `{"command":"printf approved","wait":null,"network":true}`)
 	if request := awaitPermission(t, opened.Session); request.Command != "printf approved" {
 		t.Fatalf("request = %+v", request)
 	}
@@ -76,7 +76,7 @@ func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
 	if request := awaitPermission(t, opened.Session); request.Command != "printf subagent" {
 		t.Fatalf("request = %+v", request)
 	}
-	if status := opened.waitSubagents(t, func(status background.Status) bool { return len(status.Active) == 1 }); len(status.PendingCompletions) != 0 {
+	if status := opened.waitJobs(t, func(status background.Status) bool { return len(status.Active) == 1 }); len(status.PendingCompletions) != 0 {
 		t.Fatalf("subagent did not wait for permission: %+v", status)
 	}
 	opened.ResolvePermission(session.PermissionAllowOnce)
@@ -95,7 +95,7 @@ func TestAgentSessionSharesNetworkSessionApprovalWithSubagents(t *testing.T) {
 	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
 	defer opened.Close()
 
-	parentDone := callToolAsync(caller, opened, "bash", `{"command":"printf parent","timeout":null,"network":true}`)
+	parentDone := callToolAsync(caller, opened, "bash", `{"command":"printf parent","wait":null,"network":true}`)
 	awaitPermission(t, opened.Session)
 	opened.ResolvePermission(session.PermissionAllowSession)
 	select {
@@ -130,7 +130,7 @@ func TestUnsandboxedSessionRunsNetworkCommandsWithoutAsking(t *testing.T) {
 	opened := startTestSession(t, launcher, session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
 	defer opened.Close()
 
-	result, err := caller.call(opened, "bash", `{"command":"printf open","timeout":null,"network":true}`)
+	result, err := caller.call(opened, "bash", `{"command":"printf open","wait":null,"network":true}`)
 	if err != nil || result.IsError || !strings.Contains(result.PlainText(), "open") || len(opened.Permissions()) != 0 {
 		t.Fatalf("result = %+v, error = %v, permissions = %d", result, err, len(opened.Permissions()))
 	}
@@ -145,7 +145,7 @@ func networkBashSubagentProvider(result string, completed chan<- struct{}) provi
 			return agent.Response{ToolCalls: []agent.ToolCall{{
 				ID:        "subagent-bash",
 				Name:      "bash",
-				Arguments: json.RawMessage(`{"command":"printf subagent","timeout":null,"network":true}`),
+				Arguments: json.RawMessage(`{"command":"printf subagent","wait":null,"network":true}`),
 			}}}, nil
 		case 2:
 			if len(request.Inputs) != 1 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].Tool != "bash" || request.Inputs[0].IsError {

@@ -59,7 +59,7 @@ func TestAgentSessionWiresModelAndTools(t *testing.T) {
 	for i, definition := range gotRequest.Tools {
 		names[i] = definition.Name
 	}
-	wantNames := []string{"bash", "cancel_subagents", "edit", "launch_subagents", "read", "update_goal", "wait_for_subagent", "write"}
+	wantNames := []string{"bash", "cancel", "edit", "launch_subagents", "read", "update_goal", "wait", "write"}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("tools = %v, want %v", names, wantNames)
 	}
@@ -88,7 +88,7 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 			for _, definition := range request.Tools {
 				definitions[definition.Name] = definition
 			}
-			if definitions["launch_subagents"].Name != "launch_subagents" || definitions["wait_for_subagent"].Name != "wait_for_subagent" || definitions["cancel_subagents"].Name != "cancel_subagents" {
+			if definitions["launch_subagents"].Name != "launch_subagents" || definitions["wait"].Name != "wait" || definitions["cancel"].Name != "cancel" {
 				t.Fatalf("subagent definitions = %+v", definitions)
 			}
 			return agent.Response{ToolCalls: []agent.ToolCall{{
@@ -116,11 +116,11 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 			close(releaseSubagents)
 			return agent.Response{ToolCalls: []agent.ToolCall{{
 				ID:        "wait",
-				Name:      "wait_for_subagent",
+				Name:      "wait",
 				Arguments: []byte(`{}`),
 			}}}, nil
 		case 4:
-			if len(request.Inputs) != 2 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].CallID != "wait" || request.Inputs[0].Tool != "wait_for_subagent" || request.Inputs[0].IsError || request.Inputs[1].Kind != agent.InputInbox || !strings.Contains(request.Inputs[1].PlainText(), "finding for review") {
+			if len(request.Inputs) != 2 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].CallID != "wait" || request.Inputs[0].Tool != "wait" || request.Inputs[0].IsError || request.Inputs[1].Kind != agent.InputInbox || !strings.Contains(request.Inputs[1].PlainText(), "finding for review") {
 				t.Fatalf("wait continuation inputs = %+v", request.Inputs)
 			}
 			sink("combined answer")
@@ -244,11 +244,11 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingSubagent(t *testing.
 		case 2:
 			return agent.Response{ToolCalls: []agent.ToolCall{{
 				ID:        "wait",
-				Name:      "wait_for_subagent",
+				Name:      "wait",
 				Arguments: json.RawMessage(`{"timeout_ms":1000}`),
 			}}}, nil
 		case 3:
-			if len(request.Inputs) != 2 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].CallID != "wait" || request.Inputs[0].Tool != "wait_for_subagent" || request.Inputs[1].Kind != agent.InputUser || request.Inputs[1].PlainText() != "redirect" {
+			if len(request.Inputs) != 2 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].CallID != "wait" || request.Inputs[0].Tool != "wait" || request.Inputs[1].Kind != agent.InputUser || request.Inputs[1].PlainText() != "redirect" {
 				return agent.Response{}, fmt.Errorf("steering request = %+v", request)
 			}
 			return agent.Response{Text: "redirected"}, nil
@@ -264,7 +264,7 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingSubagent(t *testing.
 	done := make(chan error, 1)
 	go func() {
 		_, err := engine.Run(context.Background(), agent.Content{{Kind: agent.ContentPartText, Text: "start"}}, func(event agent.Event) {
-			if event.Kind == agent.EventToolStart && event.Call.Name == "wait_for_subagent" {
+			if event.Kind == agent.EventToolStart && event.Call.Name == "wait" {
 				close(waitStarted)
 			}
 		})

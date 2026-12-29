@@ -208,8 +208,8 @@ func toolConversationLines(block session.Entry, width int, style lineStyle, padd
 		}
 		elapsed := fmt.Sprintf("%s %.1fs", label, block.Tool.Elapsed.Seconds())
 		if block.Tool.Timeout > 0 {
-			timeout := strconv.FormatFloat(block.Tool.Timeout.Seconds(), 'f', -1, 64)
-			elapsed += fmt.Sprintf(" (%ss timeout)", timeout)
+			limit := strconv.FormatFloat(block.Tool.Timeout.Seconds(), 'f', -1, 64)
+			elapsed += fmt.Sprintf(" (%ss limit)", limit)
 		}
 		lines = append(lines, styledLine{text: elapsed, style: elapsedStyle, padding: padding})
 	}

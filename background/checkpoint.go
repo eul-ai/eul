@@ -22,7 +22,7 @@ func (m *Manager) Checkpoint() Checkpoint {
 			ID:          job.id,
 			Description: job.Description,
 			Status:      StateInterrupted,
-			Started:     job.started,
+			Started:     job.Started,
 			Finished:    time.Now(),
 			Result:      "Interrupted when the previous session ended.",
 		})

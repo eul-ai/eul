@@ -5,34 +5,40 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/background"
 )
 
 const (
 	bashToolName       = "bash"
 	bashShell          = "bash"
-	defaultBashTimeout = 120 * time.Second
-	maximumBashTimeout = time.Hour
+	defaultBashWait    = 120 * time.Second
+	maximumBashWait    = time.Hour
+	bashSteeringDelay  = time.Second
 	bashWaitDelay      = time.Second
 	bashPreviewLines   = 5
 	bashUpdateInterval = 100 * time.Millisecond
 )
 
-var bashToolDefinition = agent.ToolDefinition{
-	Name:        bashToolName,
-	Description: "Run a noninteractive Bash command in a new shell in the working directory. Long output keeps only the end.",
-	Parameters: strictObject(
-		field("command", "string", "Command passed to bash -c."),
-		nullable("timeout", "integer", fmt.Sprintf("Timeout in seconds; null uses %d, maximum %d.", defaultBashTimeout/time.Second, maximumBashTimeout/time.Second)),
-		field("network", "boolean", "Needed for any network access, including localhost; the user may be asked to approve."),
-	),
+func bashDefinition(canMove bool) agent.ToolDefinition {
+	description := "Run a noninteractive Bash command in a new shell in the working directory. Long output keeps only the end."
+	wait := "Seconds until the command is killed"
+	if canMove {
+		description += " A command that outlasts wait, or that is running when the user sends a message, continues in the background and its result arrives automatically; do not poll for it. Start servers and watchers with wait 0 instead of &."
+		wait = "Seconds until the command continues in the background; 0 starts it there"
+	}
+	return agent.ToolDefinition{
+		Name:        bashToolName,
+		Description: description,
+		Parameters: strictObject(
+			field("command", "string", "Command passed to bash -c."),
+			nullable("wait", "integer", fmt.Sprintf("%s; null uses %d, maximum %d.", wait, defaultBashWait/time.Second, maximumBashWait/time.Second)),
+			field("network", "boolean", "Needed for any network access, including localhost; the user may be asked to approve."),
+		),
+	}
 }
 
 type NetworkAuthorizer func(context.Context, string) (bool, error)
@@ -40,19 +46,21 @@ type NetworkAuthorizer func(context.Context, string) (bool, error)
 type bashTool struct {
 	workspace        workspace
 	authorizeNetwork NetworkAuthorizer
+	background       *background.Manager
 }
 
 type bashArguments struct {
 	Command string       `json:"command"`
-	Timeout *json.Number `json:"timeout"`
+	Wait    *json.Number `json:"wait"`
 	Network bool         `json:"network"`
 }
 
-// NewBash returns an unsandboxed Bash tool when authorizeNetwork is nil.
-func NewBash(cwd string, authorizeNetwork NetworkAuthorizer) agent.Tool {
-	bash := bashTool{workspace: newWorkspace(cwd), authorizeNetwork: authorizeNetwork}
+// NewBash returns an unsandboxed Bash tool when authorizeNetwork is nil. When
+// jobs is nil, commands are killed instead of continuing in the background.
+func NewBash(cwd string, authorizeNetwork NetworkAuthorizer, jobs *background.Manager) agent.Tool {
+	bash := bashTool{workspace: newWorkspace(cwd), authorizeNetwork: authorizeNetwork, background: jobs}
 	return spec[bashArguments]{
-		definition: bashToolDefinition,
+		definition: bashDefinition(jobs != nil),
 		present:    presentBash,
 		run:        bash.run,
 	}
@@ -63,24 +71,24 @@ func (b bashTool) sandboxed() bool {
 }
 
 func presentBash(args bashArguments) agent.ToolPresentation {
-	timeout := defaultBashTimeout
-	if args.Timeout != nil {
-		if seconds, err := args.Timeout.Int64(); err == nil {
-			timeout = time.Duration(seconds) * time.Second
+	wait := defaultBashWait
+	if args.Wait != nil {
+		if seconds, err := args.Wait.Int64(); err == nil {
+			wait = time.Duration(seconds) * time.Second
 		}
 	}
-	return bashPresentation(args.Command, timeout)
+	return bashPresentation(args.Command, wait)
 }
 
-func bashPresentation(command string, timeout time.Duration) agent.ToolPresentation {
-	return agent.ToolPresentation{Arguments: displayToolArgument(command), Timeout: timeout}
+func bashPresentation(command string, wait time.Duration) agent.ToolPresentation {
+	return agent.ToolPresentation{Arguments: displayToolArgument(command), Timeout: wait}
 }
 
 func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun) (agent.ToolResult, error) {
 	if strings.TrimSpace(args.Command) == "" {
 		return agent.ToolResult{}, errors.New("command is required and must be nonempty")
 	}
-	timeout, err := bashTimeout(args.Timeout)
+	wait, err := b.wait(args.Wait)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -89,60 +97,152 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 		return agent.ToolResult{}, err
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	capture := &tailCapture{}
-	command := b.command(runCtx, args.Command, network, capture)
+	if wait == 0 {
+		return b.runInBackground(args.Command, network, capture)
+	}
+
 	started := time.Now()
-	finalPresentation := func(output, outcome string) *agent.ToolPresentation {
-		presentation := bashOutputPresentation(args.Command, output, outcome, time.Since(started), timeout)
+	present := func(output, outcome string) *agent.ToolPresentation {
+		presentation := bashOutputPresentation(args.Command, output, outcome, time.Since(started), wait)
 		return &presentation
 	}
-
-	if err := command.Start(); err != nil {
-		shell := "network-isolated shell"
-		if network {
-			shell = "shell"
-		}
-		result := errorResult(bashToolName, fmt.Errorf("failed to start %s: %w; exit status: unavailable", shell, err))
-		result.Presentation = finalPresentation("", "")
+	process, err := b.start(args.Command, network, capture)
+	if err != nil {
+		result := errorResult(bashToolName, err)
+		result.Presentation = present("", "")
 		return result, nil
 	}
-	stop := streamBashOutput(capture, started, func(output string, elapsed time.Duration) {
-		run.Update(bashOutputPresentation(args.Command, output, "", elapsed, timeout))
+
+	stop := streamBashOutput(capture, process.started, func(output string, elapsed time.Duration) {
+		run.Update(bashOutputPresentation(args.Command, output, "", elapsed, wait))
 	})
-	waitErr := command.Wait()
+	id, killed := b.await(ctx, process, args.Command, wait, run.Steered)
 	stop()
 
-	output, truncated := capture.String()
-	if output != "" && !strings.HasSuffix(output, "\n") {
-		output += "\n"
+	if id != "" {
+		status := "still running in the background as " + id
+		output, text := capture.withStatus(status)
+		return agent.ToolResult{Output: text, Presentation: present(output, status)}, nil
 	}
-	status, isError := bashStatus(ctx, runCtx, command.ProcessState, waitErr, timeout)
-	notice := ""
-	if truncated {
-		notice = "earlier command output truncated"
-	}
-	return agent.ToolResult{
-		Output:       bound(output+"["+status+"]", notice, true),
-		IsError:      isError,
-		Presentation: finalPresentation(output, status),
-	}, ctx.Err()
+	status, failed := process.status(killed)
+	output, text := capture.withStatus(status)
+	return agent.ToolResult{Output: text, IsError: failed, Presentation: present(output, status)}, ctx.Err()
 }
 
-func bashTimeout(value *json.Number) (time.Duration, error) {
+func (b bashTool) runInBackground(command string, network bool, capture *tailCapture) (agent.ToolResult, error) {
+	jobs, err := b.background.Start([]background.Job{commandJob(command, capture, func(ctx context.Context) (string, error) {
+		if err := context.Cause(ctx); err != nil {
+			return err.Error(), err
+		}
+		process, err := b.start(command, network, capture)
+		if err != nil {
+			return err.Error(), err
+		}
+		return process.finish(ctx)
+	})})
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+
+	status := "running in the background as " + jobs[0].ID
+	presentation := bashPresentation(command, 0)
+	presentation.Outcome = status
+	return presentedResult("["+status+"]", presentation), nil
+}
+
+// await returns when the process has ended or continues in the background, in
+// which case it returns the job ID. Otherwise killed is the reason it killed
+// the process, if it did.
+func (b bashTool) await(ctx context.Context, process *bashProcess, command string, wait time.Duration, steered <-chan struct{}) (id, killed string) {
+	limit := time.NewTimer(wait)
+	defer limit.Stop()
+	var steering <-chan struct{}
+	var steerable <-chan time.Time
+	if b.background != nil {
+		steerable = time.After(bashSteeringDelay)
+	}
+
+	for {
+		expired := false
+		select {
+		case <-process.done:
+		case <-ctx.Done():
+		case <-limit.C:
+			expired = true
+		case <-steerable:
+			steering = steered
+			continue
+		case <-steering:
+			steering = nil
+		}
+
+		switch {
+		case process.ended():
+			return "", ""
+		case ctx.Err() != nil:
+			process.kill()
+			return "", "canceled"
+		}
+		id, err := b.moveToBackground(process, command)
+		switch {
+		case id != "":
+			return id, ""
+		case !expired:
+			continue
+		}
+		process.kill()
+		killed := fmt.Sprintf("timed out after %s", wait)
+		if err != nil {
+			killed += "; " + err.Error()
+		}
+		return "", killed
+	}
+}
+
+func (b bashTool) moveToBackground(process *bashProcess, command string) (string, error) {
+	if b.background == nil {
+		return "", nil
+	}
+
+	job := commandJob(command, process.capture, process.finish)
+	job.Started = process.started
+	jobs, err := b.background.Start([]background.Job{job})
+	if err != nil {
+		return "", err
+	}
+	return jobs[0].ID, nil
+}
+
+func commandJob(command string, capture *tailCapture, run func(context.Context) (string, error)) background.Job {
+	return background.Job{
+		Kind:        background.KindCommand,
+		Description: command,
+		Run: func(ctx context.Context, _ func(agent.Usage)) (string, error) {
+			return run(ctx)
+		},
+		Output: func() string {
+			output, _ := capture.String()
+			return output
+		},
+	}
+}
+
+func (b bashTool) wait(value *json.Number) (time.Duration, error) {
 	if value == nil {
-		return defaultBashTimeout, nil
+		return defaultBashWait, nil
 	}
 
 	seconds, err := value.Int64()
 	switch {
 	case err != nil:
-		return 0, errors.New("timeout must be an integer")
-	case seconds <= 0:
-		return 0, errors.New("timeout must be positive")
-	case time.Duration(seconds) > maximumBashTimeout/time.Second:
-		return 0, fmt.Errorf("timeout must not exceed %s (requested: %ds)", maximumBashTimeout, seconds)
+		return 0, errors.New("wait must be an integer")
+	case seconds < 0:
+		return 0, errors.New("wait must not be negative")
+	case seconds == 0 && b.background == nil:
+		return 0, errors.New("wait must be positive")
+	case time.Duration(seconds) > maximumBashWait/time.Second:
+		return 0, fmt.Errorf("wait must not exceed %s (requested: %ds)", maximumBashWait, seconds)
 	}
 	return time.Duration(seconds) * time.Second, nil
 }
@@ -163,35 +263,4 @@ func (b bashTool) allowNetwork(ctx context.Context, args bashArguments) (bool, e
 		return false, errors.New("network access denied")
 	}
 	return true, nil
-}
-
-func (b bashTool) command(ctx context.Context, source string, network bool, output io.Writer) *exec.Cmd {
-	command := newBashProcess(ctx, source, network)
-	command.Cancel = func() error {
-		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
-	command.Dir = b.workspace.cwd
-	command.Env = os.Environ()
-	command.WaitDelay = bashWaitDelay
-	command.Stdout = output
-	command.Stderr = output
-	return command
-}
-
-func bashStatus(ctx, runCtx context.Context, state *os.ProcessState, waitErr error, timeout time.Duration) (string, bool) {
-	status := fmt.Sprintf("exit status: %d", state.ExitCode())
-	switch {
-	case ctx.Err() != nil:
-		return status + "; canceled", true
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
-		return fmt.Sprintf("%s; timed out after %s", status, timeout), true
-	case errors.Is(waitErr, exec.ErrWaitDelay):
-		return fmt.Sprintf("%s; output pipes remained open past %s", status, bashWaitDelay), true
-	default:
-		return status, waitErr != nil
-	}
 }

@@ -19,7 +19,7 @@ import (
 func newTestBash(cwd string) agent.Tool {
 	return NewBash(cwd, func(context.Context, string) (bool, error) {
 		return true, nil
-	})
+	}, nil)
 }
 
 func TestBashNetworkAccessRequiresApproval(t *testing.T) {
@@ -28,7 +28,7 @@ func TestBashNetworkAccessRequiresApproval(t *testing.T) {
 	command := `: > "$EUL_NETWORK_MARKER"`
 	t.Setenv("EUL_NETWORK_MARKER", marker)
 
-	denied := NewBash(cwd, func(context.Context, string) (bool, error) { return false, nil })
+	denied := NewBash(cwd, func(context.Context, string) (bool, error) { return false, nil }, nil)
 	result := executeJSON(t, denied, map[string]any{"command": command, "network": true})
 	if !result.IsError {
 		t.Fatalf("result = %+v", result)
@@ -59,13 +59,13 @@ func TestBashReportsCombinedOutputStatusCWDAndEnvironment(t *testing.T) {
 	}
 }
 
-func TestBashAcceptsIntegerAndNumericStringTimeout(t *testing.T) {
+func TestBashAcceptsIntegerAndNumericStringWait(t *testing.T) {
 	for _, test := range []struct {
 		name      string
 		arguments json.RawMessage
 	}{
-		{name: "integer", arguments: json.RawMessage(`{"command":"printf ok","timeout":1,"network":true}`)},
-		{name: "numeric string", arguments: json.RawMessage(`{"command":"printf ok","timeout":"1","network":true}`)},
+		{name: "integer", arguments: json.RawMessage(`{"command":"printf ok","wait":1,"network":true}`)},
+		{name: "numeric string", arguments: json.RawMessage(`{"command":"printf ok","wait":"1","network":true}`)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			bashTool := newTestBash(t.TempDir())
@@ -85,13 +85,13 @@ func TestBashAcceptsIntegerAndNumericStringTimeout(t *testing.T) {
 	}
 }
 
-func TestBashTimeoutErrorIncludesRequestedValue(t *testing.T) {
+func TestBashWaitErrorIncludesRequestedValue(t *testing.T) {
 	bashTool := newTestBash(t.TempDir())
-	requested := int(maximumBashTimeout/time.Second) + 1
+	requested := int(maximumBashWait/time.Second) + 1
 
-	result := executeJSON(t, bashTool, map[string]any{"command": "printf ok", "timeout": requested})
+	result := executeJSON(t, bashTool, map[string]any{"command": "printf ok", "wait": requested})
 	if !result.IsError || !strings.Contains(result.Output, fmt.Sprintf("%ds", requested)) {
-		t.Fatalf("bash timeout result = %+v", result)
+		t.Fatalf("bash wait result = %+v", result)
 	}
 }
 
@@ -108,7 +108,7 @@ func TestBashFinalPresentationShowsOutputTailAndDuration(t *testing.T) {
 
 	presentation := *result.Presentation
 	wantLines := []string{"one", "two", "three", "four", "five", "six", "seven", "eight"}
-	if !slices.Equal(presentation.Lines, wantLines) || presentation.TailLines != bashPreviewLines || presentation.Elapsed <= 0 || presentation.Timeout != defaultBashTimeout {
+	if !slices.Equal(presentation.Lines, wantLines) || presentation.TailLines != bashPreviewLines || presentation.Elapsed <= 0 || presentation.Timeout != defaultBashWait {
 		t.Fatalf("presentation = %+v", presentation)
 	}
 	if presentation.Outcome != "exit status: 0" || !strings.Contains(result.Output, "one") || !strings.Contains(result.Output, "eight") {
@@ -117,7 +117,7 @@ func TestBashFinalPresentationShowsOutputTailAndDuration(t *testing.T) {
 }
 
 func TestBashPresentationNormalizesCRLF(t *testing.T) {
-	presentation := bashOutputPresentation("printf", "one\r\ntwo\r\n", "", time.Second, defaultBashTimeout)
+	presentation := bashOutputPresentation("printf", "one\r\ntwo\r\n", "", time.Second, defaultBashWait)
 
 	if !slices.Equal(presentation.Lines, []string{"one", "two"}) {
 		t.Fatalf("presentation lines = %q", presentation.Lines)
@@ -205,7 +205,7 @@ func TestBashTimeoutIsRecoverableAndRetainsOutput(t *testing.T) {
 	bashTool := newTestBash(cwd)
 
 	command := `printf 'before-timeout\n'; (: > "$EUL_CHILD_READY"; while [ ! -e "$EUL_CHILD_RELEASE" ]; do sleep 0.01; done; : > "$EUL_CHILD_SURVIVED") & wait`
-	arguments, err := json.Marshal(map[string]any{"command": command, "timeout": 1, "network": true})
+	arguments, err := json.Marshal(map[string]any{"command": command, "wait": 1, "network": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestBashValidationAndStartFailuresAreRecoverableAndBounded(t *testing.T) {
 		json string
 	}{
 		{name: "empty command", json: `{"command":""}`},
-		{name: "zero timeout", json: `{"command":"echo no","timeout":0}`},
+		{name: "zero wait", json: `{"command":"echo no","wait":0}`},
 		{name: "unknown", json: `{"command":"echo no","extra":true}`},
 		{name: "wrong type", json: `{"command":3}`},
 	} {

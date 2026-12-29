@@ -82,13 +82,29 @@ func TestSubagentStatesHaveColorsAndCompletedOnesStopCounting(t *testing.T) {
 }
 
 func TestSubagentPanelIsCappedOnSmallTerminals(t *testing.T) {
-	terminal := newTestTerminal(t, 40, 8, nil)
+	terminal := newTestTerminal(t, 40, 9, nil)
 	active := make([]background.JobStatus, 4)
 	for index := range active {
 		active[index] = background.JobStatus{ID: "subagent-" + strconv.Itoa(index+1), State: background.StateRunning}
 	}
 	terminal.runJobs(background.Status{Active: active})
-	if layout := terminal.frame().layout; layout.jobHeight != 3 || layout.conversationHeight != 1 || layout.inputHeight != 1 || layout.statusRow != 8 {
+	if layout := terminal.frame().layout; layout.jobHeight != 3 || layout.conversationHeight != 2 || layout.inputHeight != 1 || layout.statusRow != 9 {
 		t.Fatalf("layout = %+v", layout)
+	}
+	if rows := terminal.jobRows(); !strings.Contains(rows[1], "subagent-2") || !strings.Contains(rows[2], "2 more") {
+		t.Fatalf("rows = %q", rows)
+	}
+}
+
+func TestFullJobPanelLeavesRoomForPicker(t *testing.T) {
+	terminal := newTestTerminal(t, 60, 9, &fakeSession{summaries: []session.Summary{{ID: "stored", Description: "earlier work"}}})
+	active := make([]background.JobStatus, background.MaxSubagents+background.MaxCommands)
+	for index := range active {
+		active[index] = background.JobStatus{ID: "command-" + strconv.Itoa(index+1), State: background.StateRunning}
+	}
+	terminal.runJobs(background.Status{Active: active})
+	terminal.submit("/resume")
+	if rows := terminal.pickerRows(); len(rows) == 0 {
+		t.Fatalf("layout = %+v", terminal.frame().layout)
 	}
 }

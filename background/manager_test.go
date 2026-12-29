@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -239,6 +240,53 @@ func TestAcknowledgeCompletionsAfterClose(t *testing.T) {
 
 	if err := manager.AcknowledgeCompletions([]string{status.PendingCompletions[0].ID}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestKindsHaveSeparateLimitsAndSharedIDs(t *testing.T) {
+	manager := NewManager(Checkpoint{})
+	defer manager.Close()
+	block := func(ctx context.Context, _ func(agent.Usage)) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+
+	if _, err := manager.Start(testJobs(MaxSubagents, block)); err != nil {
+		t.Fatal(err)
+	}
+	for index := range MaxCommands {
+		jobs, err := manager.Start([]Job{{Kind: KindCommand, Description: "command", Run: block}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf("command-%d", MaxSubagents+index+1); jobs[0].ID != want {
+			t.Fatalf("job ID = %q, want %q", jobs[0].ID, want)
+		}
+	}
+	if _, err := manager.Start([]Job{{Kind: KindCommand, Description: "command", Run: block}}); err == nil {
+		t.Fatal("too many commands accepted")
+	}
+}
+
+func TestCommandResultsKeepTheirEnd(t *testing.T) {
+	for name, output := range map[string]string{
+		"escaped": strings.Repeat("<", maxCompletionBytes),
+		"lines":   strings.Repeat("line\n", maxCompletionLines*2),
+		"long":    strings.Repeat("é", maxCompletionBytes),
+	} {
+		t.Run(name, func(t *testing.T) {
+			completion := boundCompletion(Completion{ID: "command-1", Result: output + "\n[exit status: 7]"}, true)
+			encoded, err := json.Marshal(completion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(completion.Result, "[exit status: 7]") || len(completion.Result) < 1_000 {
+				t.Fatalf("result has %d bytes", len(completion.Result))
+			}
+			if len(encoded) > maxCompletionBytes || strings.Count(completion.Result, "\n")+1 > maxCompletionLines {
+				t.Fatalf("completion has %d bytes, %d lines", len(encoded), strings.Count(completion.Result, "\n")+1)
+			}
+		})
 	}
 }
 

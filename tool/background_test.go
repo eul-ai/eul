@@ -152,6 +152,38 @@ func TestInboxInstructionsListActiveSubagents(t *testing.T) {
 	}
 }
 
+func TestWaitListsActiveWorkWithLatestOutput(t *testing.T) {
+	manager := background.NewManager(background.Checkpoint{})
+	defer manager.Close()
+	startSubagent(t, manager, "inspect scheduler", func(ctx context.Context, _ func(agent.Usage)) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	if _, err := manager.Start([]background.Job{commandJob("serve", &tailCapture{data: []byte("old\n" + strings.Repeat("\n", latestOutputLines) + "listening\n")}, func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := NewWait(manager).Execute(context.Background(), testRun(`{"timeout_ms":1}`))
+	if err != nil || result.IsError {
+		t.Fatalf("wait result = %+v, error = %v", result, err)
+	}
+	for _, expected := range []string{"subagent-1", "inspect scheduler", "command-2", "serve", "listening"} {
+		if !strings.Contains(result.Output, expected) {
+			t.Fatalf("wait result omits %q:\n%s", expected, result.Output)
+		}
+	}
+	if strings.Contains(result.Output, "old") {
+		t.Fatalf("wait result includes earlier output:\n%s", result.Output)
+	}
+
+	if instructions := NewInbox(manager).Snapshot().Instructions; strings.Contains(instructions, "command-2") {
+		t.Fatalf("instructions list a command:\n%s", instructions)
+	}
+}
+
 func startSubagent(t *testing.T, manager *background.Manager, description string, run func(context.Context, func(agent.Usage)) (string, error)) {
 	t.Helper()
 	if _, err := manager.Start([]background.Job{{Kind: background.KindSubagent, Description: description, Run: run}}); err != nil {

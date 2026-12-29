@@ -25,7 +25,7 @@ func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 	readTool := NewRead(cwd)
 	writeTool := NewWrite(cwd)
 	editTool := NewEdit(cwd)
-	bashTool := NewBash(cwd, nil)
+	bashTool := NewBash(cwd, nil, nil)
 
 	tests := []struct {
 		tool       agent.Tool
@@ -35,7 +35,7 @@ func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 		{tool: readTool, required: []string{"path", "offset", "limit"}, properties: map[string]any{"path": "string", "offset": []any{"integer", "null"}, "limit": []any{"integer", "null"}}},
 		{tool: writeTool, required: []string{"path", "content"}, properties: map[string]any{"path": "string", "content": "string"}},
 		{tool: editTool, required: []string{"path", "old_text", "new_text", "all"}, properties: map[string]any{"path": "string", "old_text": "string", "new_text": "string", "all": "boolean"}},
-		{tool: bashTool, required: []string{"command", "timeout", "network"}, properties: map[string]any{"command": "string", "timeout": []any{"integer", "null"}, "network": "boolean"}},
+		{tool: bashTool, required: []string{"command", "wait", "network"}, properties: map[string]any{"command": "string", "wait": []any{"integer", "null"}, "network": "boolean"}},
 	}
 	for _, test := range tests {
 		definition := test.tool.Definition()
@@ -80,7 +80,7 @@ func TestFileToolPresentationArguments(t *testing.T) {
 		NewRead(t.TempDir()).Presentation(raw),
 		NewWrite(t.TempDir()).Presentation(raw),
 		NewEdit(t.TempDir()).Presentation(raw),
-		bashPresentation("go test ./...", defaultBashTimeout),
+		bashPresentation("go test ./...", defaultBashWait),
 	}
 	wantArguments := []string{"demo.go", "demo.go", "demo.go", `"go test ./..."`}
 	for index, presentation := range presentations {
@@ -90,15 +90,15 @@ func TestFileToolPresentationArguments(t *testing.T) {
 	}
 }
 
-func TestBashPresentationShowsTimeout(t *testing.T) {
-	bashTool := NewBash(t.TempDir(), nil)
+func TestBashPresentationShowsWait(t *testing.T) {
+	bashTool := NewBash(t.TempDir(), nil, nil)
 
-	defaultPresentation := bashTool.Presentation(`{"command":"sleep 1","timeout":null}`)
-	if defaultPresentation.Timeout != defaultBashTimeout {
+	defaultPresentation := bashTool.Presentation(`{"command":"sleep 1","wait":null}`)
+	if defaultPresentation.Timeout != defaultBashWait {
 		t.Fatalf("default presentation = %+v", defaultPresentation)
 	}
 
-	customPresentation := bashTool.Presentation(`{"command":"sleep 1","timeout":30}`)
+	customPresentation := bashTool.Presentation(`{"command":"sleep 1","wait":30}`)
 	if customPresentation.Timeout != 30*time.Second {
 		t.Fatalf("custom presentation = %+v", customPresentation)
 	}

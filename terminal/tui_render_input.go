@@ -86,7 +86,7 @@ func maximumPickerHeight(height int) int {
 }
 
 func (m *tuiModel) jobHeight() int {
-	return min(len(m.jobs.Active)+len(m.jobs.PendingCompletions), max(0, m.height-5))
+	return min(len(m.jobs.Active)+len(m.jobs.PendingCompletions), maxJobRows, m.height/3)
 }
 
 func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {

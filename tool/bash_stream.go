@@ -8,8 +8,8 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
-func bashOutputPresentation(command, output, outcome string, elapsed, timeout time.Duration) agent.ToolPresentation {
-	presentation := bashPresentation(command, timeout)
+func bashOutputPresentation(command, output, outcome string, elapsed, wait time.Duration) agent.ToolPresentation {
+	presentation := bashPresentation(command, wait)
 	presentation.Outcome = outcome
 	output = strings.ReplaceAll(output, "\r\n", "\n")
 	if trimmed := strings.TrimSpace(output); trimmed != "" {

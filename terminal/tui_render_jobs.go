@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -8,6 +9,8 @@ import (
 	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/terminal/text"
 )
+
+const maxJobRows = 6
 
 type jobRow struct {
 	ID          string
@@ -44,19 +47,26 @@ func jobRows(status background.Status) []jobRow {
 }
 
 func renderJobs(model *tuiModel, height int) []styledLine {
-	now := time.Now()
-	lines := make([]styledLine, 0, min(height, len(model.jobs.Active)+len(model.jobs.PendingCompletions)))
 	rows := jobRows(model.jobs)
-	lines = appendJobs(lines, "active", rows[:len(model.jobs.Active)], height, now)
-	awaiting := rows[len(model.jobs.Active):]
-	return appendJobs(lines, "awaiting delivery", awaiting, height, now)
+	hidden := 0
+	if len(rows) > height {
+		hidden = len(rows) - height + 1
+		rows = rows[:height-1]
+	}
+	active := min(len(rows), len(model.jobs.Active))
+
+	now := time.Now()
+	lines := make([]styledLine, 0, height)
+	lines = appendJobs(lines, "active", rows[:active], now)
+	lines = appendJobs(lines, "awaiting delivery", rows[active:], now)
+	if hidden > 0 {
+		lines = append(lines, styledLine{text: fmt.Sprintf("... (%d more)", hidden), style: lineStyle{foreground: currentTheme.muted}, padding: 1})
+	}
+	return lines
 }
 
-func appendJobs(lines []styledLine, category string, jobs []jobRow, height int, now time.Time) []styledLine {
+func appendJobs(lines []styledLine, category string, jobs []jobRow, now time.Time) []styledLine {
 	for _, job := range jobs {
-		if len(lines) >= height {
-			break
-		}
 		state := string(job.State)
 		details := make([]string, 0, 4)
 		if job.Details != "" {

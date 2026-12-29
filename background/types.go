@@ -8,14 +8,23 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
-const MaxSubagents = 4
+const (
+	MaxSubagents = 4
+	MaxCommands  = 8
+)
 
 // Kind is the kind of work a job does and the prefix of its ID.
 type Kind string
 
-const KindSubagent Kind = "subagent"
+const (
+	KindSubagent Kind = "subagent"
+	KindCommand  Kind = "command"
+)
 
 func (kind Kind) limit() int {
+	if kind == KindCommand {
+		return MaxCommands
+	}
 	return MaxSubagents
 }
 
@@ -34,8 +43,12 @@ type Job struct {
 	Kind        Kind
 	Description string
 	Details     string
+	// Started is when the work began, or zero when it begins with the job.
+	Started time.Time
 	// Run returns the text to deliver, which also describes the error, if any.
 	Run func(ctx context.Context, progress func(agent.Usage)) (string, error)
+	// Output returns the output so far. It is nil for jobs without any.
+	Output func() string
 }
 
 type WaitOutcome uint8
@@ -47,12 +60,14 @@ const (
 )
 
 type JobStatus struct {
+	Kind        Kind
 	ID          string
 	Description string
 	Details     string
 	State       State
 	Started     time.Time
 	Usage       agent.Usage
+	Output      func() string
 }
 
 type Completion struct {

@@ -112,7 +112,7 @@ func (s *testSession) run(prompt string) error {
 	}
 }
 
-func (s *testSession) waitSubagents(t *testing.T, done func(background.Status) bool) background.Status {
+func (s *testSession) waitJobs(t *testing.T, done func(background.Status) bool) background.Status {
 	t.Helper()
 	for !done(s.jobs) {
 		if _, err := s.next(); err != nil {
@@ -124,7 +124,7 @@ func (s *testSession) waitSubagents(t *testing.T, done func(background.Status) b
 
 func waitForSubagentCompletions(t *testing.T, s *testSession, count int) {
 	t.Helper()
-	s.waitSubagents(t, func(status background.Status) bool { return len(status.PendingCompletions) == count })
+	s.waitJobs(t, func(status background.Status) bool { return len(status.PendingCompletions) == count })
 }
 
 func savePrompt(t *testing.T, conversation terminal.Session, prompt string) {
