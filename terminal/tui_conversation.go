@@ -251,6 +251,7 @@ func (v *conversationView) selectedText(bounds selectionBounds) string {
 		selected.WriteString(text.MarkdownSelection(
 			current.markdown.source,
 			contentWidth(v.width, current.screen.content.start),
+			current.markdown.spaced,
 			bounds.start.row-firstRow,
 			bounds.start.column-current.screen.content.start,
 			bounds.end.row-firstRow,

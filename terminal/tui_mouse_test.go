@@ -92,6 +92,19 @@ func TestDragCopiesConversationSource(t *testing.T) {
 	}
 }
 
+func TestDragCopiesAnswerAsWritten(t *testing.T) {
+	const answer = "Intro\n## Features\nFast\n\n\n\nSmall"
+	terminal := newTestTerminal(t, 40, 24, nil)
+	terminal.append(session.EntryUser, "one\n\n\ntwo")
+	terminal.append(session.EntryAssistant, "\n"+answer+"\n\n")
+	terminal.finishTool("read", agent.ToolPresentation{Arguments: "a.go"}, false)
+	terminal.requireRows(" one", "", "", " two", "", " Intro", "", " Features", "", " Fast", "", " Small", "")
+
+	terminal.drag(1, 6, 5, 12)
+	terminal.drag(1, 8, 4, 10)
+	terminal.requireCopied(answer, "## Features\nFast")
+}
+
 func TestDragCopiesAcrossBlocks(t *testing.T) {
 	terminal := newTestTerminal(t, 40, 16, nil)
 	terminal.append(session.EntryAssistant, "the **first** answer")

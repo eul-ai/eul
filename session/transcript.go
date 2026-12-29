@@ -150,6 +150,9 @@ func (t *Transcript) appendStream(kind EntryKind, text string) {
 		return
 	}
 
+	if strings.TrimSpace(text) == "" {
+		return
+	}
 	t.stream.Reset()
 	t.stream.WriteString(text)
 	t.entries = append(t.entries, Entry{Kind: kind, Text: t.stream.String()})

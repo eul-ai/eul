@@ -136,7 +136,7 @@ func TestMarkdownSelection(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := MarkdownSelection(test.source, test.width, test.startRow, test.startColumn, test.endRow, test.endColumn)
+			got := MarkdownSelection(test.source, test.width, false, test.startRow, test.startColumn, test.endRow, test.endColumn)
 			if got != test.want {
 				t.Fatalf("MarkdownSelection = %q, want %q", got, test.want)
 			}

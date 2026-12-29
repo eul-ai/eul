@@ -37,16 +37,40 @@ type markdownTable struct {
 	alignments []markdownTableAlignment
 }
 
-func WrapMarkdown(source string, width int) []Line {
+// WrapMarkdown renders source at width. When spaced, it leaves out blank lines or
+// adds them so that blocks are at most one apart and headings exactly one.
+func WrapMarkdown(source string, width int, spaced bool) []Line {
 	if width <= 0 {
 		return nil
 	}
 
 	var lines []Line
-	for _, block := range parseMarkdownBlocks(source) {
+	for _, block := range markdownBlocks(source, spaced) {
 		lines = append(lines, wrapMarkdownBlock(block, width)...)
 	}
 	return lines
+}
+
+func markdownBlocks(source string, spaced bool) []markdownBlock {
+	blocks := parseMarkdownBlocks(source)
+	if !spaced {
+		return blocks
+	}
+
+	result := make([]markdownBlock, 0, len(blocks))
+	blank := false
+	for _, block := range blocks {
+		if block.kind == markdownBlockBlank {
+			blank = true
+			continue
+		}
+		if len(result) > 0 && (blank || block.kind == markdownBlockHeading || result[len(result)-1].kind == markdownBlockHeading) {
+			result = append(result, markdownBlock{kind: markdownBlockBlank, lines: []string{""}, lineIndex: block.lineIndex})
+		}
+		result = append(result, block)
+		blank = false
+	}
+	return result
 }
 
 func parseMarkdownBlocks(source string) []markdownBlock {

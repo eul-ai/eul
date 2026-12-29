@@ -30,14 +30,14 @@ type markdownSourceMap struct {
 }
 
 // MarkdownSelection returns the markdown behind the cells from startColumn on startRow through endColumn on endRow
-// of source rendered by WrapMarkdown at width. Markup that directly encloses the selected text, such as a heading
+// of source rendered by WrapMarkdown at width and spaced. Markup that directly encloses the selected text, such as a heading
 // marker or link destination, is included. A selection within a single code span or emphasis omits its markers.
 // Rows outside the rendering select text beyond source.
-func MarkdownSelection(source string, width, startRow, startColumn, endRow, endColumn int) string {
-	return newMarkdownSourceMap(source, width).selection(startRow, startColumn, endRow, endColumn)
+func MarkdownSelection(source string, width int, spaced bool, startRow, startColumn, endRow, endColumn int) string {
+	return newMarkdownSourceMap(source, width, spaced).selection(startRow, startColumn, endRow, endColumn)
 }
 
-func newMarkdownSourceMap(source string, width int) markdownSourceMap {
+func newMarkdownSourceMap(source string, width int, spaced bool) markdownSourceMap {
 	sourceLines := strings.Split(source, "\n")
 	lineStarts := make([]int, len(sourceLines)+1)
 	for index, line := range sourceLines {
@@ -56,7 +56,7 @@ func newMarkdownSourceMap(source string, width int) markdownSourceMap {
 		return sourceRange{start: lineStarts[block.lineIndex], end: lineEnd(block.lineIndex) - len(block.lines[0])}
 	}
 
-	for _, block := range parseMarkdownBlocks(source) {
+	for _, block := range markdownBlocks(source, spaced) {
 		rows := wrapMarkdownBlock(block, width)
 		start := lineStarts[block.lineIndex]
 		switch block.kind {

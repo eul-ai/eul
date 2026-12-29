@@ -28,6 +28,7 @@ type conversationRow struct {
 // conversationMarkdown is the source that a number of rows were rendered from.
 type conversationMarkdown struct {
 	source string
+	spaced bool
 	rows   int
 }
 
@@ -46,7 +47,7 @@ func renderConversationBlock(block session.Entry, width int, open bool) rendered
 	lines := conversationBlockLines(sanitized, width, open)
 	var markdown *conversationMarkdown
 	if source, ok := markdownSource(sanitized); ok && source != "" {
-		markdown = &conversationMarkdown{source: source, rows: len(lines)}
+		markdown = &conversationMarkdown{source: source, spaced: spacesMarkdown(block.Kind), rows: len(lines)}
 	}
 
 	rows := make([]conversationRow, len(lines))
@@ -121,7 +122,7 @@ func conversationBlockLines(block session.Entry, width int, open bool) []styledL
 		lines[0].details = details
 		lines[0].detailsBehind = true
 	case isMarkdown:
-		lines = markdownConversationLines(markdown, available, style)
+		lines = markdownConversationLines(markdown, available, spacesMarkdown(block.Kind), style)
 		if block.Kind == session.EntryReasoning {
 			lines = inOneColor(lines, style.foreground)
 		}
@@ -133,8 +134,8 @@ func conversationBlockLines(block session.Entry, width int, open bool) []styledL
 	return inColumn(lines, label, column)
 }
 
-func markdownConversationLines(source string, width int, style lineStyle) []styledLine {
-	lines := text.WrapMarkdown(source, width)
+func markdownConversationLines(source string, width int, spaced bool, style lineStyle) []styledLine {
+	lines := text.WrapMarkdown(source, width, spaced)
 	styled := styledLines(lines, style)
 	for index, line := range lines {
 		switch {
@@ -334,6 +335,12 @@ func isToolBlock(kind session.EntryKind) bool {
 	return kind == session.EntryToolPending || kind == session.EntryTool || kind == session.EntryToolError
 }
 
+// spacesMarkdown reports whether the blank lines of an entry are evened out. Those
+// of the user stay as typed.
+func spacesMarkdown(kind session.EntryKind) bool {
+	return kind != session.EntryUser
+}
+
 func markdownSource(block session.Entry) (string, bool) {
 	switch block.Kind {
 	case session.EntryUser:
@@ -345,10 +352,8 @@ func markdownSource(block session.Entry) (string, bool) {
 		default:
 			return block.Content.Text(), true
 		}
-	case session.EntryAssistant:
+	case session.EntryAssistant, session.EntryReasoning:
 		return block.Text, true
-	case session.EntryReasoning:
-		return strings.Trim(block.Text, "\n"), true
 	default:
 		return "", false
 	}

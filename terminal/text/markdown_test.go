@@ -3,6 +3,8 @@ package text
 import (
 	"os"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -77,7 +79,7 @@ func TestMarkdownFixtureStructure(t *testing.T) {
 }
 
 func TestWrapMarkdownHeadings(t *testing.T) {
-	got := WrapMarkdown("# Main *title*\n### Detail `code`\nparagraph", 80)
+	got := WrapMarkdown("# Main *title*\n### Detail `code`\nparagraph", 80, false)
 	want := []Line{
 		{Spans: []Span{
 			{Text: "Main ", Style: Style{Bold: true, Foreground: ForegroundHeading}},
@@ -94,8 +96,38 @@ func TestWrapMarkdownHeadings(t *testing.T) {
 	}
 }
 
+func TestSpacedMarkdownEvensOutBlankLines(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		source string
+		want   []string
+	}{
+		{name: "text around heading", source: "before\n## Title\nafter", want: []string{"before", "", "Title", "", "after"}},
+		{name: "consecutive headings", source: "# One\n## Two\n- item", want: []string{"One", "", "Two", "", "- item"}},
+		{name: "spaced heading", source: "before\n\n## Title\n\n\nafter", want: []string{"before", "", "Title", "", "after"}},
+		{name: "start and end", source: "\n\nanswer\n\n", want: []string{"answer"}},
+		{name: "heading alone", source: "# Title\n", want: []string{"Title"}},
+		{name: "tight list", source: "Two:\n- a\n- b\n\n\n\nend", want: []string{"Two:", "- a", "- b", "", "end"}},
+		{name: "code", source: "```\n# a\n\n\nb\n```\nend", want: []string{"# a", "", "", "b", "end"}},
+		{name: "nothing", source: "\n\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var got []string
+			for _, line := range WrapMarkdown(test.source, 80, true) {
+				got = append(got, line.Text())
+			}
+			if !slices.Equal(got, test.want) {
+				t.Fatalf("lines = %q, want %q", got, test.want)
+			}
+			if selected := MarkdownSelection(test.source, 80, true, 0, 0, len(got), 0); selected != strings.Trim(test.source, "\n") {
+				t.Fatalf("selection = %q, want the source", selected)
+			}
+		})
+	}
+}
+
 func TestWrapMarkdownHeadingMarkers(t *testing.T) {
-	got := WrapMarkdown("   ## indented\n####### plain\n###plain", 80)
+	got := WrapMarkdown("   ## indented\n####### plain\n###plain", 80, false)
 	if len(got) != 3 {
 		t.Fatalf("lines = %+v", got)
 	}
@@ -108,7 +140,7 @@ func TestWrapMarkdownHeadingMarkers(t *testing.T) {
 }
 
 func TestWrapMarkdownListItemsUseHangingIndent(t *testing.T) {
-	got := WrapMarkdown("- **alpha beta**\n10. gamma delta\n  - child next", 9)
+	got := WrapMarkdown("- **alpha beta**\n10. gamma delta\n  - child next", 9, false)
 	wantText := []string{
 		"- alpha",
 		"  beta",
@@ -162,7 +194,7 @@ func TestParseMarkdownListItemMarkers(t *testing.T) {
 }
 
 func TestWrapMarkdownThematicBreaks(t *testing.T) {
-	got := WrapMarkdown("before\n---\n * * * \n  ___\nafter", 8)
+	got := WrapMarkdown("before\n---\n * * * \n  ___\nafter", 8, false)
 	if len(got) != 5 || got[0].Text() != "before" || got[4].Text() != "after" {
 		t.Fatalf("lines = %+v", got)
 	}
@@ -182,7 +214,7 @@ func TestMarkdownThematicBreakMarkers(t *testing.T) {
 }
 
 func TestWrapMarkdownBlockQuotes(t *testing.T) {
-	got := WrapMarkdown("> alpha **beta** gamma\n>\n> > nested", 12)
+	got := WrapMarkdown("> alpha **beta** gamma\n>\n> > nested", 12, false)
 	wantText := []string{"│ alpha beta", "│ gamma", "│", "│ │ nested"}
 	if len(got) != len(wantText) {
 		t.Fatalf("lines = %+v", got)
@@ -230,7 +262,7 @@ func TestParseMarkdownBlockQuoteMarkers(t *testing.T) {
 }
 
 func TestWrapMarkdownTable(t *testing.T) {
-	got := WrapMarkdown("| Name | State | Count |\n| :--- | :---: | ---: |\n| **alpha** | `ok` | 2 |", 80)
+	got := WrapMarkdown("| Name | State | Count |\n| :--- | :---: | ---: |\n| **alpha** | `ok` | 2 |", 80, false)
 	wantText := []string{
 		" Name  │ State │ Count ",
 		"───────┼───────┼───────",
@@ -259,7 +291,7 @@ func TestWrapMarkdownTable(t *testing.T) {
 }
 
 func TestWrapMarkdownTableWrapsCells(t *testing.T) {
-	got := WrapMarkdown("| First | Second |\n| --- | --- |\n| abcdef | ghijkl |", 11)
+	got := WrapMarkdown("| First | Second |\n| --- | --- |\n| abcdef | ghijkl |", 11, false)
 	wantText := []string{
 		" Fir │ Sec ",
 		" st  │ ond ",
@@ -281,7 +313,7 @@ func TestWrapMarkdownTableWrapsCells(t *testing.T) {
 }
 
 func TestWrapMarkdownTableStacksInNarrowWidth(t *testing.T) {
-	got := WrapMarkdown("| Name | State | Count |\n| --- | --- | ---: |\n| alpha | `ok` | 2 |", 16)
+	got := WrapMarkdown("| Name | State | Count |\n| --- | --- | ---: |\n| alpha | `ok` | 2 |", 16, false)
 	wantText := []string{"Name: alpha", "State: ok", "Count: 2"}
 	if len(got) != len(wantText) {
 		t.Fatalf("lines = %+v", got)
@@ -311,14 +343,14 @@ func TestSplitMarkdownTableRowHandlesEscapedPipes(t *testing.T) {
 }
 
 func TestWrapMarkdownRejectsInvalidTableDelimiter(t *testing.T) {
-	got := WrapMarkdown("| A | B |\n| -- | --- |", 80)
+	got := WrapMarkdown("| A | B |\n| -- | --- |", 80, false)
 	if len(got) != 2 || got[0].Text() != "| A | B |" || got[1].Text() != "| -- | --- |" {
 		t.Fatalf("lines = %+v", got)
 	}
 }
 
 func TestWrapMarkdownRejectsIndentedTable(t *testing.T) {
-	got := WrapMarkdown("    | A | B |\n    | --- | --- |", 80)
+	got := WrapMarkdown("    | A | B |\n    | --- | --- |", 80, false)
 	if len(got) != 2 || got[0].Text() != "    | A | B |" || got[1].Text() != "    | --- | --- |" {
 		t.Fatalf("lines = %+v", got)
 	}
@@ -401,7 +433,7 @@ func TestParseInlineMarkdownPreservesCodeFences(t *testing.T) {
 }
 
 func TestWrapMarkdownFencedCode(t *testing.T) {
-	got := WrapMarkdown("before **bold**\n```go\nfmt.Println(`value`)\n\n```\nafter", 80)
+	got := WrapMarkdown("before **bold**\n```go\nfmt.Println(`value`)\n\n```\nafter", 80, false)
 	want := []Line{
 		{Spans: []Span{
 			{Text: "before ", Style: Style{}},
@@ -417,7 +449,7 @@ func TestWrapMarkdownFencedCode(t *testing.T) {
 }
 
 func TestWrapMarkdownFencedCodeUsesAvailableWidth(t *testing.T) {
-	got := WrapMarkdown("```\nabcdefgh\n```", 6)
+	got := WrapMarkdown("```\nabcdefgh\n```", 6, false)
 	want := []Line{
 		{Spans: []Span{{Text: "abcdef"}}, FencedCode: true},
 		{Spans: []Span{{Text: "gh"}}, Break: Break{Continuation: true}, FencedCode: true},

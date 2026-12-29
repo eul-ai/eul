@@ -34,6 +34,17 @@ func TestRestoredTranscriptStartsNewStream(t *testing.T) {
 	}
 }
 
+func TestBlankAnswerIsNotShown(t *testing.T) {
+	var transcript Transcript
+	transcript.Apply(agent.Event{Kind: agent.EventAssistantReasoning, Text: "first"})
+	transcript.Apply(agent.Event{Kind: agent.EventAssistantText, Text: "\n\n"})
+	transcript.Apply(agent.Event{Kind: agent.EventAssistantReasoning, Text: "\n\nsecond"})
+	transcript.Apply(agent.Event{Kind: agent.EventAssistantText, Text: "answer"})
+	if len(transcript.entries) != 2 || transcript.entries[0].Text != "first\n\nsecond" || transcript.entries[1].Text != "answer" {
+		t.Fatalf("entries = %+v", transcript.entries)
+	}
+}
+
 func TestFinishedJobDoesNotSplitStreamedAnswer(t *testing.T) {
 	var transcript Transcript
 	started := time.Now()
