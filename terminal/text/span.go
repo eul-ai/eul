@@ -349,21 +349,29 @@ func parseInline(source string, inherited Style) []Span {
 	return parseInlineSource(source, inherited, 0, nil)
 }
 
-// parseInlineSource parses like parseInline. A non-nil offsets receives, for every byte of the returned span text,
-// its byte offset in the markdown, where source itself starts at offset base.
-func parseInlineSource(source string, inherited Style, base int, offsets *[]int) []Span {
+// inlineOrigin locates parsed inline markdown in its source.
+type inlineOrigin struct {
+	// offsets holds the source offset of every byte of the parsed span text.
+	offsets []int
+	// styled holds the text between the markers of every code span and emphasis outside links, outer before nested.
+	styled []sourceRange
+}
+
+// parseInlineSource parses like parseInline and records in a non-nil origin where the result came from, where source
+// itself starts at offset base.
+func parseInlineSource(source string, inherited Style, base int, origin *inlineOrigin) []Span {
 	var spans []Span
 	appendText := func(start, end int, style Style) {
 		spans = AppendSpan(spans, source[start:end], style)
-		if offsets == nil {
+		if origin == nil {
 			return
 		}
 		for offset := base + start; offset < base+end; offset++ {
-			*offsets = append(*offsets, offset)
+			origin.offsets = append(origin.offsets, offset)
 		}
 	}
 	appendNested := func(start, end int, style Style) {
-		for _, span := range parseInlineSource(source[start:end], style, base+start, offsets) {
+		for _, span := range parseInlineSource(source[start:end], style, base+start, origin) {
 			spans = AppendSpan(spans, span.Text, span.Style)
 		}
 	}
@@ -429,6 +437,9 @@ func parseInlineSource(source string, inherited Style, base int, offsets *[]int)
 			if closing > 0 {
 				appendPlain(index)
 				contentEnd := contentStart + closing
+				if origin != nil && inherited.Link == "" {
+					origin.styled = append(origin.styled, sourceRange{start: base + contentStart, end: base + contentEnd})
+				}
 				if style.Code {
 					appendText(contentStart, contentEnd, mergeStyles(inherited, style))
 				} else {

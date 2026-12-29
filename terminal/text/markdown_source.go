@@ -25,12 +25,14 @@ type markdownSourceMap struct {
 	source    string
 	rows      [][]sourceRange
 	displayed []bool
+	styled    []sourceRange
 	fences    []markdownFence
 }
 
 // MarkdownSelection returns the markdown behind the cells from startColumn on startRow through endColumn on endRow
-// of source rendered by WrapMarkdown at width. Markup that directly encloses the selected text, such as emphasis
-// markers or a heading marker, is included.
+// of source rendered by WrapMarkdown at width. Markup that directly encloses the selected text, such as a heading
+// marker or link destination, is included. A selection within a single code span or emphasis omits its markers.
+// Rows outside the rendering select text beyond source.
 func MarkdownSelection(source string, width, startRow, startColumn, endRow, endColumn int) string {
 	return newMarkdownSourceMap(source, width).selection(startRow, startColumn, endRow, endColumn)
 }
@@ -44,21 +46,22 @@ func newMarkdownSourceMap(source string, width int) markdownSourceMap {
 	lineEnd := func(index int) int {
 		return lineStarts[index+1] - 1
 	}
+
+	sourceMap := markdownSourceMap{source: source, displayed: make([]bool, len(source))}
 	lineContent := func(block markdownBlock) []sourceRange {
 		content := block.lines[0]
-		return inlineSourceText(content, lineEnd(block.lineIndex)-len(content))
+		return sourceMap.inlineText(content, lineEnd(block.lineIndex)-len(content))
 	}
 	lineMarker := func(block markdownBlock) sourceRange {
 		return sourceRange{start: lineStarts[block.lineIndex], end: lineEnd(block.lineIndex) - len(block.lines[0])}
 	}
 
-	sourceMap := markdownSourceMap{source: source, displayed: make([]bool, len(source))}
 	for _, block := range parseMarkdownBlocks(source) {
 		rows := wrapMarkdownBlock(block, width)
 		start := lineStarts[block.lineIndex]
 		switch block.kind {
 		case markdownBlockParagraph, markdownBlockBlank:
-			sourceMap.addWrappedRows(rows, inlineSourceText(strings.Join(block.lines, "\n"), start), 0, sourceRange{})
+			sourceMap.addWrappedRows(rows, sourceMap.inlineText(strings.Join(block.lines, "\n"), start), 0, sourceRange{})
 		case markdownBlockHeading:
 			sourceMap.addWrappedRows(rows, lineContent(block), 0, sourceRange{})
 		case markdownBlockBlockQuote:
@@ -92,10 +95,11 @@ func newMarkdownSourceMap(source string, width int) markdownSourceMap {
 	return sourceMap
 }
 
-func inlineSourceText(content string, start int) []sourceRange {
-	var offsets []int
-	spans := parseInlineSource(content, Style{}, start, &offsets)
-	return wrappedSourceText(Plain(spans), offsets)
+func (m *markdownSourceMap) inlineText(content string, start int) []sourceRange {
+	var origin inlineOrigin
+	spans := parseInlineSource(content, Style{}, start, &origin)
+	m.styled = append(m.styled, origin.styled...)
+	return wrappedSourceText(Plain(spans), origin.offsets)
 }
 
 // wrappedSourceText expands tabs and invalid UTF-8 the way wrapping does and returns the source range behind every
@@ -195,10 +199,18 @@ func (m markdownSourceMap) selection(startRow, startColumn, endRow, endColumn in
 		return ""
 	}
 
-	for start > 0 && !m.displayed[start-1] && m.source[start-1] != '\n' {
+	enclosing := sourceRange{end: len(m.source)}
+	if startRow >= 0 && endRow < len(m.rows) {
+		for _, styled := range m.styled {
+			if styled.start <= start && end <= styled.end {
+				enclosing = styled
+			}
+		}
+	}
+	for start > enclosing.start && !m.displayed[start-1] && m.source[start-1] != '\n' {
 		start--
 	}
-	for end < len(m.source) && !m.displayed[end] && m.source[end] != '\n' {
+	for end < enclosing.end && !m.displayed[end] && m.source[end] != '\n' {
 		end++
 	}
 

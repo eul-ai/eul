@@ -123,9 +123,8 @@ func selectedConversationText(frame terminalFrame, bounds selectionBounds) strin
 			selected.WriteString(conversationSeparator(frame.conversationSeparators, row))
 		}
 		if markdown, ok := conversationMarkdownAt(frame.conversationMarkdown, row); ok {
-			lastRow := min(endRow, markdown.row+markdown.rows-1)
-			selected.WriteString(selectedMarkdown(markdown, frame.width, bounds, row, lastRow))
-			row = lastRow
+			selected.WriteString(selectedMarkdown(markdown, frame.width, bounds))
+			row = min(endRow, markdown.row+markdown.rows-1)
 			continue
 		}
 		selected.WriteString(selectedLineText(lines[row], row, bounds, conversationPadding))
@@ -149,17 +148,15 @@ func conversationMarkdownAt(blocks []conversationMarkdown, row int) (conversatio
 	return conversationMarkdown{}, false
 }
 
-func selectedMarkdown(markdown conversationMarkdown, width int, bounds selectionBounds, firstRow, lastRow int) string {
-	startColumn := 0
-	if firstRow == bounds.start.row {
-		startColumn = bounds.start.column - conversationPadding
-	}
-	endColumn := width
-	if lastRow == bounds.end.row {
-		endColumn = bounds.end.column - conversationPadding
-	}
-
-	return text.MarkdownSelection(markdown.source, conversationContentWidth(width), firstRow-markdown.row, startColumn, lastRow-markdown.row, endColumn)
+func selectedMarkdown(markdown conversationMarkdown, width int, bounds selectionBounds) string {
+	return text.MarkdownSelection(
+		markdown.source,
+		conversationContentWidth(width),
+		bounds.start.row-markdown.row,
+		bounds.start.column-conversationPadding,
+		bounds.end.row-markdown.row,
+		bounds.end.column-conversationPadding,
+	)
 }
 
 func selectedTextFromLines(lines []string, bounds selectionBounds) string {
