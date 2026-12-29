@@ -34,7 +34,7 @@ func bashDefinition(canMove bool) agent.ToolDefinition {
 		Name:        bashToolName,
 		Description: description,
 		Parameters: strictObject(
-			field("label", "string", "What the command does, in 3 to 10 words. The user sees this instead of the command, for example: List the backend packages"),
+			field("label", "string", "What the command does, in 3 to 10 words. Shown to the user."),
 			field("command", "string", "Command passed to bash -c."),
 			nullable("wait", "integer", fmt.Sprintf("%s; null uses %d, maximum %d.", wait, defaultBashWait/time.Second, maximumBashWait/time.Second)),
 			field("network", "boolean", "Needed for any network access, including localhost; the user may be asked to approve."),
