@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	mainAgentInstructions = "You are a coding agent. Use the available tools to inspect and modify code. Be concise and report results clearly."
+	mainAgentInstructions = "You are a coding agent. Use the available tools to inspect and modify code. Be concise and report results clearly.\n\nDo not launch subagents unless the user, AGENTS.md, or a skill explicitly asks for subagents, delegation, or parallel work."
 	toolInstructions      = "Independent tool calls may run concurrently; separate dependent calls."
 )
 

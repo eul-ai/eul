@@ -213,10 +213,13 @@ func TestSubagentInboxBatchesAndAcknowledgesCompletions(t *testing.T) {
 
 	inbox := NewSubagentInbox(manager)
 	batch := inbox.Snapshot()
+	if batch.Instructions != "" {
+		t.Fatalf("instructions without active subagents = %q", batch.Instructions)
+	}
 	if len(batch.MessageIDs) != 1 || len(batch.Text) > maxSubagentNotificationBytes {
 		t.Fatalf("batch IDs = %v, bytes = %d", batch.MessageIDs, len(batch.Text))
 	}
-	if !strings.HasPrefix(batch.Text, "<subagent_notifications>\n[") || !strings.HasSuffix(batch.Text, "]\n</subagent_notifications>") {
+	if !strings.Contains(batch.Text, "\n<subagent_notifications>\n[") || !strings.HasSuffix(batch.Text, "]\n</subagent_notifications>") {
 		t.Fatalf("batch = %q", batch.Text)
 	}
 	if err := inbox.Acknowledge(batch); err != nil {
