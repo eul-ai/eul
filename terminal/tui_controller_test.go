@@ -10,10 +10,10 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/skill"
-	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/terminal/keys"
 )
 
@@ -358,16 +358,16 @@ func TestThinkingLevelStaysWhenUpdateFails(t *testing.T) {
 
 func TestSubagentStatusIsSanitized(t *testing.T) {
 	terminal := newTestTerminal(t, 120, 24, nil)
-	terminal.receive(session.Update{Kind: session.UpdateSubagents, Subagents: subagent.Status{
-		Active: []subagent.JobStatus{{ID: "subagent-1\nignored", Description: "inspect\nignored", State: subagent.StateRunning}},
-		PendingCompletions: []subagent.Completion{
-			{SubagentID: "subagent-2", Description: "finished", Status: subagent.StateComplete},
-			{SubagentID: "subagent-3", Description: "failed", Status: subagent.StateFailed},
+	terminal.receive(session.Update{Kind: session.UpdateBackground, Background: background.Status{
+		Active: []background.JobStatus{{ID: "subagent-1\nignored", Description: "inspect\nignored", State: background.StateRunning}},
+		PendingCompletions: []background.Completion{
+			{ID: "subagent-2", Description: "finished", Status: background.StateComplete},
+			{ID: "subagent-3", Description: "failed", Status: background.StateFailed},
 		},
 	}})
 	terminal.requireScreen("subagent-1 ignored", "inspect ignored", "subagent-2", "subagent-3")
 
-	terminal.receive(session.Update{Kind: session.UpdateSubagents})
+	terminal.receive(session.Update{Kind: session.UpdateBackground})
 	if strings.Contains(terminal.screen(), "subagent-") {
 		t.Fatalf("screen = %s", terminal.screen())
 	}
@@ -419,14 +419,14 @@ func TestClocksOnlyRedrawWhatMoves(t *testing.T) {
 		{
 			name: "spinner with a running subagent",
 			prepare: func(terminal *testTerminal) {
-				terminal.receive(session.Update{Kind: session.UpdateSubagents, Subagents: subagent.Status{Active: []subagent.JobStatus{{State: subagent.StateRunning}}}})
+				terminal.receive(session.Update{Kind: session.UpdateBackground, Background: background.Status{Active: []background.JobStatus{{State: background.StateRunning}}}})
 			},
 			clock: (*testTerminal).tickSpinner, redraws: true,
 		},
 		{
 			name: "spinner with a completed subagent",
 			prepare: func(terminal *testTerminal) {
-				terminal.receive(session.Update{Kind: session.UpdateSubagents, Subagents: subagent.Status{PendingCompletions: []subagent.Completion{{Status: subagent.StateComplete}}}})
+				terminal.receive(session.Update{Kind: session.UpdateBackground, Background: background.Status{PendingCompletions: []background.Completion{{Status: background.StateComplete}}}})
 			},
 			clock: (*testTerminal).tickSpinner,
 		},

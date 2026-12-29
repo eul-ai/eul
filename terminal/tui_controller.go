@@ -8,10 +8,10 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/clip"
 	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/terminal/clipboard"
 )
 
@@ -135,8 +135,8 @@ func (c *tuiController) handleUpdate(ctx context.Context, update session.Update)
 		c.model.syncConversation()
 		c.model.syncQueue()
 		c.model.setActiveActivity(activity{kind: activityThinking})
-	case session.UpdateSubagents:
-		c.model.subagentStatus = sanitizeSubagentStatus(update.Subagents)
+	case session.UpdateBackground:
+		c.model.jobs = sanitizeJobs(update.Background)
 	case session.UpdatePermissions:
 		c.model.permission.follow(c.model.session.Permissions())
 	case session.UpdateSettled:
@@ -185,10 +185,10 @@ func (c *tuiController) handleProviderUsage(message providerUsageMessage) {
 	c.dirty = true
 }
 
-func sanitizeSubagentStatus(status subagent.Status) subagent.Status {
-	sanitized := subagent.Status{
-		Active:             make([]subagent.JobStatus, 0, len(status.Active)),
-		PendingCompletions: make([]subagent.Completion, 0, len(status.PendingCompletions)),
+func sanitizeJobs(status background.Status) background.Status {
+	sanitized := background.Status{
+		Active:             make([]background.JobStatus, 0, len(status.Active)),
+		PendingCompletions: make([]background.Completion, 0, len(status.PendingCompletions)),
 	}
 	for _, job := range status.Active {
 		job.ID = clip.SingleLine(job.ID, 120)
@@ -196,7 +196,7 @@ func sanitizeSubagentStatus(status subagent.Status) subagent.Status {
 		sanitized.Active = append(sanitized.Active, job)
 	}
 	for _, completion := range status.PendingCompletions {
-		completion.SubagentID = clip.SingleLine(completion.SubagentID, 120)
+		completion.ID = clip.SingleLine(completion.ID, 120)
 		completion.Description = clip.SingleLine(completion.Description, 120)
 		sanitized.PendingCompletions = append(sanitized.PendingCompletions, completion)
 	}
@@ -210,7 +210,7 @@ func (c *tuiController) handleFileSearch(result filesearch.Result) {
 }
 
 func (c *tuiController) handleSpinner() {
-	if (!c.model.activity.animated() || c.model.permission.active()) && len(c.model.subagentStatus.Active) == 0 {
+	if (!c.model.activity.animated() || c.model.permission.active()) && len(c.model.jobs.Active) == 0 {
 		return
 	}
 	c.model.spinner++

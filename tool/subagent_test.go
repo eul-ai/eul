@@ -6,20 +6,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/subagent"
 )
 
 func TestSubagentLaunchUsesPerTaskPolicyDefaultsAndValidation(t *testing.T) {
 	requests := make(chan subagent.Task, 2)
-	manager := subagent.NewManager(func(_ context.Context, task subagent.Task, _ func(agent.Usage)) (string, error) {
+	manager := background.NewManager(background.Checkpoint{})
+	defer manager.Close()
+	run := func(_ context.Context, task subagent.Task, _ func(agent.Usage)) (string, error) {
 		requests <- task
 		return "", nil
-	}, subagent.Checkpoint{})
-	defer manager.Close()
-	launch := NewLaunchSubagents(manager, uniformThinkingLevels(agent.ThinkingMedium), agent.NewSettings(agent.ThinkingHigh, false))
+	}
+	launch := NewLaunchSubagents(manager, run, uniformThinkingLevels(agent.ThinkingMedium), agent.NewSettings(agent.ThinkingHigh, false))
 
 	result, err := launch.Execute(context.Background(), testRun(`{"tasks":[{"description":"default","prompt":"default"},{"description":"custom","prompt":"custom","model_profile":"fast","thinking_level":"medium"}]}`))
 	if err != nil || result.IsError {
@@ -37,6 +38,8 @@ func TestSubagentLaunchUsesPerTaskPolicyDefaultsAndValidation(t *testing.T) {
 
 	for _, arguments := range []string{
 		`{"tasks":[]}`,
+		`{"tasks":[{"description":"inspect","prompt":"inspect"},{"description":"blank prompt","prompt":" "}]}`,
+		`{"tasks":[{"description":" ","prompt":"blank description"}]}`,
 		`{"tasks":[{"description":"inspect","prompt":"inspect","model_profile":"unknown"}]}`,
 		`{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"max"}]}`,
 		`{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"invalid"}]}`,
@@ -47,10 +50,13 @@ func TestSubagentLaunchUsesPerTaskPolicyDefaultsAndValidation(t *testing.T) {
 			t.Fatalf("arguments = %s, result = %+v, error = %v", arguments, result, err)
 		}
 	}
+	if checkpoint := manager.Checkpoint(); checkpoint.NextID != 2 {
+		t.Fatalf("rejected launches started jobs: %+v", checkpoint)
+	}
 }
 
 func TestSubagentLaunchSchemaPlacesPolicyOnTasks(t *testing.T) {
-	schema := decodeSchema(t, NewLaunchSubagents(nil, uniformThinkingLevels(agent.ThinkingMedium), nil).Definition().Parameters)
+	schema := decodeSchema(t, NewLaunchSubagents(nil, nil, uniformThinkingLevels(agent.ThinkingMedium), nil).Definition().Parameters)
 	if !slices.Equal(schema.Required, []string{"tasks"}) || schema.Properties["tasks"].Items == nil {
 		t.Fatalf("launch schema = %+v", schema)
 	}
@@ -67,7 +73,7 @@ func TestSubagentLaunchSchemaPlacesPolicyOnTasks(t *testing.T) {
 }
 
 func TestSubagentLaunchSchemaUsesProfileThinkingLevels(t *testing.T) {
-	definition := NewLaunchSubagents(nil, map[subagent.Profile][]agent.ThinkingLevel{
+	definition := NewLaunchSubagents(nil, nil, map[subagent.Profile][]agent.ThinkingLevel{
 		subagent.ProfileFast:     {agent.ThinkingLow},
 		subagent.ProfileBalanced: {agent.ThinkingMedium},
 		subagent.ProfileMain:     {agent.ThinkingHigh},
@@ -84,7 +90,7 @@ func TestSubagentLaunchSchemaUsesProfileThinkingLevels(t *testing.T) {
 }
 
 func TestSubagentLaunchFinalizesFailedPresentation(t *testing.T) {
-	launch := NewLaunchSubagents(nil, uniformThinkingLevels(agent.ThinkingMedium), nil)
+	launch := NewLaunchSubagents(nil, nil, uniformThinkingLevels(agent.ThinkingMedium), nil)
 
 	result, err := launch.Execute(context.Background(), testRun(`{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"minimal"}]}`))
 	if err != nil || !result.IsError || result.Presentation == nil {
@@ -96,177 +102,10 @@ func TestSubagentLaunchFinalizesFailedPresentation(t *testing.T) {
 	}
 }
 
-func TestSubagentWaitDefaultTimeout(t *testing.T) {
-	if defaultWaitTimeout != 30*time.Second || defaultWaitTimeoutMS != 30_000 {
-		t.Fatalf("default wait timeout = %s (%dms)", defaultWaitTimeout, defaultWaitTimeoutMS)
-	}
-	if required := decodeSchema(t, waitDefinition.Parameters).Required; !slices.Equal(required, []string{"timeout_ms"}) {
-		t.Fatalf("required wait arguments = %v", required)
-	}
-}
-
-func TestSubagentWaitPresentationShowsProvidedTimeout(t *testing.T) {
-	wait := NewWaitForSubagent(nil)
-
-	defaultPresentation := wait.Presentation(`{"timeout_ms":null}`)
-	if defaultPresentation.Arguments != "" {
-		t.Fatalf("default presentation = %+v", defaultPresentation)
-	}
-
-	customPresentation := wait.Presentation(`{"timeout_ms":1500}`)
-	if !strings.Contains(customPresentation.Arguments, (1500 * time.Millisecond).String()) {
-		t.Fatalf("custom presentation = %+v", customPresentation)
-	}
-}
-
-func TestSubagentWaitIsSynchronizationOnly(t *testing.T) {
-	manager := subagent.NewManager(func(context.Context, subagent.Task, func(agent.Usage)) (string, error) {
-		return "research result", nil
-	}, subagent.Checkpoint{})
-	defer manager.Close()
-	launch := NewLaunchSubagents(manager, uniformThinkingLevels(agent.ThinkingMedium), agent.NewSettings(agent.ThinkingMedium, false))
-	wait := NewWaitForSubagent(manager)
-
-	if _, err := launch.Execute(context.Background(), testRun(`{"tasks":[{"description":"inspect","prompt":"inspect"}]}`)); err != nil {
-		t.Fatal(err)
-	}
-	result, err := wait.Execute(context.Background(), testRun(`{}`))
-	if err != nil || result.IsError {
-		t.Fatalf("wait result = %+v, error = %v", result, err)
-	}
-	if len(manager.Snapshot().PendingCompletions) != 1 {
-		t.Fatal("wait drained inbox")
-	}
-}
-
-func TestSubagentWaitTimesOutWithoutCancelingSubagent(t *testing.T) {
-	release := make(chan struct{})
-	subagentDone := make(chan struct{})
-	manager := subagent.NewManager(func(ctx context.Context, _ subagent.Task, _ func(agent.Usage)) (string, error) {
-		defer close(subagentDone)
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-release:
-			return "done", nil
-		}
-	}, subagent.Checkpoint{})
-	defer manager.Close()
-	if _, err := manager.Start([]subagent.Task{{Description: "inspect", Prompt: "inspect"}}); err != nil {
-		t.Fatal(err)
-	}
-	wait := NewWaitForSubagent(manager)
-
-	result, err := wait.Execute(context.Background(), testRun(`{"timeout_ms":1}`))
-	if err != nil || result.IsError || result.Presentation == nil || !strings.Contains(result.Presentation.Arguments, time.Millisecond.String()) {
-		t.Fatalf("wait result = %+v, error = %v", result, err)
-	}
-	select {
-	case <-subagentDone:
-		t.Fatal("timed out wait canceled subagent")
-	default:
-	}
-
-	close(release)
-	result, err = wait.Execute(context.Background(), testRun(`{"timeout_ms":1000}`))
-	if err != nil || result.IsError {
-		t.Fatalf("completion wait result = %+v, error = %v", result, err)
-	}
-}
-
-func TestSubagentWaitValidatesTimeout(t *testing.T) {
-	wait := NewWaitForSubagent(nil)
-
-	for _, arguments := range []string{
-		`{"timeout_ms":0}`,
-		`{"timeout_ms":-1}`,
-		`{"timeout_ms":3600001}`,
-		`{"other":1}`,
-	} {
-		result, err := wait.Execute(context.Background(), testRun(arguments))
-		if err != nil || !result.IsError {
-			t.Fatalf("arguments = %s, result = %+v, error = %v", arguments, result, err)
-		}
-	}
-}
-
 func uniformThinkingLevels(levels ...agent.ThinkingLevel) map[subagent.Profile][]agent.ThinkingLevel {
 	return map[subagent.Profile][]agent.ThinkingLevel{
 		subagent.ProfileFast:     levels,
 		subagent.ProfileBalanced: levels,
 		subagent.ProfileMain:     levels,
-	}
-}
-
-func TestSubagentInboxBatchesAndAcknowledgesCompletions(t *testing.T) {
-	manager := subagent.NewManager(func(context.Context, subagent.Task, func(agent.Usage)) (string, error) {
-		return strings.Repeat("x", 32*1024), nil
-	}, subagent.Checkpoint{})
-	defer manager.Close()
-	if _, err := manager.Start([]subagent.Task{
-		{Description: "first", Prompt: "first"},
-		{Description: "second", Prompt: "second"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	waitForSubagentCompletions(t, manager, 2)
-
-	inbox := NewSubagentInbox(manager)
-	batch := inbox.Snapshot()
-	if batch.Instructions != "" {
-		t.Fatalf("instructions without active subagents = %q", batch.Instructions)
-	}
-	if len(batch.MessageIDs) != 1 || len(batch.Text) > maxSubagentNotificationBytes {
-		t.Fatalf("batch IDs = %v, bytes = %d", batch.MessageIDs, len(batch.Text))
-	}
-	if !strings.Contains(batch.Text, "\n<subagent_notifications>\n[") || !strings.HasSuffix(batch.Text, "]\n</subagent_notifications>") {
-		t.Fatalf("batch = %q", batch.Text)
-	}
-	if err := inbox.Acknowledge(batch); err != nil {
-		t.Fatal(err)
-	}
-	remaining := inbox.Snapshot()
-	if len(remaining.MessageIDs) != 1 || remaining.MessageIDs[0] == batch.MessageIDs[0] {
-		t.Fatalf("remaining batch = %+v", remaining)
-	}
-	if err := inbox.Acknowledge(remaining); err != nil {
-		t.Fatal(err)
-	}
-	if empty := inbox.Snapshot(); len(empty.MessageIDs) != 0 || empty.Text != "" {
-		t.Fatalf("acknowledged completions remain pending: %+v", empty)
-	}
-}
-
-func TestSubagentInboxInstructionsListActiveSubagents(t *testing.T) {
-	manager := subagent.NewManager(func(ctx context.Context, _ subagent.Task, _ func(agent.Usage)) (string, error) {
-		<-ctx.Done()
-		return "", ctx.Err()
-	}, subagent.Checkpoint{})
-	defer manager.Close()
-	if _, err := manager.Start([]subagent.Task{{Description: "inspect scheduler", Prompt: "inspect"}}); err != nil {
-		t.Fatal(err)
-	}
-
-	instructions := NewSubagentInbox(manager).Snapshot().Instructions
-	for _, expected := range []string{"subagent-1", "inspect scheduler", waitToolName} {
-		if !strings.Contains(instructions, expected) {
-			t.Fatalf("instructions omit %q:\n%s", expected, instructions)
-		}
-	}
-}
-
-func waitForSubagentCompletions(t *testing.T, manager *subagent.Manager, count int) {
-	t.Helper()
-	timeout := time.After(2 * time.Second)
-	for {
-		changes := manager.Changes()
-		if len(manager.Snapshot().PendingCompletions) == count {
-			return
-		}
-		select {
-		case <-changes:
-		case <-timeout:
-			t.Fatalf("pending completions = %d, want %d", len(manager.Snapshot().PendingCompletions), count)
-		}
 	}
 }

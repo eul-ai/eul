@@ -13,6 +13,7 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/tool"
@@ -213,7 +214,9 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingSubagent(t *testing.T) {
 	release := make(chan struct{})
 	subagentDone := make(chan struct{})
-	manager := subagent.NewManager(func(ctx context.Context, _ subagent.Task, _ func(agent.Usage)) (string, error) {
+	manager := background.NewManager(background.Checkpoint{})
+	defer manager.Close()
+	run := func(ctx context.Context, _ subagent.Task, _ func(agent.Usage)) (string, error) {
 		defer close(subagentDone)
 		select {
 		case <-ctx.Done():
@@ -221,13 +224,12 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingSubagent(t *testing.
 		case <-release:
 			return "done", nil
 		}
-	}, subagent.Checkpoint{})
-	defer manager.Close()
+	}
 
 	thinkingLevels := map[subagent.Profile][]agent.ThinkingLevel{subagent.ProfileMain: agent.ThinkingLevels()}
 	tools := []agent.Tool{
-		tool.NewLaunchSubagents(manager, thinkingLevels, agent.NewSettings(agent.ThinkingMedium, false)),
-		tool.NewWaitForSubagent(manager),
+		tool.NewLaunchSubagents(manager, run, thinkingLevels, agent.NewSettings(agent.ThinkingMedium, false)),
+		tool.NewWait(manager),
 	}
 	calls := 0
 	provider := providerFunction(func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
@@ -256,7 +258,7 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingSubagent(t *testing.
 	})
 	queued := make(chan struct{})
 	prompts := make(chan agent.Content, 1)
-	engine := agent.New(provider, tools, agent.Options{Model: "model", Inbox: tool.NewSubagentInbox(manager), Prompts: testPrompts{prompts: prompts, queued: queued}})
+	engine := agent.New(provider, tools, agent.Options{Model: "model", Inbox: tool.NewInbox(manager), Prompts: testPrompts{prompts: prompts, queued: queued}})
 
 	waitStarted := make(chan struct{})
 	done := make(chan error, 1)

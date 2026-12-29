@@ -1,4 +1,4 @@
-package subagent
+package background
 
 import (
 	"context"
@@ -9,21 +9,13 @@ import (
 )
 
 func TestCheckpointRoundTripRestoresPendingAndInterruptsActive(t *testing.T) {
-	block := make(chan struct{})
-	manager := NewManager(func(ctx context.Context, task Task, _ func(agent.Usage)) (string, error) {
-		if task.Prompt == "complete" {
-			return "finished", nil
-		}
-		select {
-		case <-ctx.Done():
+	manager := NewManager(Checkpoint{})
+	if _, err := manager.Start([]Job{
+		{Kind: KindSubagent, Description: "finished", Run: returning("finished", nil)},
+		{Kind: KindSubagent, Description: "running", Run: func(ctx context.Context, _ func(agent.Usage)) (string, error) {
+			<-ctx.Done()
 			return "", ctx.Err()
-		case <-block:
-			return "", nil
-		}
-	}, Checkpoint{})
-	if _, err := manager.Start([]Task{
-		{Description: "finished", Prompt: "complete", ModelProfile: ProfileMain, ThinkingLevel: agent.ThinkingMedium},
-		{Description: "running", Prompt: "running", ModelProfile: ProfileFast, ThinkingLevel: agent.ThinkingLow},
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -39,15 +31,13 @@ func TestCheckpointRoundTripRestoresPendingAndInterruptsActive(t *testing.T) {
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	restored := NewManager(func(context.Context, Task, func(agent.Usage)) (string, error) {
-		return "restored", nil
-	}, decoded)
+	restored := NewManager(decoded)
 	defer restored.Close()
 	status := restored.Snapshot()
 	if len(status.PendingCompletions) != 2 || status.PendingCompletions[0].Status != StateComplete || status.PendingCompletions[1].Status != StateInterrupted {
 		t.Fatalf("awaiting = %+v", status.PendingCompletions)
 	}
-	jobs, err := restored.Start([]Task{{Description: "next", Prompt: "complete"}})
+	jobs, err := restored.Start(testJobs(1, returning("restored", nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +45,7 @@ func TestCheckpointRoundTripRestoresPendingAndInterruptsActive(t *testing.T) {
 		t.Fatalf("restored job ID = %q", jobs[0].ID)
 	}
 	completion := waitForStatus(t, restored, func(status Status) bool { return len(status.PendingCompletions) == 3 }).PendingCompletions[2]
-	if completion.SubagentID != jobs[0].ID {
+	if completion.ID != jobs[0].ID {
 		t.Fatalf("new completion = %+v", completion)
 	}
 }

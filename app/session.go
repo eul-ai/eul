@@ -5,6 +5,7 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/tool"
@@ -44,7 +45,7 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		authorizeNetwork = conversation.AuthorizeNetwork
 	}
 	record := handle.Record()
-	tools, subagents := newSessionTools(config, provider, metadata, settings, authorizeNetwork, goal, record.Subagent)
+	tools, jobs := newSessionTools(config, provider, metadata, settings, authorizeNetwork, goal, record.Background)
 	conversation.Start(agent.New(provider, tools, agent.Options{
 		Model:         config.Models.Main,
 		ContextWindow: main.ContextWindow,
@@ -53,10 +54,10 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		Checkpoint:    record.Agent,
 		Save:          conversation.SaveCheckpoint,
 		Prompts:       conversation,
-		Inbox:         tool.NewSubagentInbox(subagents),
+		Inbox:         tool.NewInbox(jobs),
 		Settings:      settings,
 		Goal:          goal,
-	}), subagents)
+	}), jobs)
 	return conversation, nil
 }
 
@@ -67,8 +68,8 @@ func newSessionTools(
 	settings *agent.Settings,
 	authorizeNetwork tool.NetworkAuthorizer,
 	goal *agent.Goal,
-	checkpoint subagent.Checkpoint,
-) ([]agent.Tool, *subagent.Manager) {
+	checkpoint background.Checkpoint,
+) ([]agent.Tool, *background.Manager) {
 	runner := subagentRunner{
 		provider:         provider,
 		authorizeNetwork: authorizeNetwork,
@@ -76,7 +77,7 @@ func newSessionTools(
 		models:           metadata,
 		settings:         settings,
 	}
-	manager := subagent.NewManager(runner.run, checkpoint)
+	manager := background.NewManager(checkpoint)
 	thinkingLevels := make(map[subagent.Profile][]agent.ThinkingLevel, len(metadata))
 	for profile, model := range metadata {
 		thinkingLevels[profile] = model.ThinkingLevels.SupportedLevels()
@@ -85,9 +86,9 @@ func newSessionTools(
 		config.WorkingDirectory,
 		fullToolAccess,
 		authorizeNetwork,
-		tool.NewLaunchSubagents(manager, thinkingLevels, settings),
-		tool.NewWaitForSubagent(manager),
-		tool.NewCancelSubagents(manager),
+		tool.NewLaunchSubagents(manager, runner.run, thinkingLevels, settings),
+		tool.NewWait(manager),
+		tool.NewCancel(manager),
 		tool.NewUpdateGoal(goal),
 	)
 	return tools, manager

@@ -7,9 +7,9 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/clip"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/subagent"
 )
 
 type activityKind uint8
@@ -64,7 +64,7 @@ type tuiModel struct {
 	contextWindow  int64
 	contextTokens  int64
 	providerUsage  backend.AccountUsage
-	subagentStatus subagent.Status
+	jobs           background.Status
 }
 
 func newTUIModel(width, height int, session Session, files fileSearcher) *tuiModel {

@@ -1,4 +1,4 @@
-package subagent
+package background
 
 import (
 	"slices"
@@ -19,12 +19,12 @@ func (m *Manager) Checkpoint() Checkpoint {
 	completions := slices.Clone(m.inbox)
 	for _, job := range m.active {
 		completions = append(completions, Completion{
-			SubagentID:  job.id,
-			Description: job.task.Description,
+			ID:          job.id,
+			Description: job.Description,
 			Status:      StateInterrupted,
 			Started:     job.started,
 			Finished:    time.Now(),
-			Result:      "Subagent execution was interrupted when the previous session ended.",
+			Result:      "Interrupted when the previous session ended.",
 		})
 	}
 	return Checkpoint{NextID: m.nextID, Completions: completions}

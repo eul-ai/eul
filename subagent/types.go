@@ -1,12 +1,10 @@
 package subagent
 
 import (
-	"time"
+	"context"
 
 	"github.com/eul-ai/eul/agent"
 )
-
-const MaxActive = 4
 
 type Profile string
 
@@ -16,17 +14,6 @@ const (
 	ProfileMain     Profile = "main"
 )
 
-type State string
-
-const (
-	StateRunning     State = "running"
-	StateCanceling   State = "canceling"
-	StateComplete    State = "complete"
-	StateFailed      State = "failed"
-	StateCanceled    State = "canceled"
-	StateInterrupted State = "interrupted"
-)
-
 type Task struct {
 	Description   string
 	Prompt        string
@@ -34,34 +21,5 @@ type Task struct {
 	ThinkingLevel agent.ThinkingLevel
 }
 
-type WaitOutcome uint8
-
-const (
-	WaitCompletion WaitOutcome = iota
-	WaitSteering
-	WaitTimeout
-)
-
-type JobStatus struct {
-	ID            string
-	Description   string
-	ModelProfile  Profile
-	ThinkingLevel agent.ThinkingLevel
-	State         State
-	Started       time.Time
-	Usage         agent.Usage
-}
-
-type Completion struct {
-	SubagentID  string    `json:"subagent_id"`
-	Description string    `json:"description"`
-	Status      State     `json:"status"`
-	Started     time.Time `json:"started"`
-	Finished    time.Time `json:"finished"`
-	Result      string    `json:"result,omitempty"`
-}
-
-type Status struct {
-	Active             []JobStatus
-	PendingCompletions []Completion
-}
+// Runner runs a task, reporting its usage so far, and returns its report.
+type Runner func(ctx context.Context, task Task, progress func(agent.Usage)) (string, error)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/subagent"
 )
@@ -158,7 +159,7 @@ func TestNewAgentSessionWiresSubagentInstructionsExplicitly(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for subagent request")
 	}
-	status := opened.waitSubagents(t, func(status subagent.Status) bool { return len(status.Active) == 1 })
+	status := opened.waitSubagents(t, func(status background.Status) bool { return len(status.Active) == 1 })
 	if err := opened.run("inspect parent"); err != nil {
 		t.Fatal(err)
 	}

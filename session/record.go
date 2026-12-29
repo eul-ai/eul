@@ -5,7 +5,7 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
-	"github.com/eul-ai/eul/subagent"
+	"github.com/eul-ai/eul/background"
 )
 
 type Settings struct {
@@ -39,10 +39,10 @@ type metadata struct {
 }
 
 type state struct {
-	Agent      agent.Checkpoint    `json:"agent"`
-	Subagent   subagent.Checkpoint `json:"subagent"`
-	Transcript []Entry             `json:"transcript,omitempty"`
-	Draft      Draft               `json:"draft,omitzero"`
+	Agent      agent.Checkpoint      `json:"agent"`
+	Background background.Checkpoint `json:"background"`
+	Transcript []Entry               `json:"transcript,omitempty"`
+	Draft      Draft                 `json:"draft,omitzero"`
 }
 
 type Record struct {

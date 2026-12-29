@@ -9,8 +9,8 @@ import (
 
 type tuiLayout struct {
 	conversationHeight int
-	subagentRow        int
-	subagentHeight     int
+	jobRow             int
+	jobHeight          int
 	topRuleRow         int
 	inputRow           int
 	inputHeight        int
@@ -26,7 +26,7 @@ type renderedInput struct {
 	cursorColumn int
 }
 
-func calculateLayout(height, inputHeight, pickerHeight, subagentHeight int) tuiLayout {
+func calculateLayout(height, inputHeight, pickerHeight, jobHeight int) tuiLayout {
 	if height <= 0 {
 		return tuiLayout{}
 	}
@@ -43,14 +43,14 @@ func calculateLayout(height, inputHeight, pickerHeight, subagentHeight int) tuiL
 	}
 
 	pickerHeight = max(0, min(pickerHeight, height-4))
-	subagentHeight = max(0, min(subagentHeight, height-pickerHeight-5))
-	inputHeight = max(1, min(inputHeight, height-pickerHeight-subagentHeight-3))
-	conversationHeight := height - inputHeight - pickerHeight - subagentHeight - 3
-	subagentRow := 0
-	if subagentHeight > 0 {
-		subagentRow = conversationHeight + 1
+	jobHeight = max(0, min(jobHeight, height-pickerHeight-5))
+	inputHeight = max(1, min(inputHeight, height-pickerHeight-jobHeight-3))
+	conversationHeight := height - inputHeight - pickerHeight - jobHeight - 3
+	jobRow := 0
+	if jobHeight > 0 {
+		jobRow = conversationHeight + 1
 	}
-	topRuleRow := conversationHeight + subagentHeight + 1
+	topRuleRow := conversationHeight + jobHeight + 1
 	bottomRuleRow := topRuleRow + inputHeight + 1
 	pickerRow := 0
 	if pickerHeight > 0 {
@@ -58,8 +58,8 @@ func calculateLayout(height, inputHeight, pickerHeight, subagentHeight int) tuiL
 	}
 	return tuiLayout{
 		conversationHeight: conversationHeight,
-		subagentRow:        subagentRow,
-		subagentHeight:     subagentHeight,
+		jobRow:             jobRow,
+		jobHeight:          jobHeight,
 		topRuleRow:         topRuleRow,
 		inputRow:           topRuleRow + 1,
 		inputHeight:        inputHeight,
@@ -85,17 +85,17 @@ func maximumPickerHeight(height int) int {
 	return max(0, height-5)
 }
 
-func (m *tuiModel) subagentHeight() int {
-	return min(len(m.subagentStatus.Active)+len(m.subagentStatus.PendingCompletions), max(0, m.height-5))
+func (m *tuiModel) jobHeight() int {
+	return min(len(m.jobs.Active)+len(m.jobs.PendingCompletions), max(0, m.height-5))
 }
 
 func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
-	subagentHeight := model.subagentHeight()
+	jobHeight := model.jobHeight()
 	pickerHeight := 0
 	if picker := model.visiblePicker(); picker != nil {
-		pickerHeight = min(picker.height(), max(0, maximumPickerHeight(model.height)-subagentHeight))
+		pickerHeight = min(picker.height(), max(0, maximumPickerHeight(model.height)-jobHeight))
 	}
-	availableHeight := model.height - subagentHeight
+	availableHeight := model.height - jobHeight
 
 	var input renderedInput
 	if model.permission.active() {
@@ -104,7 +104,7 @@ func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
 		maximumHeight := min(maximumInputHeight(availableHeight, pickerHeight), model.height/2)
 		input = renderInput(&model.editor, model.width, maximumHeight)
 	}
-	return input, calculateLayout(model.height, len(input.lines), pickerHeight, subagentHeight)
+	return input, calculateLayout(model.height, len(input.lines), pickerHeight, jobHeight)
 }
 
 func renderInput(editor *editor, width, maximumHeight int) renderedInput {

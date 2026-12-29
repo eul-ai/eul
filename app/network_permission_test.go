@@ -10,8 +10,8 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/subagent"
 )
 
 type toolOutcome struct {
@@ -76,14 +76,14 @@ func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
 	if request := awaitPermission(t, opened.Session); request.Command != "printf subagent" {
 		t.Fatalf("request = %+v", request)
 	}
-	if status := opened.waitSubagents(t, func(status subagent.Status) bool { return len(status.Active) == 1 }); len(status.PendingCompletions) != 0 {
+	if status := opened.waitSubagents(t, func(status background.Status) bool { return len(status.Active) == 1 }); len(status.PendingCompletions) != 0 {
 		t.Fatalf("subagent did not wait for permission: %+v", status)
 	}
 	opened.ResolvePermission(session.PermissionAllowOnce)
 
 	waitForSubagentCompletions(t, opened, 1)
-	completion := opened.subagents.PendingCompletions[0]
-	if completion.Status != subagent.StateComplete || completion.Result != "subagent approved" {
+	completion := opened.jobs.PendingCompletions[0]
+	if completion.Status != background.StateComplete || completion.Result != "subagent approved" {
 		t.Fatalf("completion = %+v", completion)
 	}
 }

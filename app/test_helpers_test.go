@@ -12,8 +12,8 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/terminal"
 )
 
@@ -72,7 +72,7 @@ func testLauncher(t *testing.T, cwd string, runtime *backend.Runtime) *launcher 
 // session and follows its updates.
 type testSession struct {
 	*session.Session
-	subagents subagent.Status
+	jobs background.Status
 }
 
 func startTestSession(t *testing.T, launcher *launcher, settings session.Settings) *testSession {
@@ -87,8 +87,8 @@ func startTestSession(t *testing.T, launcher *launcher, settings session.Setting
 func (s *testSession) next() (session.Update, error) {
 	select {
 	case update := <-s.Updates():
-		if update.Kind == session.UpdateSubagents {
-			s.subagents = update.Subagents
+		if update.Kind == session.UpdateBackground {
+			s.jobs = update.Background
 		}
 		return update, nil
 	case <-time.After(5 * time.Second):
@@ -112,19 +112,19 @@ func (s *testSession) run(prompt string) error {
 	}
 }
 
-func (s *testSession) waitSubagents(t *testing.T, done func(subagent.Status) bool) subagent.Status {
+func (s *testSession) waitSubagents(t *testing.T, done func(background.Status) bool) background.Status {
 	t.Helper()
-	for !done(s.subagents) {
+	for !done(s.jobs) {
 		if _, err := s.next(); err != nil {
-			t.Fatalf("%v; subagents = %+v", err, s.subagents)
+			t.Fatalf("%v; jobs = %+v", err, s.jobs)
 		}
 	}
-	return s.subagents
+	return s.jobs
 }
 
 func waitForSubagentCompletions(t *testing.T, s *testSession, count int) {
 	t.Helper()
-	s.waitSubagents(t, func(status subagent.Status) bool { return len(status.PendingCompletions) == count })
+	s.waitSubagents(t, func(status background.Status) bool { return len(status.PendingCompletions) == count })
 }
 
 func savePrompt(t *testing.T, conversation terminal.Session, prompt string) {

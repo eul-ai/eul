@@ -1,4 +1,4 @@
-package subagent
+package background
 
 import (
 	"context"
@@ -15,19 +15,17 @@ import (
 )
 
 const (
-	maxTaskDescriptionBytes = 500
-	maxCompletionBytes      = 40 * 1024
-	maxCompletionLines      = 1_000
+	maxDescriptionBytes = 500
+	maxCompletionBytes  = 40 * 1024
+	maxCompletionLines  = 1_000
 )
 
 var (
-	errCanceled      = errors.New("subagent canceled")
-	errSessionClosed = errors.New("subagent interrupted by session shutdown")
+	errCanceled      = errors.New("canceled")
+	errSessionClosed = errors.New("interrupted by session shutdown")
 )
 
 type Manager struct {
-	run func(context.Context, Task, func(agent.Usage)) (string, error)
-
 	ctx     context.Context
 	cancel  context.CancelCauseFunc
 	mu      sync.Mutex
@@ -40,8 +38,8 @@ type Manager struct {
 }
 
 type job struct {
+	Job
 	id      string
-	task    Task
 	ctx     context.Context
 	cancel  context.CancelCauseFunc
 	state   State
@@ -51,20 +49,18 @@ type job struct {
 
 func (job *job) status() JobStatus {
 	return JobStatus{
-		ID:            job.id,
-		Description:   job.task.Description,
-		ModelProfile:  job.task.ModelProfile,
-		ThinkingLevel: job.task.ThinkingLevel,
-		State:         job.state,
-		Started:       job.started,
-		Usage:         job.usage,
+		ID:          job.id,
+		Description: job.Description,
+		Details:     job.Details,
+		State:       job.state,
+		Started:     job.started,
+		Usage:       job.usage,
 	}
 }
 
-func NewManager(run func(ctx context.Context, task Task, progress func(agent.Usage)) (string, error), checkpoint Checkpoint) *Manager {
+func NewManager(checkpoint Checkpoint) *Manager {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	return &Manager{
-		run:     run,
 		ctx:     ctx,
 		cancel:  cancel,
 		changes: make(chan struct{}),
@@ -90,29 +86,27 @@ func (m *Manager) Close() {
 	m.workers.Wait()
 }
 
-func (m *Manager) Start(tasks []Task) ([]JobStatus, error) {
-	if err := validateTasks(tasks); err != nil {
-		return nil, err
-	}
-
+// Start starts all jobs, which must be of the same kind, or none.
+func (m *Manager) Start(jobs []Job) ([]JobStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, errors.New("subagent manager is closed")
+		return nil, errors.New("the session is closed")
 	}
-	if requested := len(m.active) + len(tasks); requested > MaxActive {
-		return nil, fmt.Errorf("active subagents must not exceed %d (requested: %d)", MaxActive, requested)
+	kind := jobs[0].Kind
+	if requested := m.activeLocked(kind) + len(jobs); requested > kind.limit() {
+		return nil, fmt.Errorf("active %ss must not exceed %d (requested: %d)", kind, kind.limit(), requested)
 	}
 
 	started := time.Now()
-	statuses := make([]JobStatus, len(tasks))
-	for index, task := range tasks {
+	statuses := make([]JobStatus, len(jobs))
+	for index, requested := range jobs {
 		m.nextID++
-		task.Description = truncateUTF8Lines(strings.TrimSpace(task.Description), maxTaskDescriptionBytes, 1)
+		requested.Description = truncateUTF8Lines(strings.TrimSpace(requested.Description), maxDescriptionBytes, 1)
 		ctx, cancel := context.WithCancelCause(m.ctx)
 		job := &job{
-			id:      fmt.Sprintf("subagent-%d", m.nextID),
-			task:    task,
+			Job:     requested,
+			id:      fmt.Sprintf("%s-%d", kind, m.nextID),
 			ctx:     ctx,
 			cancel:  cancel,
 			state:   StateRunning,
@@ -126,23 +120,18 @@ func (m *Manager) Start(tasks []Task) ([]JobStatus, error) {
 	return statuses, nil
 }
 
-func validateTasks(tasks []Task) error {
-	if len(tasks) == 0 {
-		return errors.New("at least one task is required")
-	}
-	for _, task := range tasks {
-		if strings.TrimSpace(task.Description) == "" {
-			return errors.New("task descriptions must be nonempty")
-		}
-		if strings.TrimSpace(task.Prompt) == "" {
-			return errors.New("task prompts must be nonempty")
+func (m *Manager) activeLocked(kind Kind) int {
+	count := 0
+	for _, job := range m.active {
+		if job.Kind == kind {
+			count++
 		}
 	}
-	return nil
+	return count
 }
 
 func (m *Manager) runJob(job *job) {
-	text, runErr := m.run(job.ctx, job.task, func(usage agent.Usage) {
+	result, runErr := job.Run(job.ctx, func(usage agent.Usage) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		job.usage = usage
@@ -159,12 +148,12 @@ func (m *Manager) runJob(job *job) {
 	index := slices.Index(m.active, job)
 	m.active = slices.Delete(m.active, index, index+1)
 	completion := Completion{
-		SubagentID:  job.id,
-		Description: job.task.Description,
+		ID:          job.id,
+		Description: job.Description,
 		Status:      completionState(runErr),
 		Started:     job.started,
 		Finished:    time.Now(),
-		Result:      completionResult(text, runErr),
+		Result:      strings.TrimSpace(result),
 	}
 	m.inbox = append(m.inbox, boundCompletion(completion))
 	m.publishLocked()
@@ -180,18 +169,6 @@ func completionState(err error) State {
 		return StateFailed
 	default:
 		return StateComplete
-	}
-}
-
-func completionResult(text string, err error) string {
-	text = strings.TrimSpace(text)
-	switch {
-	case err == nil:
-		return text
-	case text == "":
-		return err.Error()
-	default:
-		return text + "\n\nError: " + err.Error()
 	}
 }
 
@@ -247,19 +224,19 @@ func lineEnd(text string, maxLines int) int {
 
 func (m *Manager) Cancel(ids []string) ([]string, error) {
 	if len(ids) == 0 {
-		return nil, errors.New("at least one subagent ID is required")
+		return nil, errors.New("at least one ID is required")
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, errors.New("subagent manager is closed")
+		return nil, errors.New("the session is closed")
 	}
 	jobs := make([]*job, len(ids))
 	for index, id := range ids {
 		position := slices.IndexFunc(m.active, func(job *job) bool { return job.id == id })
 		if position < 0 {
-			return nil, fmt.Errorf("subagent %q is not active", id)
+			return nil, fmt.Errorf("%q is not active", id)
 		}
 		jobs[index] = m.active[position]
 	}
@@ -293,7 +270,7 @@ func (m *Manager) Wait(ctx context.Context, steered <-chan struct{}) (WaitOutcom
 			return WaitCompletion, nil
 		case len(m.active) == 0:
 			m.mu.Unlock()
-			return 0, errors.New("no active subagents or pending completions")
+			return 0, errors.New("no active work or pending results")
 		default:
 			changes := m.changes
 			m.mu.Unlock()
@@ -325,22 +302,22 @@ func (m *Manager) Snapshot() Status {
 	return m.statusLocked()
 }
 
-func (m *Manager) AcknowledgeCompletions(subagentIDs []string) error {
-	if len(subagentIDs) == 0 {
+func (m *Manager) AcknowledgeCompletions(ids []string) error {
+	if len(ids) == 0 {
 		return nil
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.inbox) < len(subagentIDs) {
-		return errors.New("subagent inbox acknowledgement exceeds pending completions")
+	if len(m.inbox) < len(ids) {
+		return errors.New("inbox acknowledgement exceeds pending completions")
 	}
-	for index, id := range subagentIDs {
-		if m.inbox[index].SubagentID != id {
-			return errors.New("subagent inbox acknowledgement does not match pending prefix")
+	for index, id := range ids {
+		if m.inbox[index].ID != id {
+			return errors.New("inbox acknowledgement does not match pending prefix")
 		}
 	}
-	m.inbox = append([]Completion(nil), m.inbox[len(subagentIDs):]...)
+	m.inbox = append([]Completion(nil), m.inbox[len(ids):]...)
 	m.publishLocked()
 	return nil
 }

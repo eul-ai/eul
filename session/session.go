@@ -8,8 +8,8 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/skill"
-	"github.com/eul-ai/eul/subagent"
 )
 
 const previousTurnNotice = "Previous session ended during an active turn; tool side effects may remain"
@@ -20,7 +20,7 @@ const (
 	UpdateEvent UpdateKind = iota
 	// UpdateDelivered reports that a queued prompt joined the conversation.
 	UpdateDelivered
-	UpdateSubagents
+	UpdateBackground
 	UpdatePermissions
 	UpdateSettled
 )
@@ -28,10 +28,10 @@ const (
 // Update reports a change to the UI. Any update may follow transcript
 // changes, which Sync picks up.
 type Update struct {
-	Kind      UpdateKind
-	Event     agent.Event
-	Subagents subagent.Status
-	Err       error
+	Kind       UpdateKind
+	Event      agent.Event
+	Background background.Status
+	Err        error
 }
 
 type Config struct {
@@ -59,7 +59,7 @@ type Info struct {
 }
 
 // Session owns a conversation: it runs its turns, queues the prompts sent
-// while a turn runs, and saves the transcript with the agent and subagent
+// while a turn runs, and saves the transcript with the agent and background
 // state. mu guards the transcript, the draft, the turn and the permission
 // requests. saveMu serializes saves so that they reach the disk in the
 // order they were taken, without holding mu while writing. Updates are
@@ -77,7 +77,7 @@ type Session struct {
 	goal          *agent.Goal
 	usage         func(context.Context) (backend.AccountUsage, error)
 	engine        *agent.Engine
-	subagents     *subagent.Manager
+	background    *background.Manager
 	updates       chan Update
 	closing       chan struct{}
 	workers       sync.WaitGroup
@@ -96,8 +96,8 @@ type Session struct {
 	networkAllowed bool
 }
 
-// New opens a session around a stored conversation. The engine and subagents
-// that Start hands it may already refer to its AuthorizeNetwork,
+// New opens a session around a stored conversation. The engine and background
+// jobs that Start hands it may already refer to its AuthorizeNetwork,
 // SaveCheckpoint and queued prompts.
 func New(config Config) (*Session, error) {
 	record := config.Handle.Record()
@@ -137,10 +137,10 @@ func New(config Config) (*Session, error) {
 	return s, nil
 }
 
-func (s *Session) Start(engine *agent.Engine, subagents *subagent.Manager) {
+func (s *Session) Start(engine *agent.Engine, jobs *background.Manager) {
 	s.engine = engine
-	s.subagents = subagents
-	s.workers.Go(s.watchSubagents)
+	s.background = jobs
+	s.workers.Go(s.watchBackground)
 }
 
 func (s *Session) Info() Info {
@@ -227,7 +227,7 @@ func (s *Session) Close() error {
 	s.mu.Unlock()
 	close(s.closing)
 	s.workers.Wait()
-	s.subagents.Close()
+	s.background.Close()
 
 	agentCheckpoint, err := s.engine.Checkpoint()
 	if err == nil {
@@ -243,15 +243,15 @@ func (s *Session) publish(update Update) {
 	}
 }
 
-func (s *Session) watchSubagents() {
-	changes := s.subagents.Changes()
-	s.publish(Update{Kind: UpdateSubagents, Subagents: s.subagents.Snapshot()})
+func (s *Session) watchBackground() {
+	changes := s.background.Changes()
+	s.publish(Update{Kind: UpdateBackground, Background: s.background.Snapshot()})
 	for {
 		select {
 		case <-changes:
-			changes = s.subagents.Changes()
+			changes = s.background.Changes()
 			s.saveIdle()
-			s.publish(Update{Kind: UpdateSubagents, Subagents: s.subagents.Snapshot()})
+			s.publish(Update{Kind: UpdateBackground, Background: s.background.Snapshot()})
 		case <-s.closing:
 			return
 		}
@@ -277,7 +277,7 @@ func (s *Session) save(agentCheckpoint agent.Checkpoint, active bool) error {
 	return s.saveLocked(agentCheckpoint, active)
 }
 
-// saveIdle persists subagent changes between turns. Its errors are not
+// saveIdle persists background changes between turns. Its errors are not
 // reported, because every later save rewrites the whole session.
 func (s *Session) saveIdle() {
 	s.saveMu.Lock()
@@ -297,7 +297,7 @@ func (s *Session) saveLocked(agentCheckpoint agent.Checkpoint, active bool) erro
 	next := state{Agent: agentCheckpoint, Transcript: s.transcript.persisted(), Draft: draft}
 	s.mu.Unlock()
 
-	next.Subagent = s.subagents.Checkpoint()
+	next.Background = s.background.Checkpoint()
 	thinkingLevel, fastMode := s.agentSettings.Snapshot()
 	return s.handle.save(next, active, thinkingLevel, fastMode)
 }

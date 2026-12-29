@@ -150,7 +150,7 @@ func TestStoredAgentSessionPersistsInterruptedSubagentsAsIdleOnRestore(t *testin
 	if reopened.Record().Active {
 		t.Fatal("restored session is still active")
 	}
-	encoded, err := json.Marshal(reopened.Record().Subagent)
+	encoded, err := json.Marshal(reopened.Record().Background)
 	if err != nil {
 		t.Fatal(err)
 	}

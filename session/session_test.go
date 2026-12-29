@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/skill"
-	"github.com/eul-ai/eul/subagent"
 )
 
 type testProvider struct {
@@ -50,7 +50,7 @@ func openTestSession(t *testing.T, handle *Handle, provider agent.Provider, warn
 		t.Fatal(err)
 	}
 	record := handle.Record()
-	conversation.Start(agent.New(provider, nil, agent.Options{Checkpoint: record.Agent, Prompts: conversation}), subagent.NewManager(nil, record.Subagent))
+	conversation.Start(agent.New(provider, nil, agent.Options{Checkpoint: record.Agent, Prompts: conversation}), background.NewManager(record.Background))
 	return conversation
 }
 

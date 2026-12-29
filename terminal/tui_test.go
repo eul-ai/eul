@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/backend"
+	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/subagent"
 	"github.com/eul-ai/eul/terminal/keys"
 )
 
@@ -94,8 +94,8 @@ func TestRunTUIRendersSubagentUpdatesWhileIdle(t *testing.T) {
 		done <- err
 	}()
 
-	fake.updates <- session.Update{Kind: session.UpdateSubagents, Subagents: subagent.Status{
-		Active: []subagent.JobStatus{{ID: "subagent-1", Description: "inspect", State: subagent.StateRunning}},
+	fake.updates <- session.Update{Kind: session.UpdateBackground, Background: background.Status{
+		Active: []background.JobStatus{{ID: "subagent-1", Description: "inspect", State: background.StateRunning}},
 	}}
 	select {
 	case <-output.seen:

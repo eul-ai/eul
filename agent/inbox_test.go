@@ -45,7 +45,7 @@ func (inbox *fakeInbox) Acknowledge(batch InboxBatch) error {
 
 func TestEngineDeliversAndAcknowledgesInbox(t *testing.T) {
 	inbox := &fakeInbox{
-		messages:     []InboxBatch{{MessageIDs: []string{"subagent-7"}, Text: "<subagent_notifications>result</subagent_notifications>"}},
+		messages:     []InboxBatch{{MessageIDs: []string{"subagent-7"}, Text: "<background_notifications>result</background_notifications>"}},
 		instructions: "Active subagents:\n- subagent-2: inspect (running)",
 	}
 	provider := providerFunc(func(_ context.Context, request Request, _ StreamObserver) (Response, error) {

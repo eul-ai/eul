@@ -34,7 +34,7 @@ func TestBuildCreateRequest(t *testing.T) {
 }
 
 func TestEncodeInboxInputAsAgentMessage(t *testing.T) {
-	items, err := Codec{InboxAsAgentMessage: true}.encodeInputs([]agent.Input{{Kind: agent.InputInbox, Text: "<subagent_notifications>result</subagent_notifications>"}})
+	items, err := Codec{InboxAsAgentMessage: true}.encodeInputs([]agent.Input{{Kind: agent.InputInbox, Text: "<background_notifications>result</background_notifications>"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestEncodeInboxInputAsAgentMessage(t *testing.T) {
 	if err := json.Unmarshal(items[0], &message); err != nil {
 		t.Fatal(err)
 	}
-	if message.Type != "agent_message" || message.Author != "/root/subagents" || message.Recipient != "/root" || len(message.Content) != 1 || message.Content[0].Type != "input_text" || message.Content[0].Text != "<subagent_notifications>result</subagent_notifications>" {
+	if message.Type != "agent_message" || message.Author != "/root/background" || message.Recipient != "/root" || len(message.Content) != 1 || message.Content[0].Type != "input_text" || message.Content[0].Text != "<background_notifications>result</background_notifications>" {
 		t.Fatalf("message = %+v", message)
 	}
 }
@@ -67,7 +67,7 @@ func TestEncodeInboxInputAsUserMessageByDefault(t *testing.T) {
 func TestInboxInputSurvivesContinuationState(t *testing.T) {
 	codec := testCodec()
 	codec.InboxAsAgentMessage = true
-	wire, newItems, err := codec.build(agent.Request{Inputs: []agent.Input{{Kind: agent.InputInbox, Text: "<subagent_notifications>result</subagent_notifications>"}}}, nil)
+	wire, newItems, err := codec.build(agent.Request{Inputs: []agent.Input{{Kind: agent.InputInbox, Text: "<background_notifications>result</background_notifications>"}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ func (codec Codec) encodeInputs(inputs []agent.Input) ([]json.RawMessage, error)
 			if codec.InboxAsAgentMessage {
 				value = inputAgentMessage{
 					Type:      "agent_message",
-					Author:    "/root/subagents",
+					Author:    "/root/background",
 					Recipient: "/root",
 					Content:   []agentMessageInputContent{{Type: "input_text", Text: input.Text}},
 				}
