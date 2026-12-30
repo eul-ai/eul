@@ -4,22 +4,29 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/backend/codex/oauth"
 	"github.com/eul-ai/eul/backend/protocol"
 	"github.com/eul-ai/eul/backend/protocol/responses"
 )
 
-const baseURL = "https://chatgpt.com/backend-api"
+const (
+	baseURL            = "https://chatgpt.com/backend-api"
+	accountHTTPTimeout = 30 * time.Second
+)
 
 type provider struct {
 	*protocol.Client
 	codec responses.Codec
 }
 
-func newProvider(manager *oauth.Manager, httpClient *http.Client) provider {
-	codec := responses.Codec{Options: requestOptions, InboxAsAgentMessage: true}
+func newProvider(manager *oauth.Manager, httpClient *http.Client, models map[string]backend.ModelMetadata) provider {
+	codec := responses.Codec{InboxAsAgentMessage: true, Options: func(request agent.Request) (responses.RequestOptions, error) {
+		return requestOptions(models[request.Model], request)
+	}}
 	return provider{
 		Client: protocol.New(protocol.Options{
 			Codec:       codec,
@@ -45,15 +52,15 @@ func prepareRequest(ctx context.Context, manager *oauth.Manager, request *http.R
 	return nil
 }
 
-func requestOptions(request agent.Request) (responses.RequestOptions, error) {
-	reasoning, err := reasoningFor(request)
+func requestOptions(model backend.ModelMetadata, request agent.Request) (responses.RequestOptions, error) {
+	reasoning, err := reasoningFor(model, request)
 	if err != nil {
 		return responses.RequestOptions{}, err
 	}
 
 	serviceTier := ""
 	if request.FastMode {
-		serviceTier = "priority"
+		serviceTier = fastServiceTier
 	}
 	return responses.RequestOptions{
 		Reasoning:         reasoning,

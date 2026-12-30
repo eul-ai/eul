@@ -11,8 +11,6 @@ import (
 	"github.com/eul-ai/eul/backend/httpclient"
 )
 
-const usageHTTPTimeout = 30 * time.Second
-
 type usageResponse struct {
 	RateLimit *struct {
 		PrimaryWindow   *usageWindow `json:"primary_window"`
@@ -33,7 +31,7 @@ func loadUsage(ctx context.Context, manager *oauth.Manager, httpClient *http.Cli
 	}
 
 	var response usageResponse
-	httpClient = httpclient.CloneNoRedirects(httpClient, usageHTTPTimeout)
+	httpClient = httpclient.CloneNoRedirects(httpClient, accountHTTPTimeout)
 	if err := httpclient.GetJSON(ctx, httpClient, baseURL+"/wham/usage", func(request *http.Request) {
 		setCredentialHeaders(request, credential)
 	}, &response); err != nil {

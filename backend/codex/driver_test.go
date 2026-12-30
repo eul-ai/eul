@@ -2,32 +2,37 @@ package codex
 
 import (
 	"context"
+	"net/http"
 	"path/filepath"
 	"testing"
 )
 
-func TestOpenChecksAuthenticationAndCreatesProvider(t *testing.T) {
-	if _, err := open(context.Background(), t.TempDir()); err == nil {
-		t.Fatal("open accepted missing credentials")
+func TestOpenChecksAuthenticationAndLoadsModels(t *testing.T) {
+	httpClient := handlerClient(serveModels)
+	if _, err := open(context.Background(), t.TempDir(), httpClient); err == nil {
+		t.Fatal("open() without credentials succeeded")
 	}
 
 	home := t.TempDir()
 	writeCredential(t, filepath.Join(home, "auth.json"), "access")
-	opened, err := open(context.Background(), home)
+	opened, err := open(context.Background(), home, httpClient)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := opened.Provider.(provider); !ok {
 		t.Fatalf("provider = %T", opened.Provider)
 	}
+	if _, err := opened.Model("gpt-6-astra"); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestDefaultModelsAreSupported(t *testing.T) {
-	defaults := New().Models
-	opened := models
-	for _, model := range []string{defaults.Main, defaults.Fast, defaults.Balanced} {
-		if metadata, ok := opened[model]; !ok || !metadata.FastMode || metadata.ContextWindow != 272_000 {
-			t.Fatalf("model %q metadata = %+v", model, metadata)
-		}
+func TestOpenReportsUnavailableModels(t *testing.T) {
+	home := t.TempDir()
+	writeCredential(t, filepath.Join(home, "auth.json"), "access")
+	if _, err := open(context.Background(), home, handlerClient(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+	})); err == nil {
+		t.Fatal("open() without models succeeded")
 	}
 }

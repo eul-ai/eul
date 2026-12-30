@@ -112,8 +112,8 @@ func TestClientUsesOAuthEndpointHeadersShapeAndSSE(t *testing.T) {
 	})
 
 	var delivered, reasoning string
-	response, err := newProvider(testManager(t, token), httpClient).Generate(context.Background(), agent.Request{
-		Model:         modelMain,
+	response, err := newProvider(testManager(t, token), httpClient, testModels(t)).Generate(context.Background(), agent.Request{
+		Model:         testModel,
 		ThinkingLevel: agent.ThinkingXHigh,
 		FastMode:      true,
 		Inputs: []agent.Input{
@@ -142,8 +142,8 @@ func TestClientResolvesCredentialPerRequest(t *testing.T) {
 		authorization = request.Header.Get("Authorization")
 		fmt.Fprint(writer, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
 	})
-	client := newProvider(oauth.NewManager(path), httpClient)
-	request := agent.Request{Model: modelMain, ThinkingLevel: agent.ThinkingMedium, Inputs: []agent.Input{agent.NewTextInput("hello")}}
+	client := newProvider(oauth.NewManager(path), httpClient, testModels(t))
+	request := agent.Request{Model: testModel, ThinkingLevel: agent.ThinkingMedium, Inputs: []agent.Input{agent.NewTextInput("hello")}}
 	if _, err := client.Generate(context.Background(), request, agent.StreamObserver{}); err != nil || authorization != "Bearer first" {
 		t.Fatalf("first authorization = %q, error = %v", authorization, err)
 	}
@@ -160,7 +160,7 @@ func TestClientCredentialErrorsPropagateWithoutRequest(t *testing.T) {
 		return nil, transportFailure
 	})}
 	manager := oauth.NewManager(filepath.Join(t.TempDir(), "auth.json"))
-	_, err := newProvider(manager, httpClient).Generate(context.Background(), agent.Request{Model: modelMain, ThinkingLevel: agent.ThinkingMedium}, agent.StreamObserver{})
+	_, err := newProvider(manager, httpClient, testModels(t)).Generate(context.Background(), agent.Request{Model: testModel, ThinkingLevel: agent.ThinkingMedium}, agent.StreamObserver{})
 	if err == nil || errors.Is(err, transportFailure) {
 		t.Fatalf("Generate() error = %v", err)
 	}
@@ -192,15 +192,15 @@ func TestClientCompactsAndReplaysSharedState(t *testing.T) {
 		}
 	})
 
-	client := newProvider(testManager(t, "token"), httpClient)
+	client := newProvider(testManager(t, "token"), httpClient, testModels(t))
 	compacted, err := client.Compact(context.Background(), agent.Request{
-		Model: modelMain, ThinkingLevel: agent.ThinkingMedium, Inputs: []agent.Input{agent.NewTextInput("compact me")},
+		Model: testModel, ThinkingLevel: agent.ThinkingMedium, Inputs: []agent.Input{agent.NewTextInput("compact me")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	response, err := client.Generate(context.Background(), agent.Request{
-		Model: modelMain, ThinkingLevel: agent.ThinkingMedium, State: compacted.State, Inputs: []agent.Input{agent.NewTextInput("continue")},
+		Model: testModel, ThinkingLevel: agent.ThinkingMedium, State: compacted.State, Inputs: []agent.Input{agent.NewTextInput("continue")},
 	}, agent.StreamObserver{})
 	if err != nil || response.Text != "done" || calls != 2 {
 		t.Fatalf("response=%+v error=%v calls=%d", response, err, calls)

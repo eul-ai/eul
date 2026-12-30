@@ -64,7 +64,7 @@ func TestProviderCompactsAndReplaysCanonicalState(t *testing.T) {
 			if strings.Contains(string(body), token) {
 				t.Fatal("compact request body contains OAuth token")
 			}
-			if wire.Model != modelMain || wire.Instructions != "system" || !wire.Stream || !wire.ParallelToolCalls || wire.ToolChoice != "auto" || wire.Text == nil || wire.Text.Verbosity != "low" || wire.Reasoning == nil || wire.Reasoning.Effort != "high" || wire.Reasoning.Summary != "auto" || len(wire.Tools) != 1 || len(wire.Input) != 3 {
+			if wire.Model != testModel || wire.Instructions != "system" || !wire.Stream || !wire.ParallelToolCalls || wire.ToolChoice != "auto" || wire.Text == nil || wire.Text.Verbosity != "low" || wire.Reasoning == nil || wire.Reasoning.Effort != "high" || wire.Reasoning.Summary != "auto" || len(wire.Tools) != 1 || len(wire.Input) != 3 {
 				t.Errorf("compact request = %s", body)
 			}
 			assertInputItem(t, wire.Input, 0, map[string]string{"type": "message", "role": "assistant"})
@@ -84,13 +84,13 @@ func TestProviderCompactsAndReplaysCanonicalState(t *testing.T) {
 		}
 	})
 
-	provider := newProvider(testManager(t, token), httpClient)
+	provider := newProvider(testManager(t, token), httpClient, testModels(t))
 	state, err := protocol.EncodeState([]json.RawMessage{json.RawMessage(`{"type":"message","role":"assistant","content":"old answer"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	compacted, err := provider.Compact(context.Background(), agent.Request{
-		Model:         modelMain,
+		Model:         testModel,
 		ThinkingLevel: agent.ThinkingHigh,
 		Instructions:  "system",
 		State:         state,
@@ -109,7 +109,7 @@ func TestProviderCompactsAndReplaysCanonicalState(t *testing.T) {
 	}
 
 	response, err := provider.Generate(context.Background(), agent.Request{
-		Model:         modelMain,
+		Model:         testModel,
 		ThinkingLevel: agent.ThinkingHigh,
 		State:         compacted.State,
 		Inputs:        []agent.Input{agent.NewTextInput("after compact")},
@@ -136,7 +136,7 @@ func TestProviderRejectsMalformedCompactResponses(t *testing.T) {
 			httpClient := handlerClient(func(writer http.ResponseWriter, _ *http.Request) {
 				writeCompleted(writer, test.body)
 			})
-			if _, err := newProvider(testManager(t, "key"), httpClient).Compact(context.Background(), compactRequest()); err == nil {
+			if _, err := newProvider(testManager(t, "key"), httpClient, testModels(t)).Compact(context.Background(), compactRequest()); err == nil {
 				t.Fatal("Compact() succeeded")
 			}
 		})
@@ -147,7 +147,7 @@ func TestProviderCompactAcceptsMissingUsageAndHonorsCancellation(t *testing.T) {
 	httpClient := handlerClient(func(writer http.ResponseWriter, _ *http.Request) {
 		writeCompleted(writer, `{"output":[{"type":"compaction","encrypted_content":"opaque"}]}`)
 	})
-	provider := newProvider(testManager(t, "key"), httpClient)
+	provider := newProvider(testManager(t, "key"), httpClient, testModels(t))
 	response, err := provider.Compact(context.Background(), compactRequest())
 	if err != nil || response.Usage != (agent.Usage{}) {
 		t.Fatalf("Compact() response = %+v, error = %v", response, err)
@@ -211,7 +211,7 @@ func TestCompactedStateItemsAccountsForImages(t *testing.T) {
 }
 
 func compactRequest() agent.Request {
-	return agent.Request{Model: modelMain, ThinkingLevel: agent.ThinkingMedium, Inputs: []agent.Input{agent.NewTextInput("hello")}}
+	return agent.Request{Model: testModel, ThinkingLevel: agent.ThinkingMedium, Inputs: []agent.Input{agent.NewTextInput("hello")}}
 }
 
 func writeCompleted(writer http.ResponseWriter, response string) {
