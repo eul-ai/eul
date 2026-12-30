@@ -19,6 +19,8 @@ type tuiController struct {
 	model              *tuiModel
 	renderer           *tuiRenderer
 	output             io.Writer
+	loadSetup          func() (Setup, error)
+	setup              *setupScreen
 	usageResults       chan providerUsageMessage
 	usageLoading       bool
 	usageLoads         sync.WaitGroup
@@ -202,6 +204,11 @@ func (c *tuiController) handleFileSearch(result filesearch.Result) {
 }
 
 func (c *tuiController) handleSpinner() {
+	if c.setup != nil {
+		c.setup.spinner++
+		c.dirty = true
+		return
+	}
 	if (!c.model.activity.animated() || c.model.permission.active()) && len(c.model.jobs) == 0 {
 		return
 	}
@@ -218,12 +225,27 @@ func (c *tuiController) handleUsageClock(ctx context.Context) {
 	}
 }
 
+// setupUpdates blocks when no operation of the setup is running.
+func (c *tuiController) setupUpdates() <-chan func() {
+	if c.setup == nil {
+		return nil
+	}
+	return c.setup.updates
+}
+
+func (c *tuiController) nextFrame() terminalFrame {
+	if c.setup != nil {
+		return c.setup.frame(c.model.width, c.model.height)
+	}
+	return newTerminalFrame(c.model)
+}
+
 func (c *tuiController) render() error {
 	if !c.dirty {
 		return nil
 	}
 
-	output, frame := c.renderer.renderPending(c.model, c.forceRedraw)
+	output, frame := c.renderer.renderPending(c.nextFrame(), c.forceRedraw)
 	if output != "" {
 		if err := writeOutput(c.output, "%s", output); err != nil {
 			return err

@@ -62,7 +62,7 @@ func TestRunConfigurationAndUsageErrors(t *testing.T) {
 		wantCode    int
 	}{
 		{name: "help", arguments: []string{"--help"}, wantCode: exitSuccess},
-		{name: "missing authentication", missingAuth: true, wantCode: exitFailure},
+		{name: "missing authentication", arguments: []string{"--provider", "test", "--model", "model"}, missingAuth: true, wantCode: exitFailure},
 		{name: "invalid thinking level", arguments: []string{"--thinking", "extreme"}, wantCode: exitUsage},
 		{name: "removed effort flag", arguments: []string{"--effort", "high"}, wantCode: exitUsage},
 		{name: "prompt argument", arguments: []string{"prompt"}, wantCode: exitUsage},
@@ -74,7 +74,7 @@ func TestRunConfigurationAndUsageErrors(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			runtime := testRuntime(t, cwd, &stdout, &stderr)
 			if test.missingAuth {
-				runtime.backends[0].Open = func(context.Context, string) (*backend.Runtime, error) {
+				runtime.backends[0].Open = func(context.Context, string, string) (*backend.Runtime, error) {
 					return nil, errors.New("not logged in; run 'eul login'")
 				}
 			}
@@ -97,7 +97,7 @@ func TestRunRejectsInvalidWorkingDirectories(t *testing.T) {
 	for _, path := range []string{"missing", "file"} {
 		var stdout, stderr bytes.Buffer
 		runtime := testRuntime(t, cwd, &stdout, &stderr)
-		code := run([]string{"--cwd", path}, runtime)
+		code := run([]string{"--provider", "test", "--model", "model", "--cwd", path}, runtime)
 		if code != exitFailure {
 			t.Fatalf("path=%q code=%d stderr=%q", path, code, stderr.String())
 		}
@@ -111,17 +111,12 @@ func testRuntime(t *testing.T, cwd string, stdout, stderr *bytes.Buffer) appRunt
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("EUL_HOME", t.TempDir())
 	levels := agent.ThinkingLevelMap{agent.ThinkingOff: "", agent.ThinkingMedium: "", agent.ThinkingHigh: ""}
-	backendRuntime := &backend.Runtime{Catalog: map[string]backend.ModelMetadata{
-		"gpt-5.6-sol":   {ThinkingLevels: levels},
-		"gpt-5.6-luna":  {ThinkingLevels: levels},
-		"gpt-5.6-terra": {ThinkingLevels: levels},
-	}}
+	backendRuntime := &backend.Runtime{Catalog: map[string]backend.ModelMetadata{"model": {ThinkingLevels: levels}}}
 	authenticator := &fakeAuthenticator{}
 	selected := backend.Backend{
-		ID:     "test",
-		Name:   "Test Provider",
-		Models: backend.Models{Main: "gpt-5.6-sol", Fast: "gpt-5.6-luna", Balanced: "gpt-5.6-terra"},
-		Open: func(context.Context, string) (*backend.Runtime, error) {
+		ID:   "test",
+		Name: "Test Provider",
+		Open: func(context.Context, string, string) (*backend.Runtime, error) {
 			return backendRuntime, nil
 		},
 		Auth: func(string) backend.Authenticator { return authenticator },

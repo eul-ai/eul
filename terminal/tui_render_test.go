@@ -12,7 +12,7 @@ import (
 
 func TestScreenShowsConversationInputAndStatus(t *testing.T) {
 	terminal := newTestTerminal(t, 72, 12, &fakeSession{
-		settings: session.Settings{Models: backend.Models{Main: "gpt-5.6-sol"}, ThinkingLevel: agent.ThinkingXHigh, FastMode: true},
+		settings: session.Settings{Model: "gpt-5.6-sol", ThinkingLevel: agent.ThinkingXHigh, FastMode: true},
 		info:     session.Info{ContextTokens: 84_320, Model: backend.ModelMetadata{ContextWindow: 272_000}},
 	})
 	terminal.submit("hello")
@@ -93,13 +93,13 @@ func TestConversationSeparatesBlocksButNotTools(t *testing.T) {
 }
 
 func TestStatusIsSanitized(t *testing.T) {
-	terminal := newTestTerminal(t, 80, 8, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "safe\x1b[31m"}, ThinkingLevel: "high\a"}})
+	terminal := newTestTerminal(t, 80, 8, &fakeSession{settings: session.Settings{Model: "safe\x1b[31m", ThinkingLevel: "high\a"}})
 	terminal.requireStatus("safe [31m  high")
 }
 
 func TestNarrowStatusKeepsContextAndUsage(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 20, &fakeSession{
-		settings: session.Settings{Models: backend.Models{Main: "very-long-model"}, ThinkingLevel: agent.ThinkingMax},
+		settings: session.Settings{Model: "very-long-model", ThinkingLevel: agent.ThinkingMax},
 		info:     session.Info{ContextTokens: 50, Model: backend.ModelMetadata{ContextWindow: 100}},
 	})
 	remaining := 12.34

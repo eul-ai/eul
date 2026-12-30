@@ -38,23 +38,25 @@ Building Eul from source requires Go 1.26.
 go build -o eul ./cmd/eul
 ```
 
-Sign in with ChatGPT and start a session:
+Start a session in your project:
 
 ```sh
-./eul login
 ./eul --cwd /path/to/project
 ```
 
-To use OpenRouter, provide an API key and model:
+The first start asks for a provider, its API key, and a model. For OpenAI Codex
+it opens your browser to sign in with ChatGPT instead. Use `/config` to change
+your choices later.
+
+API keys are stored in Keychain on macOS, and on Linux in a keyring that supports
+the Secret Service, such as GNOME Keyring. Where there is none, for example on a
+server, set `OPENROUTER_API_KEY` or `OPENCODE_API_KEY` instead. To sign in with
+ChatGPT on a machine without a browser, run `./eul login --device-auth`.
+
+To use another provider or model for one session, pass them as flags:
 
 ```sh
-OPENROUTER_API_KEY=... ./eul --provider openrouter --model <provider/model>
-```
-
-To use OpenCode Go, provide an API key and model:
-
-```sh
-OPENCODE_API_KEY=... ./eul --provider opencode-go --model <provider/model>
+./eul --provider openrouter --model <provider/model>
 ```
 
 ## Safety and limitations

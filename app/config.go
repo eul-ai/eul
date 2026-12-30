@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,7 @@ import (
 
 type Options struct {
 	Provider         string
-	Models           backend.Models
+	Model            string
 	ThinkingLevel    agent.ThinkingLevel
 	FastMode         bool
 	WorkingDirectory string
@@ -31,6 +32,15 @@ type Dependencies struct {
 	Home       string
 	Interrupts <-chan os.Signal
 	Backends   backend.Registry
+	Keychain   Keychain
+	OpenURL    func(string) error
+}
+
+// Keychain holds the API key of each backend under its ID. Get returns
+// keychain.ErrNotFound when there is none.
+type Keychain interface {
+	Get(ctx context.Context, account string) (string, error)
+	Set(ctx context.Context, account, secret string) error
 }
 
 type resolvedConfig struct {
@@ -42,9 +52,8 @@ type resolvedConfig struct {
 
 func resolveConfig(settings session.Settings, selected backend.Backend) (resolvedConfig, error) {
 	settings.Provider = selected.ID
-	settings.Models = settings.Models.WithDefaults(selected.Models)
-	if settings.Models.Main == "" {
-		return resolvedConfig{}, errors.New("main model is required; use --model")
+	if settings.Model == "" {
+		return resolvedConfig{}, fmt.Errorf("no model is chosen for %s; use /config or --model", selected.ID)
 	}
 
 	cwd, err := resolveCWD(settings.WorkingDirectory)

@@ -10,7 +10,6 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/app"
-	"github.com/eul-ai/eul/backend"
 )
 
 type resumeValue struct {
@@ -45,10 +44,8 @@ func (*resumeValue) IsBoolFlag() bool {
 func parseAgentArguments(arguments []string, stderr io.Writer) (app.Options, error) {
 	flags := flag.NewFlagSet("eul", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	provider := flags.String("provider", "", "provider backend")
-	model := flags.String("model", "", "main agent model, also used by main-profile subagents (defaults to the provider configuration)")
-	fastModel := flags.String("fast-model", "", "fast subagent model (defaults to the provider configuration)")
-	balancedModel := flags.String("balanced-model", "", "balanced subagent model (defaults to the provider configuration)")
+	provider := flags.String("provider", "", "provider backend (defaults to the one chosen with /config)")
+	model := flags.String("model", "", "model (defaults to the one chosen with /config)")
 	thinking := flags.String("thinking", string(agent.DefaultThinkingLevel), "thinking level")
 	fast := flags.Bool("fast", false, "enable the provider's fast inference mode")
 	cwd := flags.String("cwd", "", "fixed working directory")
@@ -67,8 +64,8 @@ func parseAgentArguments(arguments []string, stderr io.Writer) (app.Options, err
 	switch {
 	case flags.NArg() != 0:
 		err = errors.New("usage error: eul accepts no prompt arguments")
-	case resume.enabled && (explicit["provider"] || explicit["model"] || explicit["fast-model"] || explicit["balanced-model"] || explicit["thinking"] || explicit["fast"] || explicit["cwd"]):
-		err = errors.New("usage error: --resume cannot be combined with --provider, --model, --fast-model, --balanced-model, --thinking, --fast, or --cwd")
+	case resume.enabled && (explicit["provider"] || explicit["model"] || explicit["thinking"] || explicit["fast"] || explicit["cwd"]):
+		err = errors.New("usage error: --resume cannot be combined with --provider, --model, --thinking, --fast, or --cwd")
 	}
 	if err != nil {
 		writeCLIError(stderr, "%v", err)
@@ -77,7 +74,7 @@ func parseAgentArguments(arguments []string, stderr io.Writer) (app.Options, err
 
 	return app.Options{
 		Provider:         *provider,
-		Models:           backend.Models{Main: *model, Fast: *fastModel, Balanced: *balancedModel},
+		Model:            *model,
 		ThinkingLevel:    thinkingLevel,
 		FastMode:         *fast,
 		WorkingDirectory: *cwd,

@@ -71,11 +71,15 @@ func activitySpans(model *tuiModel) []text.Span {
 		return nil
 	}
 
-	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 	return []text.Span{{
-		Text:  frames[model.spinner%len(frames)] + " " + activityName(current),
+		Text:  spinnerFrame(model.spinner) + " " + activityName(current),
 		Style: text.Style{Foreground: text.ForegroundWorking},
 	}}
+}
+
+func spinnerFrame(step int) string {
+	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+	return frames[step%len(frames)]
 }
 
 func providerUsageText(usage backend.AccountUsage, now time.Time) (string, string) {

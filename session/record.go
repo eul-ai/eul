@@ -4,14 +4,13 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
 )
 
 type Settings struct {
 	Provider         string              `json:"provider"`
 	WorkingDirectory string              `json:"working_directory"`
-	Models           backend.Models      `json:"models"`
+	Model            string              `json:"model"`
 	ThinkingLevel    agent.ThinkingLevel `json:"thinking_level"`
 	FastMode         bool                `json:"fast_mode,omitempty"`
 }

@@ -14,12 +14,8 @@ var abliteration = config{
 	name:        "Abliteration",
 	keyVariable: "ABLITERATION_API_KEY",
 	baseURL:     "https://api.abliteration.ai/v1",
-	models: backend.Models{
-		Main: "abliterated-model-large-v2",
-		Fast: "abliterated-model-large-flash",
-	},
-	loadModels: loadAbliterationModels,
-	loadUsage:  loadAbliterationUsage,
+	loadModels:  loadAbliterationModels,
+	loadUsage:   loadAbliterationUsage,
 }
 
 func Abliteration() backend.Backend {

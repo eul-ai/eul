@@ -82,7 +82,7 @@ func TestCommandPickerEnterRunsSelection(t *testing.T) {
 		{name: "completes", text: "/co", want: "/compact"},
 		{name: "exact", text: "/compact", want: "/compact"},
 		{name: "arrows", text: "/", keys: []keys.Code{keys.Down, keys.Down, keys.Down}, want: "/compact"},
-		{name: "arrows wrap", text: "/", keys: []keys.Code{keys.Up, keys.Up, keys.Up}, want: "/compact"},
+		{name: "arrows wrap", text: "/", keys: []keys.Code{keys.Up, keys.Up, keys.Up, keys.Up}, want: "/compact"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			terminal := newTestTerminal(t, 80, 24, nil)

@@ -26,15 +26,6 @@ func handlerClient(handler http.Handler) *http.Client {
 	})}
 }
 
-func TestOpenRequiresAPIKey(t *testing.T) {
-	for _, config := range []config{openRouter, abliteration} {
-		t.Setenv(config.keyVariable, " ")
-		if _, err := config.open(context.Background(), &http.Client{}); err == nil {
-			t.Fatalf("%s opened without an API key", config.id)
-		}
-	}
-}
-
 func TestOpenReportsInvalidKey(t *testing.T) {
 	client := handlerClient(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") == "" {
@@ -46,8 +37,7 @@ func TestOpenReportsInvalidKey(t *testing.T) {
 	}))
 
 	for _, config := range []config{openRouter, abliteration} {
-		t.Setenv(config.keyVariable, "secret")
-		if _, err := config.open(context.Background(), client); err == nil || !strings.Contains(err.Error(), "401") {
+		if _, err := config.open(context.Background(), "secret", client); err == nil || !strings.Contains(err.Error(), "401") {
 			t.Fatalf("%s open() error = %v", config.id, err)
 		}
 	}
@@ -58,8 +48,7 @@ func TestOpenRejectsMalformedResponse(t *testing.T) {
 		client := handlerClient(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 			fmt.Fprint(writer, body)
 		}))
-		t.Setenv(openRouter.keyVariable, "secret")
-		if _, err := openRouter.open(context.Background(), client); err == nil {
+		if _, err := openRouter.open(context.Background(), "secret", client); err == nil {
 			t.Fatalf("open() accepted the response %q", body)
 		}
 	}

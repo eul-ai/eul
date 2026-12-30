@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,34 +17,47 @@ type launcher struct {
 	backends   backend.Registry
 	interrupts <-chan os.Signal
 	home       string
+	keychain   Keychain
+	openURL    func(string) error
 	store      *session.Store
 	history    *session.History
 	noSandbox  bool
 	runtimes   map[string]*backend.Runtime
 }
 
-func newLauncher(home string, backends backend.Registry, noSandbox bool, interrupts <-chan os.Signal) *launcher {
+func newLauncher(dependencies Dependencies, noSandbox bool) *launcher {
 	return &launcher{
-		backends:   backends,
-		interrupts: interrupts,
-		home:       home,
-		store:      session.NewStore(home),
-		history:    session.NewHistory(home),
+		backends:   dependencies.Backends,
+		interrupts: dependencies.Interrupts,
+		home:       dependencies.Home,
+		keychain:   dependencies.Keychain,
+		openURL:    dependencies.OpenURL,
+		store:      session.NewStore(dependencies.Home),
+		history:    session.NewHistory(dependencies.Home),
 		noSandbox:  noSandbox,
 		runtimes:   make(map[string]*backend.Runtime),
 	}
 }
 
 func Run(ctx context.Context, options Options, dependencies Dependencies) error {
-	launcher := newLauncher(dependencies.Home, dependencies.Backends, options.NoSandbox, dependencies.Interrupts)
-	conversation, err := launcher.launch(ctx, options)
-	if err != nil {
-		return err
+	launcher := newLauncher(dependencies, options.NoSandbox)
+	conversation, launchErr := launcher.launch(ctx, options)
+	if launchErr != nil && !needsSetup(launchErr, options) {
+		return launchErr
 	}
 
 	runner, err := terminal.NewRunner(dependencies.Input, dependencies.Output)
 	if err != nil {
+		if conversation == nil {
+			return err
+		}
 		return errors.Join(err, conversation.Close())
+	}
+	if launchErr != nil {
+		conversation, err = launcher.launchAfterSetup(ctx, runner.Setup, options, launchErr)
+		if err != nil {
+			return errors.Join(err, runner.Close())
+		}
 	}
 	runErr := runSessions(ctx, runner.Run, conversation, launcher)
 	return errors.Join(runErr, runner.Close())
@@ -56,7 +70,7 @@ func runSessions(
 	launcher *launcher,
 ) error {
 	for {
-		outcome, err := run(ctx, terminal.Options{Session: conversation, Interrupts: launcher.interrupts})
+		outcome, err := run(ctx, terminal.Options{Session: conversation, Setup: launcher.setup, Interrupts: launcher.interrupts})
 		if err := errors.Join(err, conversation.Close()); err != nil {
 			return err
 		}
@@ -69,6 +83,8 @@ func runSessions(
 			conversation, err = launcher.start(ctx, settings, "")
 		case terminal.RunResumeSession:
 			conversation, err = launcher.resume(ctx, settings.WorkingDirectory, outcome.SessionID, "")
+		case terminal.RunConfigured:
+			conversation, err = launcher.launch(ctx, Options{ThinkingLevel: settings.ThinkingLevel, WorkingDirectory: settings.WorkingDirectory})
 		default:
 			return fmt.Errorf("session: unknown terminal run action %d", outcome.Action)
 		}
@@ -82,9 +98,18 @@ func (launcher *launcher) launch(ctx context.Context, options Options) (*session
 	if options.Resume {
 		return launcher.resume(ctx, "", options.SessionID, options.Prompt)
 	}
+
+	saved, err := loadPreferences(launcher.home)
+	if err != nil {
+		return nil, err
+	}
+	provider := cmp.Or(options.Provider, saved.Provider)
+	if provider == "" {
+		return nil, errNotConfigured
+	}
 	return launcher.start(ctx, session.Settings{
-		Provider:         options.Provider,
-		Models:           options.Models,
+		Provider:         provider,
+		Model:            cmp.Or(options.Model, saved.Models[provider]),
 		ThinkingLevel:    options.ThinkingLevel,
 		FastMode:         options.FastMode,
 		WorkingDirectory: options.WorkingDirectory,
@@ -124,7 +149,7 @@ func (launcher *launcher) open(ctx context.Context, settings session.Settings, h
 
 	runtime, err := launcher.runtime(ctx, selected)
 	if err != nil {
-		return nil, err
+		return nil, connectionError{err}
 	}
 	if handle == nil {
 		handle, err = launcher.store.Create(config.Settings)
@@ -147,7 +172,7 @@ func (launcher *launcher) runtime(ctx context.Context, selected backend.Backend)
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	runtime, err := selected.Open(ctx, launcher.home)
+	runtime, err := launcher.connect(ctx, selected)
 	if err != nil {
 		return nil, err
 	}

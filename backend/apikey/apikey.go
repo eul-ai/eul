@@ -1,13 +1,10 @@
-// Package apikey holds the backends that serve the Responses API to an API key
-// from the environment.
+// Package apikey holds the backends that serve the Responses API to an API key.
 package apikey
 
 import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/eul-ai/eul/agent"
@@ -24,7 +21,6 @@ type config struct {
 	name        string
 	keyVariable string
 	baseURL     string
-	models      backend.Models
 	headers     map[string]string
 
 	// checkKey loads the usage when the backend opens, for services that list
@@ -46,21 +42,16 @@ type account struct {
 
 func (config config) backend() backend.Backend {
 	return backend.Backend{
-		ID:     config.id,
-		Name:   config.name,
-		Models: config.models,
-		Open: func(ctx context.Context, _ string) (*backend.Runtime, error) {
-			return config.open(ctx, nil)
+		ID:          config.id,
+		Name:        config.name,
+		KeyVariable: config.keyVariable,
+		Open: func(ctx context.Context, _, apiKey string) (*backend.Runtime, error) {
+			return config.open(ctx, apiKey, nil)
 		},
 	}
 }
 
-func (config config) open(ctx context.Context, httpClient *http.Client) (*backend.Runtime, error) {
-	apiKey := strings.TrimSpace(os.Getenv(config.keyVariable))
-	if apiKey == "" {
-		return nil, fmt.Errorf("%s: %s is required", config.id, config.keyVariable)
-	}
-
+func (config config) open(ctx context.Context, apiKey string, httpClient *http.Client) (*backend.Runtime, error) {
 	account := account{
 		config: config,
 		apiKey: apiKey,

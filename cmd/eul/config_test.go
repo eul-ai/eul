@@ -9,7 +9,6 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/app"
-	"github.com/eul-ai/eul/backend"
 )
 
 func TestParseAgentArguments(t *testing.T) {
@@ -18,8 +17,6 @@ func TestParseAgentArguments(t *testing.T) {
 	got, err := parseAgentArguments([]string{
 		"--provider", "test",
 		"--model", "gpt-5.6-sol",
-		"--fast-model", "gpt-5.6-luna",
-		"--balanced-model", "gpt-5.6-terra",
 		"--thinking", "high",
 		"--fast",
 		"--cwd", "project",
@@ -31,7 +28,7 @@ func TestParseAgentArguments(t *testing.T) {
 	}
 	want := app.Options{
 		Provider:         "test",
-		Models:           backend.Models{Main: "gpt-5.6-sol", Fast: "gpt-5.6-luna", Balanced: "gpt-5.6-terra"},
+		Model:            "gpt-5.6-sol",
 		ThinkingLevel:    agent.ThinkingHigh,
 		FastMode:         true,
 		WorkingDirectory: "project",
@@ -50,7 +47,7 @@ func TestParseAgentArgumentsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Provider != "" || got.Models != (backend.Models{}) || got.ThinkingLevel != agent.ThinkingMedium {
+	if got.Provider != "" || got.Model != "" || got.ThinkingLevel != agent.ThinkingMedium {
 		t.Fatalf("parsed defaults = %+v", got)
 	}
 }

@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,13 +11,19 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
+// ErrLoginRequired is returned by Open when the login of a backend is missing or
+// no longer works.
+var ErrLoginRequired = errors.New("authentication required")
+
 type Backend struct {
-	ID     string
-	Name   string
-	Models Models
+	ID   string
+	Name string
+	// KeyVariable names the environment variable for the API key. It is empty when
+	// the backend has a login instead.
+	KeyVariable string
 	// Open checks credentials and loads the model catalog. home is the resolved
 	// absolute Eul application directory.
-	Open func(ctx context.Context, home string) (*Runtime, error)
+	Open func(ctx context.Context, home, apiKey string) (*Runtime, error)
 	// Auth is nil when the backend has no login.
 	Auth func(home string) Authenticator
 }

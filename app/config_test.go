@@ -7,42 +7,12 @@ import (
 	"testing"
 
 	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/session"
 )
 
-func TestResolveConfigLoadsDefaultAndExplicitModels(t *testing.T) {
-	t.Chdir(t.TempDir())
-	selected := testBackend("test", nil)
-
-	defaults, err := resolveConfig(session.Settings{}, selected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if defaults.Provider != "test" || defaults.Models != (backend.Models{Main: "gpt-5.6-sol", Fast: "gpt-5.6-luna", Balanced: "gpt-5.6-terra"}) {
-		t.Fatalf("resolved defaults = %+v", defaults)
-	}
-
-	explicit, err := resolveConfig(session.Settings{
-		Models: backend.Models{Main: "main-model", Fast: "fast-model", Balanced: "balanced-model"},
-	}, selected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if explicit.Models != (backend.Models{Main: "main-model", Fast: "fast-model", Balanced: "balanced-model"}) {
-		t.Fatalf("config = %+v", explicit)
-	}
-
-	fastMode, err := resolveConfig(session.Settings{FastMode: true}, selected)
-	if err != nil || !fastMode.FastMode {
-		t.Fatalf("fast mode config = %+v, error = %v", fastMode, err)
-	}
-}
-
-func TestResolveConfigRequiresMainModel(t *testing.T) {
-	selected := backend.Backend{ID: "test"}
-	if _, err := resolveConfig(session.Settings{Models: backend.Models{Fast: "fast-model"}}, selected); err == nil {
-		t.Fatal("missing main model was accepted")
+func TestResolveConfigRequiresModel(t *testing.T) {
+	if _, err := resolveConfig(session.Settings{}, testBackend("test", nil)); err == nil {
+		t.Fatal("missing model was accepted")
 	}
 }
 
@@ -67,7 +37,7 @@ func TestResolveConfigLoadsOnlyGenericSkillLocations(t *testing.T) {
 
 	t.Chdir(root)
 	t.Setenv("HOME", home)
-	config, err := resolveConfig(session.Settings{WorkingDirectory: "project"}, testBackend("test", nil))
+	config, err := resolveConfig(session.Settings{Model: "model", WorkingDirectory: "project"}, testBackend("test", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +56,7 @@ func TestResolveConfigSkipsGlobalSkillsWhenHomeIsUnavailable(t *testing.T) {
 	t.Chdir(cwd)
 	t.Setenv("HOME", "")
 
-	config, err := resolveConfig(session.Settings{}, testBackend("test", nil))
+	config, err := resolveConfig(session.Settings{Model: "model"}, testBackend("test", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +90,14 @@ func TestResolveConfigLoadsProjectAndResolvesWorkingDirectory(t *testing.T) {
 	}
 	t.Chdir(root)
 	config, err := resolveConfig(session.Settings{
-		Models:           backend.Models{Main: "gpt-5.6-sol"},
+		Model:            "gpt-5.6-sol",
 		ThinkingLevel:    agent.ThinkingMax,
 		WorkingDirectory: "project",
 	}, testBackend("test", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Models.Main != "gpt-5.6-sol" || config.ThinkingLevel != agent.ThinkingMax || config.WorkingDirectory != cwd || config.projectInstructions != "Project rules." {
+	if config.Provider != "test" || config.Model != "gpt-5.6-sol" || config.ThinkingLevel != agent.ThinkingMax || config.WorkingDirectory != cwd || config.projectInstructions != "Project rules." {
 		t.Fatalf("config = %+v", config)
 	}
 }

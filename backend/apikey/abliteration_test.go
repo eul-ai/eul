@@ -32,8 +32,7 @@ func TestAbliterationLoadsModelsAndCreatesProvider(t *testing.T) {
 		}
 	}))
 
-	t.Setenv("ABLITERATION_API_KEY", "secret")
-	opened, err := abliteration.open(context.Background(), server)
+	opened, err := abliteration.open(context.Background(), "secret", server)
 	if err != nil {
 		t.Fatal(err)
 	}

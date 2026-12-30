@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/session"
 )
 
@@ -25,7 +24,7 @@ func TestStoredAgentSessionRestoresProviderAndTerminalState(t *testing.T) {
 		return agent.Response{Text: "second answer", State: []byte("next-state")}, nil
 	})))
 
-	first := startTestSession(t, launcher, session.Settings{Models: backend.Models{Main: "model"}, ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
+	first := startTestSession(t, launcher, session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
 	if err := first.run("first prompt"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +71,7 @@ func TestStoredAgentSessionPersistsCompletionWhileParentIsIdle(t *testing.T) {
 		return agent.Response{Text: "result for " + request.Inputs[0].PlainText()}, nil
 	}}
 	launcher := testLauncher(t, cwd, caller.runtime())
-	idle := startTestSession(t, launcher, session.Settings{Models: backend.Models{Main: "model"}, ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
+	idle := startTestSession(t, launcher, session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
 	defer idle.Close()
 	savePrompt(t, idle, "prompt")
 	if _, err := caller.call(idle, "launch_subagents", `{"tasks":[{"description":"inspect","prompt":"inspect"}]}`); err != nil {
@@ -105,7 +104,7 @@ func TestStoredAgentSessionPersistsInterruptedSubagentsAsIdleOnRestore(t *testin
 	}}
 	launcher := testLauncher(t, cwd, caller.runtime())
 
-	first := startTestSession(t, launcher, session.Settings{Models: backend.Models{Main: "model"}, ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
+	first := startTestSession(t, launcher, session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
 	if _, err := caller.call(first, "launch_subagents", `{"tasks":[{"description":"running","prompt":"running"}]}`); err != nil {
 		t.Fatal(err)
 	}
@@ -166,12 +165,11 @@ func TestStoredAgentSessionPersistsInterruptedSubagentsAsIdleOnRestore(t *testin
 func TestStoredSessionSelectsPersistedBackend(t *testing.T) {
 	cwd := t.TempDir()
 	alternateRuntime := testBackendRuntime(emptyProvider())
-	alternateRuntime.Catalog = testCatalog("selected-model", "selected-fast-model", "selected-balanced-model")
+	alternateRuntime.Catalog = testCatalog("selected-model")
 	launcher := testLauncher(t, cwd, testBackendRuntime(emptyProvider()))
 	launcher.backends = append(launcher.backends, testBackend("alternate", alternateRuntime))
-	models := backend.Models{Main: "selected-model", Fast: "selected-fast-model", Balanced: "selected-balanced-model"}
 
-	selected, err := launcher.launch(context.Background(), Options{Provider: "alternate", Models: models, ThinkingLevel: agent.ThinkingHigh})
+	selected, err := launcher.launch(context.Background(), Options{Provider: "alternate", Model: "selected-model", ThinkingLevel: agent.ThinkingHigh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +187,7 @@ func TestStoredSessionSelectsPersistedBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restored.Close()
-	if restored.Settings().Provider != "alternate" || restored.Settings().Models != models {
+	if restored.Settings().Provider != "alternate" || restored.Settings().Model != "selected-model" {
 		t.Fatalf("restored = %+v", restored.Settings())
 	}
 }

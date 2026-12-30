@@ -13,6 +13,10 @@ type terminalFrame struct {
 }
 
 func newTerminalFrame(model *tuiModel) terminalFrame {
+	if model.width < 1 || model.height < 1 {
+		return terminalFrame{}
+	}
+
 	input, layout := modelInputLayout(model)
 	added := model.conversation.layout(model.width, layout.conversationHeight)
 	model.selection.shiftConversation(added)

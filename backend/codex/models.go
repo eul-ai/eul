@@ -14,10 +14,6 @@ import (
 )
 
 const (
-	modelFast     = "gpt-5.6-luna"
-	modelBalanced = "gpt-5.6-terra"
-	modelMain     = "gpt-5.6-sol"
-
 	// clientVersion is higher than any version of Codex, because the server leaves
 	// out the models that need a newer one.
 	clientVersion = "999.0.0"
@@ -27,7 +23,7 @@ const (
 
 // thinkingOptional lists the models that can also do without thinking, which the
 // server does not mention.
-var thinkingOptional = []string{modelFast, modelBalanced, modelMain}
+var thinkingOptional = []string{"gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"}
 
 type modelsResponse struct {
 	Models []modelResponse `json:"models"`

@@ -14,6 +14,7 @@ import (
 	"github.com/eul-ai/eul/backend/apikey"
 	"github.com/eul-ai/eul/backend/codex"
 	"github.com/eul-ai/eul/backend/opencodego"
+	"github.com/eul-ai/eul/keychain"
 	"github.com/eul-ai/eul/terminal"
 )
 
@@ -30,6 +31,7 @@ type appRuntime struct {
 	stderr     io.Writer
 	interrupts <-chan os.Signal
 	backends   backend.Registry
+	keychain   app.Keychain
 	openURL    func(string) error
 }
 
@@ -43,6 +45,7 @@ func main() {
 		stderr:     os.Stderr,
 		interrupts: interrupts,
 		backends:   backend.Registry{codex.New(), opencodego.New(), apikey.OpenRouter(), apikey.Abliteration()},
+		keychain:   keychain.Keychain{},
 		openURL:    openBrowser,
 	})
 
@@ -89,6 +92,8 @@ func runSession(arguments []string, runtime appRuntime) int {
 		Home:       home,
 		Interrupts: runtime.interrupts,
 		Backends:   runtime.backends,
+		Keychain:   runtime.keychain,
+		OpenURL:    runtime.openURL,
 	})
 	return finishRun(runErr, runtime.stderr)
 }

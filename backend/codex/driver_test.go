@@ -2,15 +2,18 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"testing"
+
+	"github.com/eul-ai/eul/backend"
 )
 
 func TestOpenChecksAuthenticationAndLoadsModels(t *testing.T) {
 	httpClient := handlerClient(serveModels)
-	if _, err := open(context.Background(), t.TempDir(), httpClient); err == nil {
-		t.Fatal("open() without credentials succeeded")
+	if _, err := open(context.Background(), t.TempDir(), httpClient); !errors.Is(err, backend.ErrLoginRequired) {
+		t.Fatalf("open() without credentials error = %v, want ErrLoginRequired", err)
 	}
 
 	home := t.TempDir()
@@ -30,9 +33,10 @@ func TestOpenChecksAuthenticationAndLoadsModels(t *testing.T) {
 func TestOpenReportsUnavailableModels(t *testing.T) {
 	home := t.TempDir()
 	writeCredential(t, filepath.Join(home, "auth.json"), "access")
-	if _, err := open(context.Background(), home, handlerClient(func(writer http.ResponseWriter, _ *http.Request) {
+	_, err := open(context.Background(), home, handlerClient(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusServiceUnavailable)
-	})); err == nil {
-		t.Fatal("open() without models succeeded")
+	}))
+	if err == nil || errors.Is(err, backend.ErrLoginRequired) {
+		t.Fatalf("open() error = %v", err)
 	}
 }

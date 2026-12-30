@@ -37,6 +37,9 @@ func (c *tuiController) handleKey(ctx context.Context, key keys.Event) (bool, er
 
 func (c *tuiController) dispatchKey(ctx context.Context, key keys.Event) (bool, error) {
 	model := c.model
+	if c.setup != nil && key.Code != keys.EOF && !key.Fatal {
+		return c.handleSetupKey(ctx, key), nil
+	}
 	if model.permission.active() {
 		return c.handlePermissionKey(key)
 	}
@@ -114,6 +117,18 @@ func (c *tuiController) handlePickerKey(ctx context.Context, key keys.Event) (se
 		setInputError(c.model, err)
 	}
 	return sessionID, handled
+}
+
+func (c *tuiController) handleSetupKey(ctx context.Context, key keys.Event) bool {
+	switch c.setup.handleKey(ctx, key) {
+	case setupCanceled:
+		c.setup = nil
+	case setupSaved:
+		c.setup = nil
+		c.outcome = RunOutcome{Action: RunConfigured}
+		return true
+	}
+	return false
 }
 
 func (c *tuiController) handleInputFailure(key keys.Event) error {

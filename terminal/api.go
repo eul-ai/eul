@@ -58,6 +58,8 @@ const (
 	RunExit RunAction = iota
 	RunNewSession
 	RunResumeSession
+	// RunConfigured starts a session with what was chosen in the setup.
+	RunConfigured
 )
 
 type RunOutcome struct {
@@ -67,6 +69,7 @@ type RunOutcome struct {
 
 type Options struct {
 	Session    Session
+	Setup      func() (Setup, error)
 	Interrupts <-chan os.Signal
 }
 

@@ -41,13 +41,3 @@ func TestRuntimeModelReportsAvailableModels(t *testing.T) {
 		t.Fatalf("Model() error = %q", err)
 	}
 }
-
-func TestModelsWithDefaults(t *testing.T) {
-	defaults := Models{Main: "default-main", Fast: "default-fast", Balanced: "default-balanced"}
-	if got := (Models{Fast: "fast"}).WithDefaults(defaults); got != (Models{Main: "default-main", Fast: "fast", Balanced: "default-balanced"}) {
-		t.Fatalf("models with provider defaults = %+v", got)
-	}
-	if got := (Models{Main: "main"}).WithDefaults(Models{}); got != (Models{Main: "main", Fast: "main", Balanced: "main"}) {
-		t.Fatalf("models without provider defaults = %+v", got)
-	}
-}

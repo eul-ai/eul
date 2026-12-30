@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
 )
@@ -44,7 +43,7 @@ func awaitPermission(t *testing.T, conversation *session.Session) *session.Permi
 func TestAgentSessionAsksForNetworkApproval(t *testing.T) {
 	caller := &toolCaller{}
 	cwd := t.TempDir()
-	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
+	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Model: "model", WorkingDirectory: cwd})
 	defer opened.Close()
 
 	done := callToolAsync(caller, opened, "bash", `{"command":"printf approved","wait":null,"network":true}`)
@@ -65,7 +64,7 @@ func TestAgentSessionAsksForNetworkApproval(t *testing.T) {
 func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
 	caller := &toolCaller{subagent: networkBashSubagentProvider("subagent approved", nil)}
 	cwd := t.TempDir()
-	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
+	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Model: "model", WorkingDirectory: cwd})
 	defer opened.Close()
 
 	result, err := caller.call(opened, "launch_subagents", `{"tasks":[{"description":"inspect network","prompt":"inspect network"}]}`)
@@ -92,7 +91,7 @@ func TestAgentSessionSharesNetworkSessionApprovalWithSubagents(t *testing.T) {
 	subagentCompleted := make(chan struct{})
 	caller := &toolCaller{subagent: networkBashSubagentProvider("subagent approved", subagentCompleted)}
 	cwd := t.TempDir()
-	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
+	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Model: "model", WorkingDirectory: cwd})
 	defer opened.Close()
 
 	parentDone := callToolAsync(caller, opened, "bash", `{"command":"printf parent","wait":null,"network":true}`)
@@ -127,7 +126,7 @@ func TestUnsandboxedSessionRunsNetworkCommandsWithoutAsking(t *testing.T) {
 	cwd := t.TempDir()
 	launcher := testLauncher(t, cwd, caller.runtime())
 	launcher.noSandbox = true
-	opened := startTestSession(t, launcher, session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
+	opened := startTestSession(t, launcher, session.Settings{Model: "model", WorkingDirectory: cwd})
 	defer opened.Close()
 
 	result, err := caller.call(opened, "bash", `{"command":"printf open","wait":null,"network":true}`)

@@ -14,14 +14,11 @@ import (
 
 const launchToolName = "launch_subagents"
 
-var subagentProfiles = []subagent.Profile{subagent.ProfileFast, subagent.ProfileBalanced, subagent.ProfileMain}
-
-func launchDefinition(thinkingLevels map[subagent.Profile][]agent.ThinkingLevel) agent.ToolDefinition {
+func launchDefinition(thinkingLevels []agent.ThinkingLevel) agent.ToolDefinition {
 	taskSchema := strictObject(
 		field("description", "string", "Short progress label."),
 		field("prompt", "string", "Complete task with all needed context."),
-		nullable("model_profile", "string", "fast for lookups, balanced for typical research, main for hard analysis; null uses main."),
-		nullable("thinking_level", "string", subagentThinkingLevelDescription(thinkingLevels)),
+		nullable("thinking_level", "string", formatThinkingLevelChoices(thinkingLevels)+"; null inherits the parent."),
 	)
 
 	return agent.ToolDefinition{
@@ -31,14 +28,6 @@ func launchDefinition(thinkingLevels map[subagent.Profile][]agent.ThinkingLevel)
 			array("tasks", fmt.Sprintf("1-%d independent tasks.", background.MaxSubagents), taskSchema),
 		),
 	}
-}
-
-func subagentThinkingLevelDescription(thinkingLevels map[subagent.Profile][]agent.ThinkingLevel) string {
-	choices := make([]string, len(subagentProfiles))
-	for index, profile := range subagentProfiles {
-		choices[index] = fmt.Sprintf("%s: %s", profile, formatThinkingLevelChoices(thinkingLevels[profile]))
-	}
-	return "Supported by model profile: " + strings.Join(choices, "; ") + "; null inherits the parent."
 }
 
 func formatThinkingLevelChoices(levels []agent.ThinkingLevel) string {
@@ -64,18 +53,17 @@ type launchArguments struct {
 type launchTaskArguments struct {
 	Description   string              `json:"description"`
 	Prompt        string              `json:"prompt"`
-	ModelProfile  subagent.Profile    `json:"model_profile"`
 	ThinkingLevel agent.ThinkingLevel `json:"thinking_level"`
 }
 
 type subagentLauncher struct {
 	manager        *background.Manager
 	run            subagent.Runner
-	thinkingLevels map[subagent.Profile][]agent.ThinkingLevel
+	thinkingLevels []agent.ThinkingLevel
 	settings       *agent.Settings
 }
 
-func NewLaunchSubagents(manager *background.Manager, run subagent.Runner, thinkingLevels map[subagent.Profile][]agent.ThinkingLevel, settings *agent.Settings) agent.Tool {
+func NewLaunchSubagents(manager *background.Manager, run subagent.Runner, thinkingLevels []agent.ThinkingLevel, settings *agent.Settings) agent.Tool {
 	launcher := subagentLauncher{manager: manager, run: run, thinkingLevels: thinkingLevels, settings: settings}
 	return spec[launchArguments]{
 		definition: launchDefinition(thinkingLevels),
@@ -118,7 +106,7 @@ func (launcher subagentLauncher) job(task subagent.Task) background.Job {
 	return background.Job{
 		Kind:        background.KindSubagent,
 		Description: task.Description,
-		Details:     fmt.Sprintf("%s, %s thinking", task.ModelProfile, task.ThinkingLevel),
+		Details:     fmt.Sprintf("%s thinking", task.ThinkingLevel),
 		Run: func(ctx context.Context, progress func(agent.Usage)) (string, error) {
 			report, err := launcher.run(ctx, task, progress)
 			if cause := context.Cause(ctx); cause != nil {
@@ -148,19 +136,12 @@ func (launcher subagentLauncher) resolve(task subagent.Task) (subagent.Task, err
 	if strings.TrimSpace(task.Prompt) == "" {
 		return subagent.Task{}, errors.New("task prompts must be nonempty")
 	}
-	if task.ModelProfile == "" {
-		task.ModelProfile = subagent.ProfileMain
-	}
-	supported, ok := launcher.thinkingLevels[task.ModelProfile]
-	if !ok {
-		return subagent.Task{}, errors.New("model profile must be one of fast, balanced, or main")
-	}
 	if task.ThinkingLevel == "" {
 		defaultLevel, _ := launcher.settings.Snapshot()
-		task.ThinkingLevel = agent.ClampThinkingLevel(defaultLevel, supported)
+		task.ThinkingLevel = agent.ClampThinkingLevel(defaultLevel, launcher.thinkingLevels)
 	}
-	if !slices.Contains(supported, task.ThinkingLevel) {
-		return subagent.Task{}, fmt.Errorf("thinking level %q is not supported by the %s model", task.ThinkingLevel, task.ModelProfile)
+	if !slices.Contains(launcher.thinkingLevels, task.ThinkingLevel) {
+		return subagent.Task{}, fmt.Errorf("thinking level %q is not supported by the model", task.ThinkingLevel)
 	}
 	return task, nil
 }

@@ -1,15 +1,12 @@
 package session
 
 import (
-	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 )
 
 func TestStorePartitionsListsAndResolvesSessions(t *testing.T) {
@@ -19,12 +16,11 @@ func TestStorePartitionsListsAndResolvesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := NewStore(home)
-	models := backend.Models{Main: "model", Fast: "fast-model", Balanced: "balanced-model"}
 
-	first := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Models: models, ThinkingLevel: agent.ThinkingHigh, FastMode: true}, "first prompt\nmore")
+	first := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Model: "model", ThinkingLevel: agent.ThinkingHigh, FastMode: true}, "first prompt\nmore")
 	firstID := first.record.ID
-	if first.record.Provider != "test" || first.record.Models.Fast != "fast-model" || first.record.Models.Balanced != "balanced-model" || !first.record.FastMode {
-		t.Fatalf("provider and models = %+v", first.record)
+	if first.record.Provider != "test" || first.record.Model != "model" || !first.record.FastMode {
+		t.Fatalf("provider and model = %+v", first.record)
 	}
 	if err := first.save(first.record.state, true, agent.ThinkingHigh, false); err != nil {
 		t.Fatal(err)
@@ -36,7 +32,7 @@ func TestStorePartitionsListsAndResolvesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Models: models, ThinkingLevel: agent.ThinkingMedium}, "second prompt")
+	second := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Model: "model", ThinkingLevel: agent.ThinkingMedium}, "second prompt")
 	secondID := second.record.ID
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
@@ -115,25 +111,6 @@ func TestStorePartitionsListsAndResolvesSessions(t *testing.T) {
 	}
 }
 
-func TestMetadataStoresModelsAsJSONObject(t *testing.T) {
-	models := backend.Models{Main: "main-model", Fast: "fast-model", Balanced: "balanced-model"}
-	encoded, err := json.Marshal(metadata{Settings: Settings{Models: models}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var fields struct {
-		Models map[string]string `json:"models"`
-	}
-	if err := json.Unmarshal(encoded, &fields); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"main": "main-model", "fast": "fast-model", "balanced": "balanced-model"}
-	if !maps.Equal(fields.Models, want) {
-		t.Fatalf("models = %v, want %v", fields.Models, want)
-	}
-}
-
 func TestStoreIgnoresLegacySessionFiles(t *testing.T) {
 	store := NewStore(t.TempDir())
 	cwd := t.TempDir()
@@ -185,7 +162,7 @@ func TestStoreIgnoresAbandonedEmptyDirectory(t *testing.T) {
 func TestStoreDoesNotPersistOrListEmptySessions(t *testing.T) {
 	store := NewStore(t.TempDir())
 	cwd := t.TempDir()
-	handle, err := store.Create(Settings{Provider: "test", WorkingDirectory: cwd, Models: backend.Models{Main: "model"}, ThinkingLevel: agent.ThinkingMedium})
+	handle, err := store.Create(Settings{Provider: "test", WorkingDirectory: cwd, Model: "model", ThinkingLevel: agent.ThinkingMedium})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +199,7 @@ func TestStoreDoesNotPersistOrListEmptySessions(t *testing.T) {
 func TestStoreListsMetadataWithoutDecodingCheckpoints(t *testing.T) {
 	store := NewStore(t.TempDir())
 	cwd := t.TempDir()
-	handle := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Models: backend.Models{Main: "model"}}, "prompt")
+	handle := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Model: "model"}, "prompt")
 	path := filepath.Join(handle.path, stateFileName)
 	id := handle.record.ID
 	if err := handle.Close(); err != nil {
@@ -248,7 +225,7 @@ func TestStoreSkipsCorruptSessions(t *testing.T) {
 	home := t.TempDir()
 	cwd := t.TempDir()
 	store := NewStore(home)
-	handle := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Models: backend.Models{Main: "model"}}, "prompt")
+	handle := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Model: "model"}, "prompt")
 	path := filepath.Join(handle.path, metadataFileName)
 	id := handle.record.ID
 	if err := handle.Close(); err != nil {
@@ -265,7 +242,7 @@ func TestStoreSkipsCorruptSessions(t *testing.T) {
 		t.Fatalf("most recent corrupt-only error = %v", err)
 	}
 
-	valid := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Models: backend.Models{Main: "model"}}, "valid prompt")
+	valid := createStoredSession(t, store, Settings{Provider: "test", WorkingDirectory: cwd, Model: "model"}, "valid prompt")
 	validID := valid.record.ID
 	if err := valid.Close(); err != nil {
 		t.Fatal(err)

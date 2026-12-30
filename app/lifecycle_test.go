@@ -32,7 +32,7 @@ func TestRunSessionsStartsNewSessionAfterClosingOldSession(t *testing.T) {
 	opened := 0
 	launcher := newLifecycleLauncher(t, cwd, testBackendRuntime(emptyProvider()), &opened)
 	initialSession := startTestSession(t, launcher, session.Settings{
-		Models:           backend.Models{Main: "main-model", Fast: "fast-model", Balanced: "balanced-model"},
+		Model:            "main-model",
 		ThinkingLevel:    agent.ThinkingHigh,
 		WorkingDirectory: cwd,
 	})
@@ -40,8 +40,8 @@ func TestRunSessionsStartsNewSessionAfterClosingOldSession(t *testing.T) {
 
 	runner := &scriptedSessionRunner{steps: []func(context.Context, terminal.Options) (terminal.RunOutcome, error){
 		func(_ context.Context, options terminal.Options) (terminal.RunOutcome, error) {
-			if options.Session.Info().ID != initialID || options.Session.Settings().Models.Main != "main-model" || options.Session.Settings().ThinkingLevel != agent.ThinkingHigh {
-				t.Fatalf("initial options = session %q, model %q, thinking %q", options.Session.Info().ID, options.Session.Settings().Models.Main, options.Session.Settings().ThinkingLevel)
+			if options.Session.Info().ID != initialID || options.Session.Settings().Model != "main-model" || options.Session.Settings().ThinkingLevel != agent.ThinkingHigh {
+				t.Fatalf("initial options = session %q, model %q, thinking %q", options.Session.Info().ID, options.Session.Settings().Model, options.Session.Settings().ThinkingLevel)
 			}
 			if err := options.Session.Remember("initial session prompt"); err != nil {
 				t.Fatal(err)
@@ -62,8 +62,8 @@ func TestRunSessionsStartsNewSessionAfterClosingOldSession(t *testing.T) {
 			if !slices.Equal(options.Session.Info().History, []string{"initial session prompt"}) {
 				t.Fatalf("message history = %q", options.Session.Info().History)
 			}
-			if options.Session.Settings().Models.Main != "main-model" || options.Session.Settings().ThinkingLevel != agent.ThinkingLow || !options.Session.Settings().FastMode {
-				t.Fatalf("new options = model %q, thinking %q, fast %v", options.Session.Settings().Models.Main, options.Session.Settings().ThinkingLevel, options.Session.Settings().FastMode)
+			if options.Session.Settings().Model != "main-model" || options.Session.Settings().ThinkingLevel != agent.ThinkingLow || !options.Session.Settings().FastMode {
+				t.Fatalf("new options = model %q, thinking %q, fast %v", options.Session.Settings().Model, options.Session.Settings().ThinkingLevel, options.Session.Settings().FastMode)
 			}
 			savePrompt(t, options.Session, "new session prompt")
 			return terminal.RunOutcome{Action: terminal.RunExit}, nil
@@ -83,7 +83,7 @@ func TestRunSessionsStartsNewSessionAfterClosingOldSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open new session record: %v", err)
 	}
-	if record := newRecord.Record(); record.Models.Main != "main-model" || record.Models.Fast != "fast-model" || record.Models.Balanced != "balanced-model" || record.ThinkingLevel != agent.ThinkingLow || !record.FastMode {
+	if record := newRecord.Record(); record.Model != "main-model" || record.ThinkingLevel != agent.ThinkingLow || !record.FastMode {
 		t.Fatalf("new session record = %+v", record)
 	}
 	if err := newRecord.Close(); err != nil {
@@ -96,13 +96,13 @@ func TestRunSessionsResumesStoredSessionAfterClosingOldSession(t *testing.T) {
 	initialCWD := t.TempDir()
 	targetCWD := t.TempDir()
 	backendRuntime := testBackendRuntime(emptyProvider())
-	backendRuntime.Catalog = testCatalog("initial-main", "initial-fast", "initial-balanced", "resume-main", "resume-fast", "resume-balanced")
+	backendRuntime.Catalog = testCatalog("initial-model", "resume-model")
 	opened := 0
 	launcher := newLifecycleLauncher(t, initialCWD, backendRuntime, &opened)
 	targetID := createTargetSession(t, launcher, targetCWD, "resume target prompt")
 
 	initialSession := startTestSession(t, launcher, session.Settings{
-		Models:           backend.Models{Main: "initial-main", Fast: "initial-fast", Balanced: "initial-balanced"},
+		Model:            "initial-model",
 		ThinkingLevel:    agent.ThinkingHigh,
 		WorkingDirectory: initialCWD,
 	})
@@ -110,8 +110,8 @@ func TestRunSessionsResumesStoredSessionAfterClosingOldSession(t *testing.T) {
 
 	runner := &scriptedSessionRunner{steps: []func(context.Context, terminal.Options) (terminal.RunOutcome, error){
 		func(_ context.Context, options terminal.Options) (terminal.RunOutcome, error) {
-			if options.Session.Info().ID != initialID || options.Session.Settings().Models.Main != "initial-main" || options.Session.Settings().ThinkingLevel != agent.ThinkingHigh {
-				t.Fatalf("initial options = session %q, model %q, thinking %q", options.Session.Info().ID, options.Session.Settings().Models.Main, options.Session.Settings().ThinkingLevel)
+			if options.Session.Info().ID != initialID || options.Session.Settings().Model != "initial-model" || options.Session.Settings().ThinkingLevel != agent.ThinkingHigh {
+				t.Fatalf("initial options = session %q, model %q, thinking %q", options.Session.Info().ID, options.Session.Settings().Model, options.Session.Settings().ThinkingLevel)
 			}
 			return terminal.RunOutcome{Action: terminal.RunResumeSession, SessionID: targetID}, nil
 		},
@@ -122,8 +122,8 @@ func TestRunSessionsResumesStoredSessionAfterClosingOldSession(t *testing.T) {
 			if options.Session.Info().ID != targetID {
 				t.Fatalf("resumed session ID = %q, want %q", options.Session.Info().ID, targetID)
 			}
-			if options.Session.Settings().Models.Main != "resume-main" || options.Session.Settings().ThinkingLevel != agent.ThinkingMedium || !options.Session.Settings().FastMode || options.Session.Settings().WorkingDirectory != targetCWD {
-				t.Fatalf("resumed options = model %q, thinking %q, fast %v, cwd %q", options.Session.Settings().Models.Main, options.Session.Settings().ThinkingLevel, options.Session.Settings().FastMode, options.Session.Settings().WorkingDirectory)
+			if options.Session.Settings().Model != "resume-model" || options.Session.Settings().ThinkingLevel != agent.ThinkingMedium || !options.Session.Settings().FastMode || options.Session.Settings().WorkingDirectory != targetCWD {
+				t.Fatalf("resumed options = model %q, thinking %q, fast %v, cwd %q", options.Session.Settings().Model, options.Session.Settings().ThinkingLevel, options.Session.Settings().FastMode, options.Session.Settings().WorkingDirectory)
 			}
 			if !transcriptHas(options.Session, session.EntryUser, "resume target prompt") {
 				t.Fatal("resumed transcript omits the target prompt")
@@ -146,7 +146,7 @@ func TestRunSessionsResumesStoredSessionAfterClosingOldSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen resumed record: %v", err)
 	}
-	if record := reopened.Record(); record.ID != targetID || record.Models.Main != "resume-main" || record.Models.Fast != "resume-fast" || record.Models.Balanced != "resume-balanced" || record.ThinkingLevel != agent.ThinkingMedium || !record.FastMode {
+	if record := reopened.Record(); record.ID != targetID || record.Model != "resume-model" || record.ThinkingLevel != agent.ThinkingMedium || !record.FastMode {
 		t.Fatalf("resumed record = %+v", record)
 	}
 	if err := reopened.Close(); err != nil {
@@ -158,7 +158,7 @@ func TestRunSessionsExitClosesSession(t *testing.T) {
 	ctx := context.Background()
 	cwd := t.TempDir()
 	launcher := testLauncher(t, cwd, testBackendRuntime(emptyProvider()))
-	initialSession := startTestSession(t, launcher, session.Settings{WorkingDirectory: cwd, ThinkingLevel: agent.ThinkingHigh})
+	initialSession := startTestSession(t, launcher, session.Settings{Model: "model", WorkingDirectory: cwd, ThinkingLevel: agent.ThinkingHigh})
 	runner := &scriptedSessionRunner{steps: []func(context.Context, terminal.Options) (terminal.RunOutcome, error){
 		func(context.Context, terminal.Options) (terminal.RunOutcome, error) {
 			return terminal.RunOutcome{Action: terminal.RunExit}, nil
@@ -176,7 +176,7 @@ func TestRunSessionsExitClosesSession(t *testing.T) {
 func TestLaunchResumeKeepsPrompt(t *testing.T) {
 	cwd := t.TempDir()
 	backendRuntime := testBackendRuntime(emptyProvider())
-	backendRuntime.Catalog = testCatalog("resume-main", "resume-fast", "resume-balanced")
+	backendRuntime.Catalog = testCatalog("resume-model")
 	launcher := testLauncher(t, cwd, backendRuntime)
 	targetID := createTargetSession(t, launcher, cwd, "resume target prompt")
 
@@ -190,11 +190,50 @@ func TestLaunchResumeKeepsPrompt(t *testing.T) {
 	}
 }
 
+func TestRunSessionsStartsConfiguredSession(t *testing.T) {
+	cwd := t.TempDir()
+	launcher := testLauncher(t, cwd, testBackendRuntime(emptyProvider()))
+	initialSession := startTestSession(t, launcher, session.Settings{
+		Model:         "main-model",
+		ThinkingLevel: agent.ThinkingHigh,
+	})
+	configured := testBackend("configured", nil)
+	launcher.backends = append(launcher.backends, configured)
+
+	runner := &scriptedSessionRunner{steps: []func(context.Context, terminal.Options) (terminal.RunOutcome, error){
+		func(_ context.Context, options terminal.Options) (terminal.RunOutcome, error) {
+			setup, err := options.Setup()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := setup.Save(configured, "model", testBackendRuntime(emptyProvider())); err != nil {
+				t.Fatal(err)
+			}
+			return terminal.RunOutcome{Action: terminal.RunConfigured}, nil
+		},
+		func(_ context.Context, options terminal.Options) (terminal.RunOutcome, error) {
+			want := session.Settings{
+				Provider:         "configured",
+				Model:            "model",
+				ThinkingLevel:    agent.ThinkingHigh,
+				WorkingDirectory: cwd,
+			}
+			if got := options.Session.Settings(); got != want {
+				t.Fatalf("settings = %+v, want %+v", got, want)
+			}
+			return terminal.RunOutcome{Action: terminal.RunExit}, nil
+		},
+	}}
+	if err := runSessions(context.Background(), runner.Run, initialSession.Session, launcher); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRunSessionsFinishesSessionAfterRunFailure(t *testing.T) {
 	runFailure := errors.New("run failed")
 	cwd := t.TempDir()
 	launcher := testLauncher(t, cwd, testBackendRuntime(emptyProvider()))
-	failing := startTestSession(t, launcher, session.Settings{WorkingDirectory: cwd, ThinkingLevel: agent.ThinkingHigh})
+	failing := startTestSession(t, launcher, session.Settings{Model: "model", WorkingDirectory: cwd, ThinkingLevel: agent.ThinkingHigh})
 
 	err := runSessions(context.Background(), func(context.Context, terminal.Options) (terminal.RunOutcome, error) {
 		return terminal.RunOutcome{}, runFailure
@@ -207,7 +246,7 @@ func TestRunSessionsFinishesSessionAfterRunFailure(t *testing.T) {
 func newLifecycleLauncher(t *testing.T, cwd string, runtime *backend.Runtime, opened *int) *launcher {
 	t.Helper()
 	selected := testBackend("test", runtime)
-	selected.Open = func(context.Context, string) (*backend.Runtime, error) {
+	selected.Open = func(context.Context, string, string) (*backend.Runtime, error) {
 		*opened++
 		return runtime, nil
 	}
@@ -221,7 +260,7 @@ func createTargetSession(t *testing.T, launcher *launcher, cwd string, prompt st
 	target := startTestSession(t, launcher, session.Settings{
 		Provider:         "test",
 		WorkingDirectory: cwd,
-		Models:           backend.Models{Main: "resume-main", Fast: "resume-fast", Balanced: "resume-balanced"},
+		Model:            "resume-model",
 		ThinkingLevel:    agent.ThinkingMedium,
 		FastMode:         true,
 	})

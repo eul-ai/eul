@@ -70,13 +70,6 @@ func testHTTPResponse(status int, body string) *http.Response {
 	}
 }
 
-func TestOpenRequiresAPIKey(t *testing.T) {
-	t.Setenv("OPENCODE_API_KEY", " ")
-	if _, err := (driver{baseURL: "https://example.test/zen/go/v1"}).open(context.Background(), t.TempDir()); err == nil {
-		t.Fatal("open() accepted an empty API key")
-	}
-}
-
 func TestOpenChecksCredentialsLoadsModelsAndUsage(t *testing.T) {
 	var usageRequests, liveRequests, catalogRequests int
 	client := &http.Client{Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
@@ -105,13 +98,11 @@ func TestOpenChecksCredentialsLoadsModelsAndUsage(t *testing.T) {
 		}
 	})}
 
-	t.Setenv("OPENCODE_API_KEY", "secret")
 	home := t.TempDir()
-	opened, err := (driver{baseURL: "https://example.test/zen/go/v1", catalogURL: "https://catalog.test/api.json", httpClient: client}).open(context.Background(), home)
+	opened, err := (driver{baseURL: "https://example.test/zen/go/v1", catalogURL: "https://catalog.test/api.json", httpClient: client}).open(context.Background(), home, "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("OPENCODE_API_KEY", "changed")
 	if _, ok := readCatalogCache(filepath.Join(home, "cache", "opencode-go-models.json")); !ok {
 		t.Fatal("model catalog was not cached in the application directory")
 	}
@@ -155,8 +146,7 @@ func TestCredentialErrorIncludesStatus(t *testing.T) {
 	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return testHTTPResponse(http.StatusUnauthorized, `{"error":{"message":"bad secret"}}`), nil
 	})}
-	t.Setenv("OPENCODE_API_KEY", "secret")
-	_, err := (driver{baseURL: "https://example.test/zen/go/v1", httpClient: client}).open(context.Background(), t.TempDir())
+	_, err := (driver{baseURL: "https://example.test/zen/go/v1", httpClient: client}).open(context.Background(), t.TempDir(), "secret")
 	if err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("open() error = %v", err)
 	}

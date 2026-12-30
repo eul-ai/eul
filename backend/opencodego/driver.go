@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/eul-ai/eul/backend"
@@ -30,18 +28,14 @@ type driver struct {
 
 func New() backend.Backend {
 	return backend.Backend{
-		ID:   ID,
-		Name: Name,
-		Open: driver{baseURL: defaultBaseURL, catalogURL: defaultCatalogURL}.open,
+		ID:          ID,
+		Name:        Name,
+		KeyVariable: "OPENCODE_API_KEY",
+		Open:        driver{baseURL: defaultBaseURL, catalogURL: defaultCatalogURL}.open,
 	}
 }
 
-func (driver driver) open(ctx context.Context, home string) (*backend.Runtime, error) {
-	apiKey := strings.TrimSpace(os.Getenv("OPENCODE_API_KEY"))
-	if apiKey == "" {
-		return nil, errors.New("opencode go: OPENCODE_API_KEY is required")
-	}
-
+func (driver driver) open(ctx context.Context, home, apiKey string) (*backend.Runtime, error) {
 	credentialClient := httpclient.CloneNoRedirects(driver.httpClient, credentialHTTPTimeout)
 	account := account{apiKey: apiKey, baseURL: driver.baseURL, client: credentialClient}
 	if _, err := account.loadUsage(ctx); err != nil {

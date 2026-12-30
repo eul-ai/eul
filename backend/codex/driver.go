@@ -16,12 +16,7 @@ func New() backend.Backend {
 	return backend.Backend{
 		ID:   ID,
 		Name: "OpenAI Codex",
-		Models: backend.Models{
-			Main:     modelMain,
-			Fast:     modelFast,
-			Balanced: modelBalanced,
-		},
-		Open: func(ctx context.Context, home string) (*backend.Runtime, error) {
+		Open: func(ctx context.Context, home, _ string) (*backend.Runtime, error) {
 			return open(ctx, home, nil)
 		},
 		Auth: func(home string) backend.Authenticator { return newManager(home) },
@@ -36,7 +31,7 @@ func open(ctx context.Context, home string, httpClient *http.Client) (*backend.R
 	manager := newManager(home)
 	credential, err := manager.Resolve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("authentication required: %w", err)
+		return nil, fmt.Errorf("%w: %w", backend.ErrLoginRequired, err)
 	}
 	models, err := loadModels(ctx, credential, httpClient)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
+	"github.com/eul-ai/eul/keychain"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal"
 )
@@ -45,16 +46,15 @@ func testCatalog(models ...string) map[string]backend.ModelMetadata {
 func testBackendRuntime(provider agent.Provider) *backend.Runtime {
 	return &backend.Runtime{
 		Provider: provider,
-		Catalog:  testCatalog("model", "fast-model", "balanced-model", "main-model", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.6-terra"),
+		Catalog:  testCatalog("model", "main-model", "other-model"),
 	}
 }
 
 func testBackend(id string, runtime *backend.Runtime) backend.Backend {
 	return backend.Backend{
-		ID:     id,
-		Name:   "Test Provider",
-		Models: backend.Models{Main: "gpt-5.6-sol", Fast: "gpt-5.6-luna", Balanced: "gpt-5.6-terra"},
-		Open: func(context.Context, string) (*backend.Runtime, error) {
+		ID:   id,
+		Name: "Test Provider",
+		Open: func(context.Context, string, string) (*backend.Runtime, error) {
 			return runtime, nil
 		},
 	}
@@ -65,7 +65,27 @@ func testLauncher(t *testing.T, cwd string, runtime *backend.Runtime) *launcher 
 	t.Helper()
 	t.Chdir(cwd)
 	t.Setenv("HOME", t.TempDir())
-	return newLauncher(t.TempDir(), backend.Registry{testBackend("test", runtime)}, false, nil)
+	return newLauncher(Dependencies{
+		Home:     t.TempDir(),
+		Backends: backend.Registry{testBackend("test", runtime)},
+		Keychain: make(testKeychain),
+		OpenURL:  func(string) error { return nil },
+	}, false)
+}
+
+type testKeychain map[string]string
+
+func (saved testKeychain) Get(_ context.Context, account string) (string, error) {
+	secret, ok := saved[account]
+	if !ok {
+		return "", keychain.ErrNotFound
+	}
+	return secret, nil
+}
+
+func (saved testKeychain) Set(_ context.Context, account, secret string) error {
+	saved[account] = secret
+	return nil
 }
 
 // testSession stands in for the terminal: it runs prompts on an opened

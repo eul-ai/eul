@@ -13,32 +13,11 @@ import (
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
-	"github.com/eul-ai/eul/subagent"
 )
-
-func TestModelSetSelectsSubagentProfiles(t *testing.T) {
-	models := backend.Models{
-		Main:     "main-model",
-		Balanced: "balanced-model",
-		Fast:     "fast-model",
-	}
-	for _, test := range []struct {
-		profile subagent.Profile
-		want    string
-	}{
-		{profile: subagent.ProfileFast, want: "fast-model"},
-		{profile: subagent.ProfileBalanced, want: "balanced-model"},
-		{profile: subagent.ProfileMain, want: "main-model"},
-	} {
-		if got := modelForProfile(models, test.profile); got != test.want {
-			t.Fatalf("profile %q selected %q, want %q", test.profile, got, test.want)
-		}
-	}
-}
 
 func TestNewAgentSessionRejectsUnsupportedModel(t *testing.T) {
 	_, err := testLauncher(t, t.TempDir(), testBackendRuntime(emptyProvider())).start(context.Background(), session.Settings{
-		Models:           backend.Models{Main: "unknown", Fast: "model", Balanced: "model"},
+		Model:            "unknown",
 		WorkingDirectory: t.TempDir(),
 	}, "")
 	var unsupported *backend.ModelNotSupportedError
@@ -108,7 +87,7 @@ func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 	if err := os.WriteFile(brokenSkill, []byte("invalid"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wired := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{Models: backend.Models{Main: "model", Fast: "model", Balanced: "model"}, ThinkingLevel: agent.ThinkingMedium, WorkingDirectory: cwd})
+	wired := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{Model: "model", ThinkingLevel: agent.ThinkingMedium, WorkingDirectory: cwd})
 	defer wired.Close()
 	usage, err := wired.Usage(context.Background())
 	if err != nil {
@@ -140,7 +119,7 @@ func TestWaitFindsActiveSubagentsInLaterTurn(t *testing.T) {
 		return agent.Response{Text: "subagent result"}, nil
 	}}
 	cwd := t.TempDir()
-	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
+	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Model: "model", WorkingDirectory: cwd})
 	defer func() {
 		close(releaseSubagent)
 		if err := opened.Close(); err != nil {
@@ -167,7 +146,7 @@ func TestWaitFindsActiveSubagentsInLaterTurn(t *testing.T) {
 func TestNewAgentSessionRejectsUnsupportedFastMode(t *testing.T) {
 	backendRuntime := &backend.Runtime{Provider: emptyProvider(), Catalog: map[string]backend.ModelMetadata{"model": {}}}
 	opened, err := testLauncher(t, t.TempDir(), backendRuntime).start(context.Background(), session.Settings{
-		Models:           backend.Models{Main: "model", Fast: "model", Balanced: "model"},
+		Model:            "model",
 		FastMode:         true,
 		WorkingDirectory: t.TempDir(),
 	}, "")
@@ -176,33 +155,21 @@ func TestNewAgentSessionRejectsUnsupportedFastMode(t *testing.T) {
 	}
 }
 
-func TestNewAgentSessionUsesMetadataForEachModelProfile(t *testing.T) {
+func TestSubagentsTakeThinkingLevelsOfModel(t *testing.T) {
 	caller := &toolCaller{subagent: func(context.Context, agent.Request, agent.TextSink) (agent.Response, error) {
 		return agent.Response{Text: "done"}, nil
 	}}
 	backendRuntime := caller.runtime()
-	backendRuntime.Catalog = map[string]backend.ModelMetadata{
-		"main":     {ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingHigh: ""}},
-		"fast":     {ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingOff: ""}},
-		"balanced": {ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingHigh: ""}},
-	}
+	backendRuntime.Catalog = map[string]backend.ModelMetadata{"model": {ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingHigh: ""}}}
 	cwd := t.TempDir()
-	opened := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{
-		Models:           backend.Models{Main: "main", Fast: "fast", Balanced: "balanced"},
-		ThinkingLevel:    agent.ThinkingHigh,
-		WorkingDirectory: cwd,
-	})
+	opened := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
+	defer opened.Close()
 
-	result, err := caller.call(opened, "launch_subagents", `{"tasks":[{"description":"inspect","prompt":"inspect","model_profile":"fast","thinking_level":"high"}]}`)
-	if err != nil || !result.IsError {
-		t.Fatalf("fast result = %+v, error = %v", result, err)
-	}
-	result, err = caller.call(opened, "launch_subagents", `{"tasks":[{"description":"inspect","prompt":"inspect","model_profile":"balanced","thinking_level":"high"}]}`)
-	if err != nil || result.IsError {
-		t.Fatalf("balanced result = %+v, error = %v", result, err)
-	}
-	if err := opened.Close(); err != nil {
-		t.Fatal(err)
+	for level, wantError := range map[agent.ThinkingLevel]bool{agent.ThinkingLow: true, agent.ThinkingHigh: false} {
+		result, err := caller.call(opened, "launch_subagents", `{"tasks":[{"description":"inspect","prompt":"inspect","thinking_level":"`+string(level)+`"}]}`)
+		if err != nil || result.IsError != wantError {
+			t.Fatalf("%s result = %+v, error = %v", level, result, err)
+		}
 	}
 }
 
@@ -213,10 +180,10 @@ func TestNewAgentSessionSubagentDefaultsFollowMainSettings(t *testing.T) {
 		return agent.Response{Text: "done"}, nil
 	}}
 	backendRuntime := caller.runtime()
-	backendRuntime.Catalog = testCatalog("main", "fast", "balanced")
+	backendRuntime.Catalog = testCatalog("main")
 	cwd := t.TempDir()
 	opened := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{
-		Models:           backend.Models{Main: "main", Fast: "fast", Balanced: "balanced"},
+		Model:            "main",
 		ThinkingLevel:    agent.ThinkingHigh,
 		WorkingDirectory: cwd,
 	})
@@ -252,7 +219,7 @@ func TestNewAgentSessionSubagentDefaultsFollowMainSettings(t *testing.T) {
 func TestNewAgentSessionWiresUpdateGoalToEngine(t *testing.T) {
 	caller := &toolCaller{}
 	cwd := t.TempDir()
-	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Models: backend.Models{Main: "model"}, WorkingDirectory: cwd})
+	opened := startTestSession(t, testLauncher(t, cwd, caller.runtime()), session.Settings{Model: "model", WorkingDirectory: cwd})
 	defer opened.Close()
 
 	result, err := caller.call(opened, "update_goal", `{"status":"complete"}`)

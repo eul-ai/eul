@@ -12,7 +12,7 @@ import (
 
 func TestStatusShowsProviderUsageWindows(t *testing.T) {
 	now := time.Now()
-	terminal := newTestTerminal(t, 180, 12, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "opaque-model-value"}}})
+	terminal := newTestTerminal(t, 180, 12, &fakeSession{settings: session.Settings{Model: "opaque-model-value"}})
 	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{Windows: []backend.UsageWindow{
 		{Duration: 7 * 24 * time.Hour, UsedPercent: 20, ResetsAt: now.Add(3*24*time.Hour + 5*time.Hour)},
 		{Duration: 5 * time.Hour, UsedPercent: 42, ResetsAt: now.Add(3*time.Hour + 5*time.Minute)},
@@ -39,7 +39,7 @@ func TestStatusShowsProviderUsageWindows(t *testing.T) {
 
 func TestStatusUsesCompactContextAndSingleUsage(t *testing.T) {
 	now := time.Now()
-	terminal := newTestTerminal(t, 120, 12, &fakeSession{settings: session.Settings{Models: backend.Models{Main: "gpt-5.6-sol"}, ThinkingLevel: agent.ThinkingXHigh}, info: session.Info{Model: backend.ModelMetadata{ContextWindow: 272_000}}})
+	terminal := newTestTerminal(t, 120, 12, &fakeSession{settings: session.Settings{Model: "gpt-5.6-sol", ThinkingLevel: agent.ThinkingXHigh}, info: session.Info{Model: backend.ModelMetadata{ContextWindow: 272_000}}})
 	terminal.useAccount(providerUsageMessage{usage: backend.AccountUsage{Windows: []backend.UsageWindow{{
 		Duration: 7 * 24 * time.Hour, UsedPercent: 59, ResetsAt: now.Add(9*time.Hour + 41*time.Minute),
 	}}}})

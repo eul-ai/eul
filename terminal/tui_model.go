@@ -84,7 +84,7 @@ func newTUIModel(width, height int, session Session, files fileSearcher) *tuiMod
 		commands:       commands,
 		commandPicker:  commandPicker{completions: commandCompletions(commands, info.Skills)},
 		filePicker:     filePicker{searcher: files},
-		model:          clip.SingleLine(settings.Models.Main, 120),
+		model:          clip.SingleLine(settings.Model, 120),
 		thinkingLevels: thinkingLevels,
 		contextWindow:  info.Model.ContextWindow,
 		contextTokens:  info.ContextTokens,

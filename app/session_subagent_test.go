@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/eul-ai/eul/agent"
-	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/subagent"
@@ -34,6 +33,7 @@ func TestAgentSessionWiresModelAndTools(t *testing.T) {
 	}))
 
 	opened := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{
+		Model:            "model",
 		ThinkingLevel:    agent.ThinkingXHigh,
 		FastMode:         true,
 		WorkingDirectory: cwd,
@@ -46,7 +46,7 @@ func TestAgentSessionWiresModelAndTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if gotRequest.Model != "gpt-5.6-sol" || gotRequest.ThinkingLevel != agent.ThinkingXHigh || !gotRequest.FastMode || len(gotRequest.Inputs) != 1 || gotRequest.Inputs[0].PlainText() != "test prompt" {
+	if gotRequest.Model != "model" || gotRequest.ThinkingLevel != agent.ThinkingXHigh || !gotRequest.FastMode || len(gotRequest.Inputs) != 1 || gotRequest.Inputs[0].PlainText() != "test prompt" {
 		t.Fatalf("request = %+v", gotRequest)
 	}
 	if !answered {
@@ -101,7 +101,7 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 			return agent.Response{ToolCalls: []agent.ToolCall{{
 				ID:        "launch",
 				Name:      "launch_subagents",
-				Arguments: []byte(`{"tasks":[{"description":"review alpha","prompt":"review alpha","model_profile":"fast","thinking_level":"minimal"},{"description":"review beta","prompt":"review beta","model_profile":"balanced","thinking_level":"medium"}]}`),
+				Arguments: []byte(`{"tasks":[{"description":"review alpha","prompt":"review alpha","thinking_level":"minimal"},{"description":"review beta","prompt":"review beta","thinking_level":"medium"}]}`),
 			}}}, nil
 		case 2:
 			if len(request.Inputs) != 1 || request.Inputs[0].Kind != agent.InputToolResult || request.Inputs[0].Tool != "launch_subagents" {
@@ -156,14 +156,14 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 		return agent.Response{Text: "finding for " + request.Inputs[0].PlainText()}, nil
 	})
 	backendRuntime := testBackendRuntime(providerFunction(func(ctx context.Context, request agent.Request, sink agent.TextSink) (agent.Response, error) {
-		if request.Model == "model" {
-			return mainProvider(ctx, request, sink)
+		if strings.Contains(request.Instructions, subagentInstructions) {
+			return subagentProvider(ctx, request, sink)
 		}
-		return subagentProvider(ctx, request, sink)
+		return mainProvider(ctx, request, sink)
 	}))
 
 	opened := startTestSession(t, testLauncher(t, cwd, backendRuntime), session.Settings{
-		Models:           backend.Models{Main: "model", Fast: "fast-model", Balanced: "balanced-model"},
+		Model:            "model",
 		ThinkingLevel:    agent.ThinkingHigh,
 		FastMode:         true,
 		WorkingDirectory: cwd,
@@ -189,17 +189,17 @@ func TestAgentSessionLaunchesAndWaitsForConcurrentSubagents(t *testing.T) {
 		task := request.Inputs[0].PlainText()
 		switch task {
 		case "review alpha":
-			if request.Model != "fast-model" || request.ThinkingLevel != agent.ThinkingMinimal {
+			if request.ThinkingLevel != agent.ThinkingMinimal {
 				t.Fatalf("alpha subagent request = %+v", request)
 			}
 		case "review beta":
-			if request.Model != "balanced-model" || request.ThinkingLevel != agent.ThinkingMedium {
+			if request.ThinkingLevel != agent.ThinkingMedium {
 				t.Fatalf("beta subagent request = %+v", request)
 			}
 		default:
 			t.Fatalf("unexpected subagent request = %+v", request)
 		}
-		if !request.FastMode || !strings.Contains(request.Instructions, projectInstructions) || strings.Count(request.Instructions, filepath.ToSlash(cwd)) < 2 {
+		if request.Model != "model" || !request.FastMode || !strings.Contains(request.Instructions, projectInstructions) || strings.Count(request.Instructions, filepath.ToSlash(cwd)) < 2 {
 			t.Fatalf("subagent request = %+v", request)
 		}
 		names := make([]string, len(request.Tools))
@@ -233,9 +233,8 @@ func TestSubagentWaitIsInterruptedBySteeringWithoutCancelingSubagent(t *testing.
 		}
 	}
 
-	thinkingLevels := map[subagent.Profile][]agent.ThinkingLevel{subagent.ProfileMain: agent.ThinkingLevels()}
 	tools := []agent.Tool{
-		tool.NewLaunchSubagents(manager, run, thinkingLevels, agent.NewSettings(agent.ThinkingMedium, false)),
+		tool.NewLaunchSubagents(manager, run, agent.ThinkingLevels(), agent.NewSettings(agent.ThinkingMedium, false)),
 		tool.NewWait(manager),
 	}
 	calls := 0

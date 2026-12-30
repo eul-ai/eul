@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ const (
 	leaveScreen          = ansiEndSynchronizedOutput + disableMouse + "\x1b[<u\x1b[?2004l\x1b[?25h\x1b[?1049l"
 	providerUsageTimeout = 10 * time.Second
 	renderDelay          = time.Second / 60
+	spinnerInterval      = 80 * time.Millisecond
 )
 
 type providerUsageMessage struct {
@@ -117,12 +119,13 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 	defer renderTimer.Stop()
 	var renderClock <-chan time.Time
 
-	spinnerTicker := time.NewTicker(80 * time.Millisecond)
+	spinnerTicker := time.NewTicker(spinnerInterval)
 	defer spinnerTicker.Stop()
 	usageTicker := time.NewTicker(time.Minute)
 	defer usageTicker.Stop()
 
 	controller := newTUIController(newTUIModel(width, height, options.Session, fileSearch), runner.output)
+	controller.loadSetup = options.Setup
 	defer controller.usageLoads.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -163,6 +166,9 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 			exit, err = controller.handleKey(ctx, key)
 		case update := <-updates:
 			exit, err = controller.handleUpdate(ctx, update)
+		case update := <-controller.setupUpdates():
+			update()
+			controller.dirty = true
 		case message := <-controller.usageResults:
 			controller.handleProviderUsage(message)
 		case image := <-controller.clipboardImages:
@@ -190,6 +196,61 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 		if controller.dirty && renderClock == nil {
 			renderTimer.Reset(renderDelay)
 			renderClock = renderTimer.C
+		}
+	}
+}
+
+// Setup shows the setup screen on its own, with the reason that it is needed if
+// there is one. It returns ErrInterrupted when nothing was saved.
+func (runner *Runner) Setup(ctx context.Context, setup Setup, reason error, interrupts <-chan os.Signal) error {
+	width, height, err := terminalSize(runner.outputFD)
+	if err != nil {
+		return fmt.Errorf("terminal: get size: %w", err)
+	}
+	return runner.runSetup(ctx, newSetupScreen(setup, reason), interrupts, width, height)
+}
+
+func (runner *Runner) runSetup(ctx context.Context, screen *setupScreen, interrupts <-chan os.Signal, width, height int) error {
+	defer screen.stop()
+	resizes, stopResizes := watchResize()
+	defer stopResizes()
+	spinnerTicker := time.NewTicker(spinnerInterval)
+	defer spinnerTicker.Stop()
+
+	renderer := &tuiRenderer{}
+	for {
+		output, frame := renderer.renderPending(screen.frame(width, height), false)
+		if output != "" {
+			if err := writeOutput(runner.output, "%s", output); err != nil {
+				return err
+			}
+		}
+		renderer.commit(frame)
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-interrupts:
+			return ErrInterrupted
+		case <-resizes:
+			var err error
+			if width, height, err = terminalSize(runner.outputFD); err != nil {
+				return fmt.Errorf("terminal: get size: %w", err)
+			}
+		case key := <-runner.keys:
+			if key.Fatal {
+				return fmt.Errorf("terminal: read input: %w", key.Err)
+			}
+			switch screen.handleKey(ctx, key) {
+			case setupCanceled:
+				return ErrInterrupted
+			case setupSaved:
+				return nil
+			}
+		case update := <-screen.updates:
+			update()
+		case <-spinnerTicker.C:
+			screen.spinner++
 		}
 	}
 }

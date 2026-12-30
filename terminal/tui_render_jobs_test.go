@@ -26,7 +26,7 @@ func TestRunningSubagentsShowAboveInput(t *testing.T) {
 	terminal := newTestTerminal(t, 140, 10, nil)
 	terminal.runJobs(background.Status{Active: []background.JobStatus{
 		{
-			ID: "subagent-1", Description: "inspect layout", Details: "balanced, low thinking",
+			ID: "subagent-1", Description: "inspect layout", Details: "low thinking",
 			State: background.StateRunning, Started: started, Usage: agent.Usage{InputTokens: 1_200, OutputTokens: 34},
 		},
 		{ID: "subagent-2", Description: "review progress", State: background.StateCanceling, Started: started},
@@ -36,7 +36,7 @@ func TestRunningSubagentsShowAboveInput(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("rows = %q", rows)
 	}
-	for _, want := range []string{"subagent-1", "inspect layout", "balanced, low thinking", "1m5s", "1.2k", "34"} {
+	for _, want := range []string{"subagent-1", "inspect layout", "low thinking", "1m5s", "1.2k", "34"} {
 		if !strings.Contains(rows[0], want) {
 			t.Fatalf("running row %q omits %q", rows[0], want)
 		}
@@ -57,7 +57,7 @@ func TestRunningSubagentsShowAboveInput(t *testing.T) {
 func TestNarrowJobRowKeepsElapsedTime(t *testing.T) {
 	terminal := newTestTerminal(t, 50, 12, nil)
 	terminal.runJobs(background.Status{Active: []background.JobStatus{{
-		ID: "subagent-1", Description: strings.Repeat("inspect ", 10), Details: "balanced, low thinking",
+		ID: "subagent-1", Description: strings.Repeat("inspect ", 10), Details: "low thinking",
 		State: background.StateRunning, Started: time.Now().Add(-65 * time.Second),
 	}}})
 	if rows := terminal.jobRows(); !strings.HasPrefix(rows[0], "subagent-1 inspect") || !strings.HasSuffix(rows[0], "…  1m5s") {

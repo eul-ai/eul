@@ -32,7 +32,7 @@ func TestSteeredCommandContinuesAcrossTurns(t *testing.T) {
 		return agent.Response{Text: "answer"}, nil
 	})))
 	launcher.noSandbox = true
-	opened := startTestSession(t, launcher, session.Settings{WorkingDirectory: cwd})
+	opened := startTestSession(t, launcher, session.Settings{Model: "model", WorkingDirectory: cwd})
 	defer opened.Close()
 
 	if _, err := opened.Send(agent.TextContent("build")); err != nil {

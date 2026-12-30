@@ -6,18 +6,9 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
-type Profile string
-
-const (
-	ProfileFast     Profile = "fast"
-	ProfileBalanced Profile = "balanced"
-	ProfileMain     Profile = "main"
-)
-
 type Task struct {
 	Description   string
 	Prompt        string
-	ModelProfile  Profile
 	ThinkingLevel agent.ThinkingLevel
 }
 

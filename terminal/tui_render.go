@@ -20,12 +20,12 @@ type tuiRenderer struct {
 	frame terminalFrame
 }
 
-func (r *tuiRenderer) renderPending(model *tuiModel, forceRedraw bool) (string, terminalFrame) {
-	if model.width < 1 || model.height < 1 {
-		return "", terminalFrame{}
+func (r *tuiRenderer) renderPending(next terminalFrame, forceRedraw bool) (string, terminalFrame) {
+	if next.width < 1 || next.height < 1 {
+		return "", next
 	}
 
-	previous, next := r.frame, newTerminalFrame(model)
+	previous := r.frame
 	resized := previous.width != 0 && (previous.width != next.width || previous.height != next.height)
 	full := previous.width == 0 || resized || forceRedraw || len(previous.rows) != len(next.rows)
 	scroll, scrolling := conversationScrollUpdate(previous, next, full)

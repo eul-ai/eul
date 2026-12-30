@@ -120,12 +120,10 @@ func TestOpenRouterChecksCredentialsLoadsModelsAndCreatesProvider(t *testing.T) 
 		}
 	}))
 
-	t.Setenv("OPENROUTER_API_KEY", "secret")
-	opened, err := openRouter.open(context.Background(), server)
+	opened, err := openRouter.open(context.Background(), "secret", server)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("OPENROUTER_API_KEY", "changed")
 	if requests != 2 {
 		t.Fatalf("requests = %d", requests)
 	}

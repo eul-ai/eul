@@ -26,6 +26,7 @@ var slashCommands = []slashCommand{
 	{name: "/resume", usage: "/resume", description: "resume a saved session", run: (*tuiController).openResume},
 	{name: "/new", usage: "/new", description: "start a new session", run: (*tuiController).startNewSession},
 	{name: "/compact", usage: "/compact", description: "compact the conversation context", run: (*tuiController).compact},
+	{name: "/config", usage: "/config", description: "choose the provider, API key and model for a new session", run: (*tuiController).openSetup},
 	{name: "/fast", usage: "/fast", description: "toggle fast inference mode", duringRun: true, run: (*tuiController).toggleFastMode},
 	{name: "/exit", usage: "/exit", description: "exit eul", run: (*tuiController).exit},
 	{name: "/goal", usage: "/goal [objective|clear]", description: "show, set or clear the active goal", duringRun: true, run: (*tuiController).goal},
@@ -124,6 +125,16 @@ func (c *tuiController) openResume(string) (bool, error) {
 func (c *tuiController) startNewSession(string) (bool, error) {
 	c.outcome = RunOutcome{Action: RunNewSession}
 	return true, nil
+}
+
+func (c *tuiController) openSetup(string) (bool, error) {
+	setup, err := c.loadSetup()
+	if err != nil {
+		setInputError(c.model, err)
+		return false, nil
+	}
+	c.setup = newSetupScreen(setup, nil)
+	return false, nil
 }
 
 func (c *tuiController) compact(string) (bool, error) {
