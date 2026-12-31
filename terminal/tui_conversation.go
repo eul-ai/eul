@@ -152,6 +152,9 @@ func (v *conversationView) prependBlocks(minimumRows int, complete bool) int {
 		}
 	}
 
+	if len(blocks) == 0 {
+		return 0
+	}
 	if len(v.blocks) == 0 {
 		added = 0
 	}
