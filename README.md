@@ -7,13 +7,14 @@ Eul is deliberately minimal, with *some* batteries included. It is implemented
 using only the Go standard library, with zero external dependencies.
 
 Eul is intended for trusted local use on macOS and Linux. Conversations are
-persisted locally, and tools run directly on your machine with your permissions.
+persisted locally, and tools run on your machine in a sandbox.
 
 ## Features
 
 - Full-screen terminal interface with streaming responses and tool activity
 - File reading, writing, and targeted editing with visible diffs
 - Shell command execution with streamed output
+- Sandbox for commands and file changes
 - File search and references from the prompt
 - Image attachments in prompts
 - Steering while the agent is working
@@ -61,8 +62,11 @@ To use another provider or model for one session, pass them as flags:
 
 ## Safety and limitations
 
-- Apart from Bash network isolation, tools are not sandboxed. Shell commands and
-  file operations can make arbitrary changes accessible to your user account.
+- Tools can change files in your project and the temp folders. Eul asks before
+  they change other files, use the network, or run without the sandbox.
+- Tools can read every file your account can, including credentials.
+- On Linux, the sandbox needs kernel 6.12 or later. Use `--no-sandbox` to turn it
+  and all prompts off.
 - Saved sessions can contain prompts, source code, and tool output. They are
   protected with local filesystem permissions but are not encrypted at rest.
 - Canceling a turn does not undo tool side effects that already occurred.
