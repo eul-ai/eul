@@ -22,10 +22,15 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// answerAll returns a policy for cwd that answers every request with err.
+// answerAll returns a policy for cwd that answers every request with err. Temp
+// folders are behind a symlink on macOS.
 func answerAll(cwd string, err error) sandbox.Policy {
+	folder, resolveErr := filepath.EvalSymlinks(cwd)
+	if resolveErr != nil {
+		panic(resolveErr)
+	}
 	return sandbox.Policy{
-		Writable:   []string{cwd},
+		Writable:   []string{folder},
 		Cache:      filepath.Join(cwd, "cache"),
 		Authorizer: func(context.Context, sandbox.AccessRequest) error { return err },
 	}
