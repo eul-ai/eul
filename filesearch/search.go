@@ -3,18 +3,12 @@ package filesearch
 import (
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 )
 
-const (
-	maxResults       = 100
-	maxCatalogs      = 16
-	maxCachedEntries = 500_000
-)
+const maxResults = 100
 
 type Request struct {
 	ID      uint64
@@ -63,12 +57,11 @@ type searcherUpdate struct {
 }
 
 type fileDiscoveryUpdate struct {
-	key        fileSearchKey
-	generation uint64
-	batch      []fileCandidate
-	done       bool
-	limited    bool
-	err        error
+	walk    *catalogWalk
+	batch   []fileCandidate
+	done    bool
+	limited bool
+	err     error
 }
 
 type fileMatchUpdate struct {
@@ -79,24 +72,29 @@ type fileMatchUpdate struct {
 	err        error
 }
 
+// fileSearchCatalog has the entries of a search scope. Until a first walk has
+// finished they are those found so far, and after that those of the last walk that
+// finished. It is discovering until a walk ends without being canceled.
 type fileSearchCatalog struct {
-	entries     map[string]fileCandidate
-	visible     map[string]fileCandidate
-	refresh     map[string]fileCandidate
-	state       State
-	err         error
-	initialized bool
-	limited     bool
-	generation  uint64
-	lastUsed    uint64
-	cancel      context.CancelFunc
+	key      fileSearchKey
+	entries  []fileCandidate
+	finished bool
+	state    State
+	err      error
+}
+
+// catalogWalk is the discovery in progress for the catalog being searched.
+type catalogWalk struct {
+	catalog *fileSearchCatalog
+	found   []fileCandidate
+	cancel  context.CancelFunc
 }
 
 type activeFileSearch struct {
 	ctx     context.Context
 	request Request
 	spec    fileSearchSpec
-	key     fileSearchKey
+	catalog *fileSearchCatalog
 }
 
 func New(cwd string) *Searcher {
@@ -167,25 +165,29 @@ func (s *Searcher) Close() {
 	})
 }
 
+// searchLoop keeps the catalog of the project, and that of another scope only while
+// it is being searched.
 type searchLoop struct {
-	searcher            *Searcher
-	catalogs            map[fileSearchKey]*fileSearchCatalog
-	active              *activeFileSearch
-	matchCancel         context.CancelFunc
-	matchGeneration     uint64
-	discoveryGeneration uint64
-	catalogClock        uint64
-	catalogEntries      int
-	pendingOutput       chan<- Result
-	pendingResult       Result
-	pendingDone         <-chan struct{}
+	searcher        *Searcher
+	project         *fileSearchCatalog
+	other           *fileSearchCatalog
+	walk            *catalogWalk
+	active          *activeFileSearch
+	matchCancel     context.CancelFunc
+	matchGeneration uint64
+	pendingOutput   chan<- Result
+	pendingResult   Result
+	pendingDone     <-chan struct{}
 }
 
 func (s *Searcher) run() {
 	defer close(s.done)
 	defer close(s.results)
 
-	loop := &searchLoop{searcher: s, catalogs: make(map[fileSearchKey]*fileSearchCatalog)}
+	loop := &searchLoop{
+		searcher: s,
+		project:  &fileSearchCatalog{key: fileSearchKey{directory: s.canonicalCWD, recursive: true}},
+	}
 	for {
 		select {
 		case update := <-s.commands:
@@ -214,9 +216,6 @@ func (s *Searcher) run() {
 
 		case <-s.stop:
 			loop.cancelActive()
-			for _, catalog := range loop.catalogs {
-				loop.cancelCatalog(catalog)
-			}
 			return
 		}
 	}
@@ -238,29 +237,30 @@ func (l *searchLoop) handleCommand(update searcherUpdate) {
 		return
 	}
 
-	key := spec.key()
-	if l.active != nil && l.active.key != key {
-		l.cancelCatalog(l.catalogs[l.active.key])
-	}
 	l.cancelMatch()
-	l.active = &activeFileSearch{ctx: update.ctx, request: *command.request, spec: spec, key: key}
-
-	catalog := l.catalogs[key]
-	if catalog == nil {
-		catalog = &fileSearchCatalog{
-			entries: make(map[string]fileCandidate),
-			visible: make(map[string]fileCandidate),
-			state:   StateDiscovering,
-		}
-		l.catalogs[key] = catalog
-	}
-	l.catalogClock++
-	catalog.lastUsed = l.catalogClock
-	l.evict()
-	if command.request.Refresh || !catalog.initialized && catalog.cancel == nil {
-		l.startDiscovery(update.ctx, key, spec, catalog)
+	catalog := l.open(spec.key())
+	l.active = &activeFileSearch{ctx: update.ctx, request: *command.request, spec: spec, catalog: catalog}
+	if command.request.Refresh || catalog.state == StateDiscovering && l.walk == nil {
+		l.startWalk(update.ctx, spec, catalog)
 	}
 	l.startMatch()
+}
+
+// open returns the catalog of a scope and leaves the scope searched before it.
+func (l *searchLoop) open(key fileSearchKey) *fileSearchCatalog {
+	catalog := l.other
+	switch {
+	case key == l.project.key:
+		catalog, l.other = l.project, nil
+	case catalog == nil || catalog.key != key:
+		catalog = &fileSearchCatalog{key: key}
+		l.other = catalog
+	}
+
+	if l.walk != nil && l.walk.catalog != catalog {
+		l.cancelWalk()
+	}
+	return catalog
 }
 
 func (l *searchLoop) resolve(query string) (fileSearchSpec, error) {
@@ -272,72 +272,68 @@ func (l *searchLoop) resolve(query string) (fileSearchSpec, error) {
 	return resolveFileSearchSpec(l.searcher.cwd, l.searcher.canonicalCWD, l.searcher.home, query)
 }
 
-func (l *searchLoop) startDiscovery(ctx context.Context, key fileSearchKey, spec fileSearchSpec, catalog *fileSearchCatalog) {
-	l.cancelCatalog(catalog)
-	l.discoveryGeneration++
-	catalog.generation = l.discoveryGeneration
-	generation := catalog.generation
-	catalog.refresh = make(map[string]fileCandidate)
-	catalog.visible = maps.Clone(catalog.entries)
+func (l *searchLoop) startWalk(ctx context.Context, spec fileSearchSpec, catalog *fileSearchCatalog) {
+	l.cancelWalk()
 	catalog.state = StateDiscovering
 	catalog.err = nil
-	discoveryContext, cancel := context.WithCancel(ctx)
-	catalog.cancel = cancel
+	walkContext, cancel := context.WithCancel(ctx)
+	walk := &catalogWalk{catalog: catalog, cancel: cancel}
+	l.walk = walk
 
 	s := l.searcher
 	s.wait.Go(func() {
 		defer cancel()
 
 		emit := func(batch []fileCandidate) error {
-			update := fileDiscoveryUpdate{key: key, generation: generation, batch: batch}
 			select {
-			case s.discoveries <- update:
+			case s.discoveries <- fileDiscoveryUpdate{walk: walk, batch: batch}:
 				return nil
-			case <-discoveryContext.Done():
-				return discoveryContext.Err()
+			case <-walkContext.Done():
+				return walkContext.Err()
 			case <-s.stop:
 				return context.Canceled
 			}
 		}
-		limited, err := discoverFiles(discoveryContext, spec, emit)
-		update := fileDiscoveryUpdate{key: key, generation: generation, done: true, limited: limited, err: err}
+		limited, err := discoverFiles(walkContext, spec, emit)
 		select {
-		case s.discoveries <- update:
+		case s.discoveries <- fileDiscoveryUpdate{walk: walk, done: true, limited: limited, err: err}:
 		case <-s.stop:
 		}
 	})
 }
 
+// applyDiscovery reports whether the results may have changed. Matching reads the
+// entries while more are found, which is safe because those are only added after
+// the ones it was given.
 func (l *searchLoop) applyDiscovery(update fileDiscoveryUpdate) bool {
-	catalog := l.catalogs[update.key]
-	if catalog == nil || catalog.generation != update.generation {
+	if update.walk != l.walk {
 		return false
 	}
-	for _, candidate := range update.batch {
-		catalog.refresh[candidate.path] = candidate
-		catalog.visible[candidate.path] = candidate
+
+	catalog := l.walk.catalog
+	l.walk.found = append(l.walk.found, update.batch...)
+	if !catalog.finished {
+		catalog.entries = l.walk.found
+	}
+	if !update.done {
+		return !catalog.finished
 	}
 
-	if update.done {
-		catalog.cancel = nil
-		switch {
-		case errors.Is(update.err, context.Canceled):
-			catalog.showEntries()
-		case update.err != nil:
-			catalog.showEntries()
-			catalog.state = StateFailed
-			catalog.err = update.err
-		default:
-			previousEntries := len(catalog.entries)
-			catalog.entries = catalog.refresh
-			catalog.initialized = true
-			catalog.limited = update.limited
-			catalog.showEntries()
-			l.catalogEntries += len(catalog.entries) - previousEntries
-			l.evict()
+	switch {
+	case errors.Is(update.err, context.Canceled):
+	case update.err != nil:
+		catalog.state = StateFailed
+		catalog.err = update.err
+	default:
+		catalog.entries = l.walk.found
+		catalog.finished = true
+		catalog.state = StateComplete
+		if update.limited {
+			catalog.state = StateLimited
 		}
 	}
-	return l.active != nil && l.active.key == update.key
+	l.walk = nil
+	return true
 }
 
 func (l *searchLoop) startMatch() {
@@ -346,8 +342,8 @@ func (l *searchLoop) startMatch() {
 		return
 	}
 
-	catalog := l.catalogs[l.active.key]
-	candidates := slices.Collect(maps.Values(catalog.visible))
+	catalog := l.active.catalog
+	candidates := catalog.entries
 	state := catalog.state
 	catalogErr := catalog.err
 	requestID := l.active.request.ID
@@ -404,57 +400,14 @@ func (l *searchLoop) cancelMatch() {
 
 func (l *searchLoop) cancelActive() {
 	l.cancelMatch()
-	if l.active != nil {
-		l.cancelCatalog(l.catalogs[l.active.key])
-	}
+	l.cancelWalk()
 	l.active = nil
-	l.evict()
+	l.other = nil
 }
 
-func (l *searchLoop) cancelCatalog(catalog *fileSearchCatalog) {
-	if catalog == nil || catalog.cancel == nil {
-		return
-	}
-	catalog.cancel()
-	catalog.cancel = nil
-	l.discoveryGeneration++
-	catalog.generation = l.discoveryGeneration
-	catalog.showEntries()
-}
-
-func (l *searchLoop) evict() {
-	for len(l.catalogs) > maxCatalogs || l.catalogEntries > maxCachedEntries {
-		var oldestKey fileSearchKey
-		var oldest *fileSearchCatalog
-		for key, catalog := range l.catalogs {
-			if l.active != nil && key == l.active.key {
-				continue
-			}
-			if oldest != nil && catalog.lastUsed >= oldest.lastUsed {
-				continue
-			}
-			oldestKey = key
-			oldest = catalog
-		}
-		if oldest == nil {
-			return
-		}
-		l.cancelCatalog(oldest)
-		l.catalogEntries -= len(oldest.entries)
-		delete(l.catalogs, oldestKey)
-	}
-}
-
-func (c *fileSearchCatalog) showEntries() {
-	c.refresh = nil
-	c.visible = c.entries
-	c.err = nil
-	switch {
-	case !c.initialized:
-		c.state = StateDiscovering
-	case c.limited:
-		c.state = StateLimited
-	default:
-		c.state = StateComplete
+func (l *searchLoop) cancelWalk() {
+	if l.walk != nil {
+		l.walk.cancel()
+		l.walk = nil
 	}
 }

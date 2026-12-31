@@ -144,22 +144,17 @@ func TestDiscoverFilesAppliesDepthHiddenAndSymlinkPolicy(t *testing.T) {
 		t.Fatalf("shallow paths = %q, want %q", shallow, want)
 	}
 
-	recursive := collectDiscoveredPaths(t, fileSearchSpec{directory: root, recursive: true})
-	if want := []string{"nested/", "nested/deep.txt", "top.txt"}; !slices.Equal(recursive, want) {
+	recursive := collectDiscoveredPaths(t, fileSearchSpec{directory: root, query: ".github", recursive: true})
+	if want := []string{".github/", "nested/", "nested/deep.txt", "top.txt"}; !slices.Equal(recursive, want) {
 		t.Fatalf("recursive paths = %q, want %q", recursive, want)
 	}
 
-	hidden := collectDiscoveredPaths(t, fileSearchSpec{directory: root, recursive: true, includeHidden: true})
-	if want := []string{".github/", "nested/", "nested/deep.txt", "top.txt"}; !slices.Equal(hidden, want) {
-		t.Fatalf("hidden paths = %q, want %q", hidden, want)
-	}
-
-	namedHidden := collectDiscoveredPaths(t, fileSearchSpec{directory: root, query: ".github/work", recursive: true, includeHidden: true})
+	namedHidden := collectDiscoveredPaths(t, fileSearchSpec{directory: root, query: ".github/work", recursive: true})
 	if want := []string{".github/", ".github/workflow.yml", "nested/", "nested/deep.txt", "top.txt"}; !slices.Equal(namedHidden, want) {
 		t.Fatalf("named hidden paths = %q, want %q", namedHidden, want)
 	}
 
-	gitRoot := collectDiscoveredPaths(t, fileSearchSpec{directory: filepath.Join(root, ".git"), recursive: true, includeHidden: true})
+	gitRoot := collectDiscoveredPaths(t, fileSearchSpec{directory: filepath.Join(root, ".git"), recursive: true})
 	if len(gitRoot) != 0 {
 		t.Fatalf(".git root paths = %q", gitRoot)
 	}
@@ -379,35 +374,97 @@ func TestSearcherRefreshReplacesStaleEntries(t *testing.T) {
 	}
 }
 
-func TestSearcherEvictsOldCatalogs(t *testing.T) {
-	cwd := t.TempDir()
-	for index := range maxCatalogs + 1 {
-		if err := os.Mkdir(filepath.Join(cwd, fmt.Sprintf("directory-%02d", index)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+// newCompleteSearch returns a function that waits until a search has seen its whole
+// scope.
+func newCompleteSearch(t *testing.T, cwd string) func(query string, refresh bool) []string {
+	t.Helper()
 	runner := New(cwd)
-	defer runner.Close()
-	output := runner.Results()
+	t.Cleanup(runner.Close)
 	var id uint64
-	search := func(query string) Result {
+	return func(query string, refresh bool) []string {
+		t.Helper()
 		id++
-		runner.Search(context.Background(), Request{ID: id, Query: query})
-		return waitForFileSearchResult(t, output, id, func(result Result) bool {
+		runner.Search(context.Background(), Request{ID: id, Query: query, Refresh: refresh})
+		result := waitForFileSearchResult(t, runner.Results(), id, func(result Result) bool {
 			return result.State == StateComplete
 		})
+		return fileMatchDisplays(result.Matches)
+	}
+}
+
+func TestSearcherKeepsTheProjectButReadsOtherDirectoriesAgain(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "project")
+	writeSearchFile(t, filepath.Join(cwd, "nested", "first.go"), "first")
+	writeSearchFile(t, filepath.Join(root, "outside", "first.go"), "first")
+	search := newCompleteSearch(t, cwd)
+
+	search("first", true)
+	for _, directory := range []string{"../outside/", "./nested/"} {
+		if got, want := search(directory, false), []string{directory + "first.go"}; !slices.Equal(got, want) {
+			t.Fatalf("matches in %s = %q, want %q", directory, got, want)
+		}
+	}
+	writeSearchFile(t, filepath.Join(cwd, "nested", "second.go"), "second")
+	writeSearchFile(t, filepath.Join(root, "outside", "second.go"), "second")
+
+	if got := search("second", false); len(got) != 0 {
+		t.Fatalf("returning to the project walked it again: %q", got)
+	}
+	for _, directory := range []string{"../outside/", "./nested/"} {
+		if got, want := search(directory+"second", false), []string{directory + "second.go"}; !slices.Equal(got, want) {
+			t.Fatalf("matches in %s = %q, want %q", directory, got, want)
+		}
+	}
+}
+
+func TestSearcherWalksHiddenDirectoriesOnceNamed(t *testing.T) {
+	cwd := t.TempDir()
+	writeSearchFile(t, filepath.Join(cwd, ".github", "ci.yml"), "ci")
+	search := newCompleteSearch(t, cwd)
+
+	search("", true)
+	writeSearchFile(t, filepath.Join(cwd, ".github-late"), "late")
+	for _, query := range []string{".g", ".git", ".github"} {
+		if got, want := search(query, false), []string{".github/"}; !slices.Equal(got, want) {
+			t.Fatalf("matches for %q = %q, want %q", query, got, want)
+		}
+	}
+	if got, want := search(".github/c", false), []string{".github/ci.yml"}; !slices.Equal(got, want) {
+		t.Fatalf("matches in the hidden directory = %q, want %q", got, want)
+	}
+	if got := search("ci", false); len(got) != 0 {
+		t.Fatalf("hidden matches for a visible query = %q", got)
+	}
+}
+
+func TestSearchLoopResumesCanceledRefresh(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "project")
+	writeSearchFile(t, filepath.Join(cwd, "file.go"), "file")
+	searcher := New(cwd)
+	searcher.Close()
+
+	project := &fileSearchCatalog{
+		key:      fileSearchKey{directory: searcher.canonicalCWD, recursive: true},
+		entries:  []fileCandidate{{name: "file.go"}},
+		finished: true,
+		state:    StateComplete,
+	}
+	loop := &searchLoop{searcher: searcher, project: project}
+	defer loop.cancelActive()
+	search := func(query string, refresh bool) {
+		loop.handleCommand(searcherUpdate{ctx: context.Background(), command: searchCommand{request: &Request{Query: query, Refresh: refresh}}})
 	}
 
-	search("./directory-00/")
-	writeSearchFile(t, filepath.Join(cwd, "directory-00", "late.go"), "late")
-	if result := search("./directory-00/late"); len(result.Matches) != 0 {
-		t.Fatalf("cached catalog matches = %+v", result.Matches)
+	search("", true)
+	search("../", false)
+	if loop.walk == nil || loop.walk.catalog == project {
+		t.Fatal("leaving the project kept its walk")
 	}
-	for index := 1; index <= maxCatalogs; index++ {
-		search(fmt.Sprintf("./directory-%02d/", index))
-	}
-	if result := search("./directory-00/late"); len(result.Matches) != 1 || result.Matches[0].Name != "late.go" {
-		t.Fatalf("evicted catalog matches = %+v", result.Matches)
+	search("", false)
+	if loop.walk == nil || loop.walk.catalog != project || len(project.entries) != 1 {
+		t.Fatalf("returning did not resume the refresh: walk=%+v project=%+v", loop.walk, project)
 	}
 }
 

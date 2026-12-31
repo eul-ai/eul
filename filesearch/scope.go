@@ -16,11 +16,12 @@ type fileSearchSpec struct {
 	explicit      bool
 }
 
+// fileSearchKey tells apart the scopes that need a walk of their own. Hidden
+// directories are only walked when the query names them.
 type fileSearchKey struct {
 	directory       string
 	recursive       bool
-	includeHidden   bool
-	hiddenTraversal string
+	hiddenDirectory string
 }
 
 func (s fileSearchSpec) key() fileSearchKey {
@@ -28,9 +29,8 @@ func (s fileSearchSpec) key() fileSearchKey {
 		directory: s.directory,
 		recursive: s.recursive,
 	}
-	if s.recursive && s.includeHidden {
-		key.includeHidden = true
-		key.hiddenTraversal = hiddenTraversalKey(s.query)
+	if s.recursive {
+		key.hiddenDirectory = requestedHiddenDirectory(s.query)
 	}
 	return key
 }
@@ -165,8 +165,12 @@ func queryRequestsHidden(query string) bool {
 	return false
 }
 
-func hiddenTraversalKey(query string) string {
+// requestedHiddenDirectory returns the path up to the last hidden directory in the
+// query. A name only counts as a directory once a slash follows it, so that typing
+// one does not start a walk for every letter.
+func requestedHiddenDirectory(query string) string {
 	components := strings.Split(filepath.ToSlash(query), "/")
+	components = components[:len(components)-1]
 	lastHidden := -1
 	for index, component := range components {
 		if strings.HasPrefix(component, ".") && component != "." && component != ".." {

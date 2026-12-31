@@ -147,8 +147,6 @@ func (walk *discovery) visit(parent queuedDirectory, entry os.DirEntry) error {
 	switch {
 	case !validDiscoveredName(name), name == ".git":
 		return nil
-	case hidden && walk.spec.recursive && !walk.spec.includeHidden:
-		return nil
 	case !entry.IsDir() && !entry.Type().IsRegular():
 		return nil
 	}
@@ -200,7 +198,7 @@ func (walk *discovery) flush() error {
 func hiddenDirectoryRequested(relative, query string) bool {
 	relative = strings.ToLower(filepath.ToSlash(relative))
 	query = strings.ToLower(filepath.ToSlash(query))
-	return query == relative || strings.HasPrefix(query, relative+"/")
+	return strings.HasPrefix(query, relative+"/")
 }
 
 func pathContainsDotGit(path string) bool {
