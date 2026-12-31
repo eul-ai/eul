@@ -23,7 +23,7 @@ func buildToolset(
 ) []agent.Tool {
 	tools := []agent.Tool{tool.NewRead(cwd), tool.NewBash(cwd, policy, jobs)}
 	if access == fullToolAccess {
-		tools = append(tools, tool.NewWrite(cwd), tool.NewEdit(cwd))
+		tools = append(tools, tool.NewWrite(cwd, policy), tool.NewEdit(cwd, policy))
 	}
 	return append(tools, additional...)
 }

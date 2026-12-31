@@ -3,6 +3,7 @@
 package atomicfile
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,15 +11,27 @@ import (
 
 // Write replaces the file at path, whose directory must exist.
 func Write(path string, data []byte, mode os.FileMode) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".eul-*")
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	defer os.Remove(temporary.Name())
+	defer root.Close()
+
+	return WriteIn(root, filepath.Base(path), data, mode)
+}
+
+// WriteIn replaces the named file in root, where its directory must exist.
+func WriteIn(root *os.Root, name string, data []byte, mode os.FileMode) error {
+	temporaryName := filepath.Join(filepath.Dir(name), ".eul-"+rand.Text())
+	temporary, err := root.OpenFile(temporaryName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(temporaryName)
 
 	_, err = temporary.Write(data)
 	if err := errors.Join(err, temporary.Chmod(mode), temporary.Sync(), temporary.Close()); err != nil {
 		return err
 	}
-	return os.Rename(temporary.Name(), path)
+	return root.Rename(temporaryName, name)
 }

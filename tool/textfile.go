@@ -20,17 +20,12 @@ const maxTextFileBytes = 16 * 1024 * 1024
 var fileMutation sync.Mutex
 
 type textSnapshot struct {
-	path string
 	data []byte
 	mode os.FileMode
 }
 
-func loadText(path string) (textSnapshot, error) {
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return textSnapshot{}, err
-	}
-	file, err := os.Open(target)
+func loadText(folder *os.Root, name string) (textSnapshot, error) {
+	file, err := folder.Open(name)
 	if err != nil {
 		return textSnapshot{}, err
 	}
@@ -41,7 +36,7 @@ func loadText(path string) (textSnapshot, error) {
 		return textSnapshot{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return textSnapshot{}, fmt.Errorf("%s is not a regular file", filepath.ToSlash(path))
+		return textSnapshot{}, fmt.Errorf("%s is not a regular file", filepath.ToSlash(name))
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxTextFileBytes+1))
 	if err != nil {
@@ -50,14 +45,14 @@ func loadText(path string) (textSnapshot, error) {
 	if err := validateText(data); err != nil {
 		return textSnapshot{}, err
 	}
-	return textSnapshot{path: target, data: data, mode: info.Mode()}, nil
+	return textSnapshot{data: data, mode: info.Mode()}, nil
 }
 
-func replaceText(snapshot textSnapshot, data []byte) error {
+func replaceText(folder *os.Root, name string, data []byte, mode os.FileMode) error {
 	if err := validateText(data); err != nil {
 		return err
 	}
-	return atomicfile.Write(snapshot.path, data, snapshot.mode)
+	return atomicfile.WriteIn(folder, name, data, mode)
 }
 
 func validateText(data []byte) error {

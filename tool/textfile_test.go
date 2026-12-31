@@ -15,13 +15,19 @@ func TestTextFileRejectsOversizedAndNonRegularFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := loadText(path); err == nil {
+	folder, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer folder.Close()
+
+	if _, err := loadText(folder, "oversized.txt"); err == nil {
 		t.Fatal("loadText accepted an oversized file")
 	}
-	if _, err := loadText(directory); err == nil {
+	if _, err := loadText(folder, "."); err == nil {
 		t.Fatal("loadText accepted a directory")
 	}
-	if err := replaceText(textSnapshot{path: path, mode: 0o644}, oversized); err == nil {
+	if err := replaceText(folder, "oversized.txt", oversized, 0o644); err == nil {
 		t.Fatal("replaceText accepted oversized content")
 	}
 }

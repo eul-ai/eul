@@ -24,8 +24,8 @@ func testRun(arguments string) agent.ToolRun {
 func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 	cwd := t.TempDir()
 	readTool := NewRead(cwd)
-	writeTool := NewWrite(cwd)
-	editTool := NewEdit(cwd)
+	writeTool := NewWrite(cwd, sandbox.Policy{Unrestricted: true})
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 	bashTool := NewBash(cwd, sandbox.Policy{}, nil)
 
 	tests := []struct {
@@ -79,8 +79,8 @@ func TestFileToolPresentationArguments(t *testing.T) {
 	raw := `{"path":"demo.go"}`
 	presentations := []agent.ToolPresentation{
 		NewRead(t.TempDir()).Presentation(raw),
-		NewWrite(t.TempDir()).Presentation(raw),
-		NewEdit(t.TempDir()).Presentation(raw),
+		NewWrite(t.TempDir(), sandbox.Policy{Unrestricted: true}).Presentation(raw),
+		NewEdit(t.TempDir(), sandbox.Policy{Unrestricted: true}).Presentation(raw),
 	}
 	wantArguments := []string{"demo.go", "demo.go", "demo.go"}
 	for index, presentation := range presentations {
@@ -93,8 +93,8 @@ func TestFileToolPresentationArguments(t *testing.T) {
 func TestFilesystemToolsHonorPreCanceledContext(t *testing.T) {
 	cwd := t.TempDir()
 	readTool := NewRead(cwd)
-	writeTool := NewWrite(cwd)
-	editTool := NewEdit(cwd)
+	writeTool := NewWrite(cwd, sandbox.Policy{Unrestricted: true})
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 

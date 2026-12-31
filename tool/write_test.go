@@ -4,11 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/eul-ai/eul/sandbox"
 )
 
 func TestWriteCreatesParentsOverwritesAndPreservesMode(t *testing.T) {
 	cwd := t.TempDir()
-	writeTool := NewWrite(cwd)
+	writeTool := NewWrite(cwd, sandbox.Policy{Unrestricted: true})
 
 	result := executeJSON(t, writeTool, map[string]any{"path": "nested/file.txt", "content": "first"})
 	if result.IsError {
@@ -36,7 +38,7 @@ func TestWriteCreatesParentsOverwritesAndPreservesMode(t *testing.T) {
 
 func TestWritePresentationCountsLinesWithoutWriting(t *testing.T) {
 	cwd := t.TempDir()
-	write := NewWrite(cwd)
+	write := NewWrite(cwd, sandbox.Policy{Unrestricted: true})
 	for content, want := range map[string]string{``: "0 lines", `one`: "1 line", `one\ntwo`: "2 lines", `one\ntwo\n`: "2 lines"} {
 		presentation := write.Presentation(`{"path":"presented.txt","content":"` + content + `"}`)
 		if presentation.Arguments != "presented.txt" || presentation.Outcome != want {
@@ -57,7 +59,7 @@ func TestWriteFollowsRegularSymlinkAndRejectsInvalidTargets(t *testing.T) {
 	if err := os.Symlink("missing.txt", filepath.Join(cwd, "dangling.txt")); err != nil {
 		t.Fatal(err)
 	}
-	writeTool := NewWrite(cwd)
+	writeTool := NewWrite(cwd, sandbox.Policy{Unrestricted: true})
 
 	if result := executeJSON(t, writeTool, map[string]any{"path": "link.txt", "content": "new"}); result.IsError {
 		t.Fatalf("symlink write = %+v", result)

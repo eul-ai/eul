@@ -13,13 +13,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/sandbox"
 )
 
 func TestEditReplacesUniqueTextAndPreservesMode(t *testing.T) {
 	cwd := t.TempDir()
 	path := filepath.Join(cwd, "sample.txt")
 	mustWriteFile(t, path, "before old after", 0o600)
-	editTool := NewEdit(cwd)
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 
 	result := executeJSON(t, editTool, map[string]any{"path": "sample.txt", "old_text": "old", "new_text": "new", "all": false})
 	if result.IsError || mustReadFile(t, path) != "before new after" {
@@ -47,7 +48,7 @@ func TestEditDefaultsToSingleAndCanReplaceAll(t *testing.T) {
 	cwd := t.TempDir()
 	path := filepath.Join(cwd, "sample.txt")
 	mustWriteFile(t, path, "same same", 0o600)
-	editTool := NewEdit(cwd)
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 
 	result := executeJSON(t, editTool, map[string]any{"path": "sample.txt", "old_text": "same", "new_text": "new"})
 	if !result.IsError || mustReadFile(t, path) != "same same" {
@@ -65,7 +66,7 @@ func TestParallelEditsToSameFileAllApply(t *testing.T) {
 	path := filepath.Join(cwd, "sample.txt")
 	words := []string{"alpha", "beta", "gamma", "delta"}
 	mustWriteFile(t, path, strings.Join(words, " "), 0o644)
-	editTool := NewEdit(cwd)
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 
 	type outcome struct {
 		result agent.ToolResult
@@ -99,7 +100,7 @@ func TestEditPublishesDiffAfterSuccessfulCommit(t *testing.T) {
 	original := strings.Join([]string{"zero", "one", "two", "three", "four", "old", "six", "seven", "eight", "nine", "ten"}, "\n")
 	replacement := strings.Replace(original, "old", "new", 1)
 	mustWriteFile(t, path, original, 0o600)
-	editTool := NewEdit(cwd)
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 
 	result, err := editTool.Execute(context.Background(), testRun(`{"path":"sample.txt","old_text":"old","new_text":"new","all":false}`))
 	if err != nil || result.IsError || result.Presentation == nil {
@@ -223,7 +224,7 @@ func TestFailedEditsNeverModifyFile(t *testing.T) {
 	path := filepath.Join(cwd, "sample.txt")
 	original := "same same"
 	mustWriteFile(t, path, original, 0o640)
-	editTool := NewEdit(cwd)
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 
 	for _, test := range []struct {
 		name string
@@ -276,7 +277,7 @@ func TestEditNoOpBinaryAndSymlink(t *testing.T) {
 	if err := os.Symlink("target.txt", link); err != nil {
 		t.Fatal(err)
 	}
-	editTool := NewEdit(cwd)
+	editTool := NewEdit(cwd, sandbox.Policy{Unrestricted: true})
 
 	before, err := os.Lstat(link)
 	if err != nil {

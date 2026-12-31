@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/sandbox"
 )
 
 const editToolName = "edit"
@@ -22,6 +24,12 @@ var editToolDefinition = agent.ToolDefinition{
 	),
 }
 
+// fileEditor changes files, asking first for those outside the sandbox.
+type fileEditor struct {
+	workspace workspace
+	policy    sandbox.Policy
+}
+
 type editArguments struct {
 	Path    string  `json:"path"`
 	OldText *string `json:"old_text"`
@@ -29,13 +37,14 @@ type editArguments struct {
 	All     bool    `json:"all"`
 }
 
-func NewEdit(cwd string) agent.Tool {
+func NewEdit(cwd string, policy sandbox.Policy) agent.Tool {
+	editor := fileEditor{workspace: newWorkspace(cwd), policy: policy}
 	return spec[editArguments]{
 		definition: editToolDefinition,
 		present: func(args editArguments) agent.ToolPresentation {
 			return editPresentation(args.Path)
 		},
-		run: newWorkspace(cwd).edit,
+		run: editor.edit,
 	}
 }
 
@@ -43,7 +52,7 @@ func editPresentation(path string) agent.ToolPresentation {
 	return agent.ToolPresentation{Arguments: displayToolArgument(path)}
 }
 
-func (w workspace) edit(ctx context.Context, args editArguments, _ agent.ToolRun) (agent.ToolResult, error) {
+func (e fileEditor) edit(ctx context.Context, args editArguments, _ agent.ToolRun) (agent.ToolResult, error) {
 	if args.OldText == nil || *args.OldText == "" {
 		return agent.ToolResult{}, errors.New("old_text is required and must be nonempty")
 	}
@@ -51,17 +60,25 @@ func (w workspace) edit(ctx context.Context, args editArguments, _ agent.ToolRun
 		return agent.ToolResult{}, errors.New("new_text is required and must be a string")
 	}
 
-	requestedPath, err := w.resolve(args.Path)
+	requestedPath, err := e.workspace.resolve(args.Path)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
+	if _, err := os.Stat(requestedPath); err != nil {
+		return agent.ToolResult{}, err
+	}
+	folder, name, err := e.policy.OpenFolder(ctx, requestedPath)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	defer folder.Close()
 
 	fileMutation.Lock()
 	defer fileMutation.Unlock()
 
-	snapshot, err := loadText(requestedPath)
+	snapshot, err := loadText(folder, name)
 	if err != nil {
-		return agent.ToolResult{}, fmt.Errorf("%s: %w", w.display(requestedPath), err)
+		return agent.ToolResult{}, fmt.Errorf("%s: %w", e.workspace.display(requestedPath), err)
 	}
 	original := snapshot.data
 
@@ -69,25 +86,25 @@ func (w workspace) edit(ctx context.Context, args editArguments, _ agent.ToolRun
 	newBytes := []byte(*args.NewText)
 	starts := matchStarts(original, oldBytes)
 	if len(starts) == 0 {
-		return agent.ToolResult{}, fmt.Errorf("old_text was not found in %s", w.display(requestedPath))
+		return agent.ToolResult{}, fmt.Errorf("old_text was not found in %s", e.workspace.display(requestedPath))
 	}
 	if len(starts) > 1 && !args.All {
-		return agent.ToolResult{}, fmt.Errorf("old_text occurs %d times in %s; expected exactly once when all is false", len(starts), w.display(requestedPath))
+		return agent.ToolResult{}, fmt.Errorf("old_text occurs %d times in %s; expected exactly once when all is false", len(starts), e.workspace.display(requestedPath))
 	}
 	if *args.OldText == *args.NewText {
-		return successResult(fmt.Sprintf("no changes needed in %s", escapeOutputName(w.display(requestedPath)))), nil
+		return successResult(fmt.Sprintf("no changes needed in %s", escapeOutputName(e.workspace.display(requestedPath)))), nil
 	}
 
 	replacement := bytes.ReplaceAll(original, oldBytes, newBytes)
 	if err := ctx.Err(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	if err := replaceText(snapshot, replacement); err != nil {
+	if err := replaceText(folder, name, replacement, snapshot.mode); err != nil {
 		return agent.ToolResult{}, err
 	}
 	presentation := editPresentation(args.Path)
 	presentation.Diff = buildFileDiff(original, replacement, starts, len(oldBytes), len(newBytes))
-	return presentedResult(fmt.Sprintf("replaced text in %s", escapeOutputName(w.display(requestedPath))), presentation), nil
+	return presentedResult(fmt.Sprintf("replaced text in %s", escapeOutputName(e.workspace.display(requestedPath))), presentation), nil
 }
 
 func matchStarts(data, pattern []byte) []int {
