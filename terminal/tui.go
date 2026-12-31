@@ -16,13 +16,14 @@ import (
 )
 
 const (
-	enableMouse          = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
-	disableMouse         = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
-	enterScreen          = "\x1b[?1049h\x1b[?2004h\x1b[>1u" + enableMouse + "\x1b[2J\x1b[H"
-	leaveScreen          = ansiEndSynchronizedOutput + disableMouse + "\x1b[<u\x1b[?2004l\x1b[?25h\x1b[?1049l"
-	providerUsageTimeout = 10 * time.Second
-	renderDelay          = time.Second / 60
-	spinnerInterval      = 80 * time.Millisecond
+	enableMouse             = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+	disableMouse            = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
+	enterScreen             = "\x1b[?1049h\x1b[?2004h\x1b[>1u" + enableMouse + "\x1b[2J\x1b[H"
+	leaveScreen             = ansiEndSynchronizedOutput + disableMouse + "\x1b[<u\x1b[?2004l\x1b[?25h\x1b[?1049l"
+	providerUsageTimeout    = 10 * time.Second
+	renderDelay             = time.Second / 60
+	spinnerInterval         = 80 * time.Millisecond
+	selectionScrollInterval = 50 * time.Millisecond
 )
 
 type providerUsageMessage struct {
@@ -121,6 +122,8 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 
 	spinnerTicker := time.NewTicker(spinnerInterval)
 	defer spinnerTicker.Stop()
+	selectionScrollTicker := time.NewTicker(selectionScrollInterval)
+	defer selectionScrollTicker.Stop()
 	usageTicker := time.NewTicker(time.Minute)
 	defer usageTicker.Stop()
 
@@ -177,6 +180,8 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 			controller.handleFileSearch(result)
 		case <-spinnerTicker.C:
 			controller.handleSpinner()
+		case <-selectionScrollTicker.C:
+			controller.handleSelectionScroll()
 		case <-usageTicker.C:
 			controller.handleUsageClock(ctx)
 		case <-renderClock:

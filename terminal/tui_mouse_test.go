@@ -266,6 +266,62 @@ func TestDragSelectsShownConversation(t *testing.T) {
 	terminal.requireCopied("alphabet")
 }
 
+func TestDragBelowConversationScrollsDown(t *testing.T) {
+	terminal := newScrollTerminal(t)
+	bottom := terminal.frame().conversationTop
+	for range bottom {
+		terminal.mouse(keys.MouseWheelUp, 0, 0)
+	}
+	below := terminal.frame().layout.conversationHeight
+
+	terminal.mouse(keys.MousePress, 0, 1)
+	terminal.mouse(keys.MouseDrag, 19, below-1)
+	terminal.tickSelectionScroll()
+	if top := terminal.frame().conversationTop; top != 0 {
+		t.Fatalf("top = %d while the mouse is in the conversation", top)
+	}
+
+	terminal.mouse(keys.MouseDrag, 19, below)
+	for want := 1; want <= bottom; want++ {
+		terminal.tickSelectionScroll()
+		if top := terminal.frame().conversationTop; top != want {
+			t.Fatalf("top = %d, want %d", top, want)
+		}
+	}
+	if row := encodeRow(terminal.frame().rows[below-1]); !strings.Contains(row, ansiReverse+"line 7"+ansiNotReverse) {
+		t.Fatalf("last row = %q", row)
+	}
+	terminal.tickSelectionScroll()
+	if top := terminal.frame().conversationTop; top != bottom {
+		t.Fatalf("top = %d, want %d", top, bottom)
+	}
+
+	terminal.mouse(keys.MouseRelease, 19, below)
+	terminal.requireCopied("line 0\n\nline 1\n\nline 2\n\nline 3\n\nline 4\n\nline 5\n\nline 6\n\nline 7")
+
+	terminal.mouse(keys.MouseWheelUp, 0, 0)
+	terminal.tickSelectionScroll()
+	if top := terminal.frame().conversationTop; top != bottom-mouseWheelScrollLines {
+		t.Fatalf("top = %d after the release, want %d", top, bottom-mouseWheelScrollLines)
+	}
+}
+
+func TestPermissionRequestEndsDrag(t *testing.T) {
+	terminal := newScrollTerminal(t)
+	terminal.startTurn()
+	terminal.press(keys.PageUp)
+	terminal.mouse(keys.MousePress, 0, 0)
+	terminal.mouse(keys.MouseDrag, 0, terminal.frame().layout.conversationHeight)
+	terminal.requestNetwork("git push")
+	terminal.press(keys.Enter)
+
+	top := terminal.frame().conversationTop
+	terminal.tickSelectionScroll()
+	if got := terminal.frame().conversationTop; got != top {
+		t.Fatalf("top = %d, want %d", got, top)
+	}
+}
+
 func TestFullScreenModeEnablesAndDisablesMouseReporting(t *testing.T) {
 	for _, sequence := range []string{"\x1b[?1000h", "\x1b[?1002h", "\x1b[?1006h"} {
 		if !strings.Contains(enterScreen, sequence) {

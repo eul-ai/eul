@@ -19,6 +19,7 @@ type selectionPoint struct {
 type textSelection struct {
 	anchor   selectionPoint
 	focus    selectionPoint
+	pointer  keys.Mouse
 	set      bool
 	pressing bool
 }
@@ -47,6 +48,7 @@ func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) str
 		model.selection = textSelection{anchor: point, focus: point, set: true, pressing: true}
 	case keys.MouseDrag:
 		if model.selection.pressing {
+			model.selection.pointer = event
 			model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, model, frame)
 		}
 	case keys.MouseRelease:
@@ -63,6 +65,20 @@ func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) str
 		return text
 	}
 	return ""
+}
+
+// scrollSelection scrolls down and extends the selection while the mouse is held
+// below the conversation. It reports whether it did.
+func scrollSelection(model *tuiModel, frame terminalFrame) bool {
+	selection := &model.selection
+	if !selection.pressing || !selection.anchor.conversation || selection.pointer.Row < frame.layout.conversationHeight {
+		return false
+	}
+
+	model.conversation.scroll(1)
+	frame.conversationTop = model.conversation.top
+	selection.focus = selectionPointAt(selection.pointer, true, model, frame)
+	return true
 }
 
 func selectionPointAt(event keys.Mouse, forceConversation bool, model *tuiModel, frame terminalFrame) selectionPoint {

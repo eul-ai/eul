@@ -152,6 +152,12 @@ func (terminal *testTerminal) tickSpinner() {
 	terminal.controller.handleSpinner()
 }
 
+func (terminal *testTerminal) tickSelectionScroll() {
+	terminal.t.Helper()
+	terminal.controller.handleSelectionScroll()
+	terminal.render()
+}
+
 func (terminal *testTerminal) tickUsageClock() {
 	terminal.controller.handleUsageClock(context.Background())
 }

@@ -134,6 +134,7 @@ func (c *tuiController) openSetup(string) (bool, error) {
 		return false, nil
 	}
 	c.setup = newSetupScreen(setup, nil)
+	c.model.selection = textSelection{}
 	return false, nil
 }
 

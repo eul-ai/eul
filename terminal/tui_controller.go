@@ -142,6 +142,9 @@ func (c *tuiController) handleUpdate(ctx context.Context, update session.Update)
 		c.model.syncConversation()
 	case session.UpdatePermissions:
 		c.model.permission.follow(c.model.session.Permissions())
+		if c.model.permission.active() {
+			c.model.selection = textSelection{}
+		}
 	case session.UpdateSettled:
 		return c.handleSettled(ctx, update.Err)
 	}
@@ -214,6 +217,12 @@ func (c *tuiController) handleSpinner() {
 	}
 	c.model.spinner++
 	c.dirty = true
+}
+
+func (c *tuiController) handleSelectionScroll() {
+	if scrollSelection(c.model, c.renderer.frame) {
+		c.dirty = true
+	}
 }
 
 func (c *tuiController) handleUsageClock(ctx context.Context) {
