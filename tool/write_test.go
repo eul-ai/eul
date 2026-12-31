@@ -34,16 +34,16 @@ func TestWriteCreatesParentsOverwritesAndPreservesMode(t *testing.T) {
 	}
 }
 
-func TestWritePresentationCountsStreamedLinesWithoutWriting(t *testing.T) {
+func TestWritePresentationCountsLinesWithoutWriting(t *testing.T) {
 	cwd := t.TempDir()
 	write := NewWrite(cwd)
 	for content, want := range map[string]string{``: "0 lines", `one`: "1 line", `one\ntwo`: "2 lines", `one\ntwo\n`: "2 lines"} {
-		presentation := write.Presentation(`{"path":"streamed.txt","content":"` + content)
-		if presentation.Arguments != "streamed.txt" || presentation.Outcome != want {
+		presentation := write.Presentation(`{"path":"presented.txt","content":"` + content + `"}`)
+		if presentation.Arguments != "presented.txt" || presentation.Outcome != want {
 			t.Fatalf("presentation of %q = %+v, want %q", content, presentation, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(cwd, "streamed.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cwd, "presented.txt")); !os.IsNotExist(err) {
 		t.Fatalf("presentation changed filesystem: %v", err)
 	}
 }

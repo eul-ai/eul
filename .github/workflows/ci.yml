@@ -67,7 +67,6 @@ jobs:
       - name: Fuzz parsers and decoders
         if: github.event_name == 'schedule' && runner.os == 'Linux'
         run: |
-          go test ./tool -run='^$' -fuzz='^FuzzParseStreamingJSONObject$' -fuzztime=10s
           go test ./backend/protocol/responses -run='^$' -fuzz='^FuzzResponsesSSE$' -fuzztime=10s
           go test ./skill -run='^$' -fuzz='^FuzzParseSkill$' -fuzztime=10s
           go test ./terminal/keys -run='^$' -fuzz='^FuzzDecoderChunking$' -fuzztime=10s

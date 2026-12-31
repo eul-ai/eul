@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/eul-ai/eul/agent"
 )
@@ -21,14 +22,36 @@ func (s spec[A]) Definition() agent.ToolDefinition {
 	return s.definition
 }
 
-// Presentation decodes partial streaming arguments leniently: fields whose
-// values do not fit A are left at their zero values.
+// Presentation decodes the arguments that have fully arrived. Those whose values
+// do not fit A are left at their zero values.
 func (s spec[A]) Presentation(rawArguments string) agent.ToolPresentation {
 	var args A
-	encoded, _ := json.Marshal(parseStreamingJSONObject(rawArguments))
-	_ = json.Unmarshal(encoded, &args)
+	_ = json.Unmarshal(completedArguments(rawArguments), &args)
 
 	return s.present(args)
+}
+
+// completedArguments closes a JSON object after the last field that has fully
+// arrived. A number may still grow at the end of raw, so something must follow
+// the field.
+func completedArguments(raw string) []byte {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return nil
+	}
+
+	completed := decoder.InputOffset()
+	for decoder.More() {
+		if _, err := decoder.Token(); err != nil {
+			break
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil || decoder.InputOffset() == int64(len(raw)) {
+			break
+		}
+		completed = decoder.InputOffset()
+	}
+	return append([]byte(raw[:completed]), '}')
 }
 
 func (s spec[A]) Execute(ctx context.Context, run agent.ToolRun) (agent.ToolResult, error) {

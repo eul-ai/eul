@@ -54,6 +54,16 @@ func TestSubagentLaunchUsesPerTaskPolicyDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestSubagentLaunchPresentationWaitsForTasks(t *testing.T) {
+	launch := NewLaunchSubagents(nil, nil, nil, nil)
+	if got := launch.Presentation(`{"tasks":[{"description":"a"`); !got.Equal(agent.ToolPresentation{}) {
+		t.Fatalf("presentation without tasks = %+v", got)
+	}
+	if got := launch.Presentation(`{"tasks":[{"description":"a"}]}`); got.Arguments == "" {
+		t.Fatal("presentation leaves out the tasks")
+	}
+}
+
 func TestSubagentLaunchSchemaPlacesPolicyOnTasks(t *testing.T) {
 	schema := decodeSchema(t, NewLaunchSubagents(nil, nil, []agent.ThinkingLevel{agent.ThinkingLow, agent.ThinkingMedium}, nil).Definition().Parameters)
 	if !slices.Equal(schema.Required, []string{"tasks"}) || schema.Properties["tasks"].Items == nil {

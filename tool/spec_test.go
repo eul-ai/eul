@@ -7,7 +7,7 @@ import (
 	"github.com/eul-ai/eul/agent"
 )
 
-func TestSpecPresentsPartialArgumentsLeniently(t *testing.T) {
+func TestSpecPresentsCompletedArguments(t *testing.T) {
 	type arguments struct {
 		Path    string `json:"path"`
 		Count   int    `json:"count"`
@@ -22,9 +22,26 @@ func TestSpecPresentsPartialArgumentsLeniently(t *testing.T) {
 		},
 	}
 
-	tool.Presentation(`{"path":"demo.go","count":"many","content":"partial`)
-	if presented != (arguments{Path: "demo.go", Content: "partial"}) {
-		t.Fatalf("arguments = %+v", presented)
+	for _, test := range []struct {
+		raw  string
+		want arguments
+	}{
+		{raw: ``},
+		{raw: `[]`},
+		{raw: `{`},
+		{raw: `{}`},
+		{raw: `{"path"`},
+		{raw: `{"path":"demo`},
+		{raw: `{"path":"demo.go",`, want: arguments{Path: "demo.go"}},
+		{raw: `{"path":"demo.go","count":1`, want: arguments{Path: "demo.go"}},
+		{raw: `{"path":"demo.go","count":12,"content":"par`, want: arguments{Path: "demo.go", Count: 12}},
+		{raw: `{"path":"demo.go","count":12,"content":"a\n\u263a"}`, want: arguments{Path: "demo.go", Count: 12, Content: "a\n☺"}},
+		{raw: `{"path":"demo.go","count":"many","content":"all"}`, want: arguments{Path: "demo.go", Content: "all"}},
+	} {
+		tool.Presentation(test.raw)
+		if presented != test.want {
+			t.Errorf("arguments of %s = %+v, want %+v", test.raw, presented, test.want)
+		}
 	}
 }
 

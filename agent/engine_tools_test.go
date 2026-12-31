@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -178,25 +179,26 @@ func TestEngineStreamsToolPresentationBeforeGenerationAndExecutionFinish(t *test
 			return Response{Text: "done"}, nil
 		}
 
-		onToolCall(ToolCallSnapshot{
-			ID: "write-1", Name: "write", RawArguments: `{"path":"demo.go","content":"hel`,
-		})
-		if executed || len(events) == 0 || events[len(events)-1].Kind != EventToolStart {
-			t.Fatalf("partial tool call was not delivered before execution: executed=%v events=%v", executed, eventKinds(events))
+		raw := `{"path":"demo.go","content":"hello"}`
+		for end := range len(raw) + 1 {
+			onToolCall(ToolCallSnapshot{ID: "write-1", Name: "write", RawArguments: raw[:end]})
 		}
-		onToolCall(ToolCallSnapshot{
-			ID: "write-1", Name: "write", RawArguments: `{"path":"demo.go","content":"hello"}`,
-		})
+		if got := eventKinds(events); executed || !slices.Equal(got, []EventKind{EventToolStart, EventToolUpdate}) {
+			t.Fatalf("events before execution = %v, executed = %v", got, executed)
+		}
 		return Response{ToolCalls: []ToolCall{{ID: "write-1", Name: "write", Arguments: json.RawMessage(`{"path":"demo.go","content":"hello"}`)}}}, nil
 	})
 	toolbox := &fakeToolbox{
 		definitions: []ToolDefinition{{Name: "write"}},
 		presentation: func(_, rawArguments string) ToolPresentation {
-			content := "hel"
-			if json.Valid([]byte(rawArguments)) {
-				content = "hello"
+			switch {
+			case json.Valid([]byte(rawArguments)):
+				return ToolPresentation{Arguments: "demo.go", Outcome: "1 line"}
+			case strings.Contains(rawArguments, "demo.go"):
+				return ToolPresentation{Arguments: "demo.go"}
+			default:
+				return ToolPresentation{}
 			}
-			return ToolPresentation{Lines: []string{content}}
 		},
 		run: func(_ context.Context, _ ToolCall, run ToolRun) (ToolResult, error) {
 			executed = true
@@ -215,11 +217,11 @@ func TestEngineStreamsToolPresentationBeforeGenerationAndExecutionFinish(t *test
 		t.Fatal(err)
 	}
 
-	want := []EventKind{EventToolStart, EventToolUpdate, EventContextUsage, EventToolExecute, EventToolUpdate, EventToolEnd, EventContextUsage}
+	want := []EventKind{EventToolStart, EventToolUpdate, EventContextUsage, EventToolUpdate, EventToolExecute, EventToolUpdate, EventToolEnd, EventContextUsage}
 	if got := eventKinds(events); !slices.Equal(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
 	}
-	if events[0].Presentation.Lines[0] != "hel" || events[1].Presentation.Lines[0] != "hello" || events[4].Presentation.Lines[0] != "written" || events[4].Presentation.Diff[0].Text != "written" || events[5].Presentation.Diff[0].Text != "written" {
+	if !events[0].Presentation.Equal(ToolPresentation{}) || !events[1].Presentation.Equal(ToolPresentation{Arguments: "demo.go"}) || events[4].Presentation.Outcome != "1 line" || events[5].Presentation.Lines[0] != "written" || events[6].Presentation.Diff[0].Text != "written" {
 		t.Fatalf("presentations = %+v", events)
 	}
 }

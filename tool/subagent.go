@@ -147,8 +147,12 @@ func (launcher subagentLauncher) resolve(task subagent.Task) (subagent.Task, err
 }
 
 func launchPresentation(count int) agent.ToolPresentation {
-	if count == 1 {
+	switch count {
+	case 0:
+		return agent.ToolPresentation{}
+	case 1:
 		return agent.ToolPresentation{Arguments: "1 subagent"}
+	default:
+		return agent.ToolPresentation{Arguments: fmt.Sprintf("%d subagents", count)}
 	}
-	return agent.ToolPresentation{Arguments: fmt.Sprintf("%d subagents", count)}
 }

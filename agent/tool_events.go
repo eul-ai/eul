@@ -45,6 +45,9 @@ func (tracker *toolEventTracker) presentation(name, rawArguments string) ToolPre
 	return tool.Presentation(rawArguments)
 }
 
+// observeSnapshot shows a call once it has a name, and again once its arguments
+// describe it. The rest of the arguments only show when the call executes, because
+// every snapshot has to be decoded from the start.
 func (tracker *toolEventTracker) observeSnapshot(snapshot ToolCallSnapshot) {
 	if snapshot.ID == "" || snapshot.Name == "" {
 		return
@@ -52,6 +55,9 @@ func (tracker *toolEventTracker) observeSnapshot(snapshot ToolCallSnapshot) {
 
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
+	if !tracker.streamed[snapshot.ID].presentation.Equal(ToolPresentation{}) {
+		return
+	}
 	call := ToolCall{ID: snapshot.ID, Name: snapshot.Name, Arguments: []byte(snapshot.RawArguments)}
 	if tracker.showLocked(call) {
 		tracker.observerEvent = true
