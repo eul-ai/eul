@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/keys"
 )
@@ -133,10 +134,34 @@ func TestPermissionFitsEveryHeight(t *testing.T) {
 			terminal.requireScreen("git push origin main")
 		}
 		if height >= 12 {
-			terminal.requireScreen("needs network access", "git push origin main", "will have network access")
+			terminal.requireScreen("network access", "git push origin main", "for the session")
 		}
 		if rows := len(terminal.frame().rows); rows != height {
 			t.Fatalf("height %d drew %d rows", height, rows)
 		}
+	}
+}
+
+func TestPermissionShowsFoldersBeforeLongCommand(t *testing.T) {
+	terminal := newTestTerminal(t, 72, 14, nil)
+	terminal.requestAccess(sandbox.AccessRequest{Subject: strings.Repeat("command ", 200), Network: true, Write: []string{"/first", "/second"}})
+	terminal.requireScreen("/first", "/second", "command", "network access")
+}
+
+func TestUnsandboxedPermissionCannotBeAllowedForSession(t *testing.T) {
+	terminal := newTestTerminal(t, 72, 14, nil)
+	terminal.requestAccess(sandbox.AccessRequest{Subject: "docker ps", Unsandboxed: true})
+	terminal.requireScreen("docker ps", "outside the sandbox", "[a]llow once")
+	if strings.Contains(terminal.screen(), "[s]ession") {
+		t.Fatalf("screen = %s", terminal.screen())
+	}
+
+	terminal.typeText("s")
+	if len(terminal.session.decisions) != 0 {
+		t.Fatalf("decisions = %v", terminal.session.decisions)
+	}
+	terminal.press(keys.Right, keys.Right, keys.Enter)
+	if want := []session.PermissionDecision{session.PermissionAllowOnce}; !slices.Equal(terminal.session.decisions, want) {
+		t.Fatalf("decisions = %v, want %v", terminal.session.decisions, want)
 	}
 }

@@ -36,7 +36,7 @@ func awaitPermission(t *testing.T, conversation *session.Session) *session.Permi
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("session did not receive a network permission request")
+	t.Fatal("session did not receive a permission request")
 	return nil
 }
 
@@ -47,7 +47,7 @@ func TestAgentSessionAsksForNetworkApproval(t *testing.T) {
 	defer opened.Close()
 
 	done := callToolAsync(caller, opened, "bash", `{"command":"printf approved","wait":null,"network":true}`)
-	if request := awaitPermission(t, opened.Session); request.Command != "printf approved" {
+	if request := awaitPermission(t, opened.Session); request.Subject != "printf approved" {
 		t.Fatalf("request = %+v", request)
 	}
 	opened.ResolvePermission(session.PermissionAllowOnce)
@@ -72,7 +72,7 @@ func TestAgentSessionAsksForSubagentNetworkApproval(t *testing.T) {
 		t.Fatalf("launch result = %+v, error = %v", result, err)
 	}
 
-	if request := awaitPermission(t, opened.Session); request.Command != "printf subagent" {
+	if request := awaitPermission(t, opened.Session); request.Subject != "printf subagent" {
 		t.Fatalf("request = %+v", request)
 	}
 	if status := opened.waitJobs(t, func(status background.Status) bool { return len(status.Active) == 1 }); len(status.PendingCompletions) != 0 {

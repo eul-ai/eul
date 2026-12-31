@@ -3,6 +3,8 @@ package app
 import (
 	"slices"
 	"testing"
+
+	"github.com/eul-ai/eul/sandbox"
 )
 
 func TestBuildToolset(t *testing.T) {
@@ -15,7 +17,7 @@ func TestBuildToolset(t *testing.T) {
 		{name: "subagent access", access: subagentToolAccess, want: []string{"bash", "read"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			tools := buildToolset(t.TempDir(), test.access, nil, nil)
+			tools := buildToolset(t.TempDir(), test.access, sandbox.Policy{}, nil)
 			names := make([]string, len(tools))
 			for index, current := range tools {
 				names[index] = current.Definition().Name

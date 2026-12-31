@@ -6,6 +6,7 @@ import (
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/tool"
 )
@@ -38,12 +39,15 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		return nil, err
 	}
 
-	var authorizeNetwork tool.NetworkAuthorizer
+	policy := sandbox.Policy{Unrestricted: true}
 	if !launcher.noSandbox {
-		authorizeNetwork = conversation.AuthorizeNetwork
+		policy, err = sandbox.NewPolicy(config.WorkingDirectory, conversation.Authorize)
+		if err != nil {
+			return nil, err
+		}
 	}
 	record := handle.Record()
-	tools, jobs := newSessionTools(config, provider, model, settings, authorizeNetwork, goal, record.Background)
+	tools, jobs := newSessionTools(config, provider, model, settings, policy, goal, record.Background)
 	conversation.Start(agent.New(provider, tools, agent.Options{
 		Model:         config.Model,
 		ContextWindow: model.ContextWindow,
@@ -64,22 +68,22 @@ func newSessionTools(
 	provider agent.Provider,
 	model backend.ModelMetadata,
 	settings *agent.Settings,
-	authorizeNetwork tool.NetworkAuthorizer,
+	policy sandbox.Policy,
 	goal *agent.Goal,
 	checkpoint background.Checkpoint,
 ) ([]agent.Tool, *background.Manager) {
 	runner := subagentRunner{
-		provider:         provider,
-		authorizeNetwork: authorizeNetwork,
-		config:           config,
-		contextWindow:    model.ContextWindow,
-		settings:         settings,
+		provider:      provider,
+		policy:        policy,
+		config:        config,
+		contextWindow: model.ContextWindow,
+		settings:      settings,
 	}
 	manager := background.NewManager(checkpoint)
 	tools := buildToolset(
 		config.WorkingDirectory,
 		fullToolAccess,
-		authorizeNetwork,
+		policy,
 		manager,
 		tool.NewLaunchSubagents(manager, runner.run, model.ThinkingLevels.SupportedLevels(), settings),
 		tool.NewWait(manager),

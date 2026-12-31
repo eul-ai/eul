@@ -13,6 +13,7 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/filesearch"
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/keys"
 	"github.com/eul-ai/eul/terminal/text"
@@ -135,9 +136,18 @@ func (terminal *testTerminal) append(kind session.EntryKind, text string) {
 // requestNetwork asks for permission to run commands with network access.
 func (terminal *testTerminal) requestNetwork(commands ...string) {
 	terminal.t.Helper()
-	requests := make([]*session.PermissionRequest, len(commands))
+	requests := make([]sandbox.AccessRequest, len(commands))
 	for index, command := range commands {
-		requests[index] = &session.PermissionRequest{Command: command}
+		requests[index] = sandbox.AccessRequest{Subject: command, Network: true}
+	}
+	terminal.requestAccess(requests...)
+}
+
+func (terminal *testTerminal) requestAccess(accesses ...sandbox.AccessRequest) {
+	terminal.t.Helper()
+	requests := make([]*session.PermissionRequest, len(accesses))
+	for index, access := range accesses {
+		requests[index] = &session.PermissionRequest{AccessRequest: access}
 	}
 	terminal.receive(terminal.session.request(requests...))
 }

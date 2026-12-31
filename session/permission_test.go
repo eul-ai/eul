@@ -7,20 +7,17 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/sandbox"
 )
 
-type authorization struct {
-	allowed bool
-	err     error
+func authorizeAsync(ctx context.Context, s *Session, access sandbox.AccessRequest) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- s.Authorize(ctx, access) }()
+	return done
 }
 
-func authorizeAsync(ctx context.Context, s *Session, command string) <-chan authorization {
-	done := make(chan authorization, 1)
-	go func() {
-		allowed, err := s.AuthorizeNetwork(ctx, command)
-		done <- authorization{allowed: allowed, err: err}
-	}()
-	return done
+func networkAccess(command string) sandbox.AccessRequest {
+	return sandbox.AccessRequest{Subject: command, Network: true}
 }
 
 func awaitPermissions(t *testing.T, s *Session, count int) []*PermissionRequest {
@@ -38,62 +35,88 @@ func awaitPermissions(t *testing.T, s *Session, count int) []*PermissionRequest 
 	}
 }
 
-func awaitAuthorization(t *testing.T, done <-chan authorization) authorization {
+func awaitAuthorization(t *testing.T, done <-chan error) error {
 	t.Helper()
 	select {
-	case result := <-done:
-		return result
+	case err := <-done:
+		return err
 	case <-time.After(2 * time.Second):
 		t.Fatal("authorization did not finish")
-		return authorization{}
+		return nil
 	}
 }
 
-func TestAuthorizeNetworkAnswersRequestsInOrder(t *testing.T) {
+func TestAuthorizeAnswersRequestsInOrder(t *testing.T) {
 	conversation := openTestSession(t, createTestHandle(t), nil)
 	defer conversation.Close()
 
-	first := authorizeAsync(context.Background(), conversation, "git push")
+	first := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
 	awaitPermissions(t, conversation, 1)
-	second := authorizeAsync(context.Background(), conversation, "ssh host")
+	second := authorizeAsync(context.Background(), conversation, networkAccess("ssh host"))
 	requests := awaitPermissions(t, conversation, 2)
-	if requests[0].Command != "git push" || requests[1].Command != "ssh host" {
+	if requests[0].Subject != "git push" || requests[1].Subject != "ssh host" {
 		t.Fatalf("requests = %+v, %+v", requests[0], requests[1])
 	}
 
 	conversation.ResolvePermission(PermissionAllowOnce)
-	if result := awaitAuthorization(t, first); !result.allowed || result.err != nil {
-		t.Fatalf("first = %+v", result)
+	if err := awaitAuthorization(t, first); err != nil {
+		t.Fatalf("first = %v", err)
 	}
-	if requests := conversation.Permissions(); len(requests) != 1 || requests[0].Command != "ssh host" {
+	if requests := conversation.Permissions(); len(requests) != 1 || requests[0].Subject != "ssh host" {
 		t.Fatalf("pending = %+v", requests)
 	}
 	conversation.ResolvePermission(PermissionDenyOnce)
-	if result := awaitAuthorization(t, second); result.allowed || result.err != nil {
-		t.Fatalf("second = %+v", result)
+	if err := awaitAuthorization(t, second); !errors.Is(err, errAccessDenied) {
+		t.Fatalf("second = %v", err)
 	}
 }
 
-func TestAuthorizeNetworkAllowsRemainingSession(t *testing.T) {
+func TestAllowingSessionAnswersOnlyCoveredRequests(t *testing.T) {
 	conversation := openTestSession(t, createTestHandle(t), nil)
 	defer conversation.Close()
 
-	first := authorizeAsync(context.Background(), conversation, "git push")
-	second := authorizeAsync(context.Background(), conversation, "ssh host")
+	first := authorizeAsync(context.Background(), conversation, sandbox.AccessRequest{Subject: "first", Write: []string{"/cache"}})
+	awaitPermissions(t, conversation, 1)
+	covered := authorizeAsync(context.Background(), conversation, sandbox.AccessRequest{Subject: "covered", Write: []string{"/cache/go"}})
 	awaitPermissions(t, conversation, 2)
+	others := []sandbox.AccessRequest{
+		{Subject: "network", Network: true},
+		{Subject: "both", Network: true, Write: []string{"/cache"}},
+		{Subject: "folder", Write: []string{"/other"}},
+		{Subject: "unsandboxed", Unsandboxed: true},
+	}
+	for index, access := range others {
+		authorizeAsync(context.Background(), conversation, access)
+		awaitPermissions(t, conversation, index+3)
+	}
+
 	conversation.ResolvePermission(PermissionAllowSession)
-	for _, done := range []<-chan authorization{first, second} {
-		if result := awaitAuthorization(t, done); !result.allowed || result.err != nil {
-			t.Fatalf("queued = %+v", result)
+	for _, done := range []<-chan error{first, covered} {
+		if err := awaitAuthorization(t, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := conversation.Permissions()
+	if len(pending) != len(others) {
+		t.Fatalf("pending = %d, want %d", len(pending), len(others))
+	}
+	for index, request := range pending {
+		if request.Subject != others[index].Subject {
+			t.Fatalf("pending %d = %+v", index, request)
 		}
 	}
 
-	if result := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, "curl host")); !result.allowed || len(conversation.Permissions()) != 0 {
-		t.Fatalf("later = %+v, pending = %d", result, len(conversation.Permissions()))
+	conversation.ResolvePermission(PermissionAllowSession)
+	if pending := conversation.Permissions(); len(pending) != 2 || pending[0].Subject != "folder" || pending[1].Subject != "unsandboxed" {
+		t.Fatalf("pending = %+v", pending)
+	}
+	later := sandbox.AccessRequest{Network: true, Write: []string{"/cache"}}
+	if err := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, later)); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestInterruptDeniesNetworkAccess(t *testing.T) {
+func TestInterruptDeniesAccess(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	conversation := openTestSession(t, createTestHandle(t), testProvider{generate: func(ctx context.Context, _ agent.Request) (agent.Response, error) {
@@ -104,30 +127,30 @@ func TestInterruptDeniesNetworkAccess(t *testing.T) {
 	defer conversation.Close()
 	defer close(release)
 
-	pending := authorizeAsync(context.Background(), conversation, "git push")
+	pending := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
 	awaitPermissions(t, conversation, 1)
 	if _, err := conversation.Send(agent.TextContent("prompt")); err != nil {
 		t.Fatal(err)
 	}
 	<-started
 	conversation.Interrupt()
-	if result := awaitAuthorization(t, pending); result.allowed || result.err != nil {
-		t.Fatalf("pending = %+v", result)
+	if err := awaitAuthorization(t, pending); !errors.Is(err, errAccessDenied) {
+		t.Fatalf("pending = %v", err)
 	}
-	if result := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, "ssh host")); result.allowed || len(conversation.Permissions()) != 0 {
-		t.Fatalf("while canceling = %+v, pending = %d", result, len(conversation.Permissions()))
+	if err := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, networkAccess("ssh host"))); !errors.Is(err, errAccessDenied) || len(conversation.Permissions()) != 0 {
+		t.Fatalf("while canceling = %v, pending = %d", err, len(conversation.Permissions()))
 	}
 }
 
-func TestAuthorizeNetworkHonorsCancellation(t *testing.T) {
+func TestAuthorizeHonorsCancellation(t *testing.T) {
 	conversation := openTestSession(t, createTestHandle(t), nil)
 	defer conversation.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := authorizeAsync(ctx, conversation, "ssh host")
+	done := authorizeAsync(ctx, conversation, networkAccess("ssh host"))
 	awaitPermissions(t, conversation, 1)
 	cancel()
-	if result := awaitAuthorization(t, done); !errors.Is(result.err, context.Canceled) {
-		t.Fatalf("result = %+v", result)
+	if err := awaitAuthorization(t, done); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v", err)
 	}
 }

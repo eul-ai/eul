@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/eul-ai/eul/sandbox"
 )
 
 // bashProcess is a started command. It runs until it ends or is killed,
@@ -23,9 +25,9 @@ type bashProcess struct {
 	err     error
 }
 
-func (b bashTool) start(source string, network bool, capture *tailCapture) (*bashProcess, error) {
+func (b bashTool) start(source string, access sandbox.AccessRequest, capture *tailCapture) (*bashProcess, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	command := newBashProcess(ctx, source, network)
+	command := b.policy.Command(ctx, source, access)
 	command.Cancel = func() error {
 		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
 		if errors.Is(err, syscall.ESRCH) {
@@ -34,7 +36,6 @@ func (b bashTool) start(source string, network bool, capture *tailCapture) (*bas
 		return err
 	}
 	command.Dir = b.workspace.cwd
-	command.Env = os.Environ()
 	command.WaitDelay = bashWaitDelay
 	command.Stdout = capture
 	command.Stderr = capture
@@ -42,11 +43,7 @@ func (b bashTool) start(source string, network bool, capture *tailCapture) (*bas
 	started := time.Now()
 	if err := command.Start(); err != nil {
 		cancel()
-		shell := "network-isolated shell"
-		if network {
-			shell = "shell"
-		}
-		return nil, fmt.Errorf("failed to start %s: %w; exit status: unavailable", shell, err)
+		return nil, fmt.Errorf("failed to start shell: %w; exit status: unavailable", err)
 	}
 
 	process := &bashProcess{command: command, capture: capture, started: started, cancel: cancel, done: make(chan struct{})}

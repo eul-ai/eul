@@ -3,6 +3,7 @@ package app
 import (
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/background"
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/tool"
 )
 
@@ -16,11 +17,11 @@ const (
 func buildToolset(
 	cwd string,
 	access toolAccess,
-	authorizeNetwork tool.NetworkAuthorizer,
+	policy sandbox.Policy,
 	jobs *background.Manager,
 	additional ...agent.Tool,
 ) []agent.Tool {
-	tools := []agent.Tool{tool.NewRead(cwd), tool.NewBash(cwd, authorizeNetwork, jobs)}
+	tools := []agent.Tool{tool.NewRead(cwd), tool.NewBash(cwd, policy, jobs)}
 	if access == fullToolAccess {
 		tools = append(tools, tool.NewWrite(cwd), tool.NewEdit(cwd))
 	}

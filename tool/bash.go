@@ -10,11 +10,11 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/background"
+	"github.com/eul-ai/eul/sandbox"
 )
 
 const (
 	bashToolName       = "bash"
-	bashShell          = "bash"
 	defaultBashWait    = 120 * time.Second
 	maximumBashWait    = time.Hour
 	bashSteeringDelay  = time.Second
@@ -23,53 +23,54 @@ const (
 	bashUpdateInterval = 100 * time.Millisecond
 )
 
-func bashDefinition(canMove bool) agent.ToolDefinition {
+func bashDefinition(sandboxed, canMove bool) agent.ToolDefinition {
 	description := "Run a noninteractive Bash command in a new shell. It starts in the working directory, so do not cd there first. Long output keeps only the end."
 	wait := "Seconds until the command is killed"
 	if canMove {
 		description += " A command that outlasts wait, or that is running when the user sends a message, continues in the background and its result arrives automatically; do not poll for it. Start servers and watchers with wait 0 instead of &."
 		wait = "Seconds until the command continues in the background; 0 starts it there"
 	}
-	return agent.ToolDefinition{
-		Name:        bashToolName,
-		Description: description,
-		Parameters: strictObject(
-			field("label", "string", "What the command does, in 3 to 10 words. Shown to the user."),
-			field("command", "string", "Command passed to bash -c."),
-			nullable("wait", "integer", fmt.Sprintf("%s; null uses %d, maximum %d.", wait, defaultBashWait/time.Second, maximumBashWait/time.Second)),
-			field("network", "boolean", "Needed for any network access, including localhost; the user may be asked to approve."),
-		),
+	properties := []property{
+		field("label", "string", "What the command does, in 3 to 10 words. Shown to the user."),
+		field("command", "string", "Command passed to bash -c."),
+		nullable("wait", "integer", fmt.Sprintf("%s; null uses %d, maximum %d.", wait, defaultBashWait/time.Second, maximumBashWait/time.Second)),
 	}
+	if sandboxed {
+		description += " Commands run in a sandbox: they can read every file, but only change files in the working directory and the temp folders, and have no network. When one needs more, request it with network, write or unsandboxed, and the user may be asked to approve. If a command fails because of the sandbox, run it again with the access it needs."
+		properties = append(
+			properties,
+			field("network", "boolean", "Needed for any network access, including localhost."),
+			array("write", "Absolute paths of other folders to change files in, such as a package manager's download cache. Usually empty.", json.RawMessage(`{"type":"string"}`)),
+			field("unsandboxed", "boolean", "Run without the sandbox. Only for what network and write cannot allow, such as Docker, the SSH agent, other Unix sockets and sudo."),
+		)
+	}
+	return agent.ToolDefinition{Name: bashToolName, Description: description, Parameters: strictObject(properties...)}
 }
 
-type NetworkAuthorizer func(context.Context, string) (bool, error)
-
 type bashTool struct {
-	workspace        workspace
-	authorizeNetwork NetworkAuthorizer
-	background       *background.Manager
+	workspace  workspace
+	policy     sandbox.Policy
+	background *background.Manager
 }
 
 type bashArguments struct {
-	Label   string       `json:"label"`
-	Command string       `json:"command"`
-	Wait    *json.Number `json:"wait"`
-	Network bool         `json:"network"`
+	Label       string       `json:"label"`
+	Command     string       `json:"command"`
+	Wait        *json.Number `json:"wait"`
+	Network     bool         `json:"network"`
+	Write       []string     `json:"write"`
+	Unsandboxed bool         `json:"unsandboxed"`
 }
 
-// NewBash returns an unsandboxed Bash tool when authorizeNetwork is nil. When
-// jobs is nil, commands are killed instead of continuing in the background.
-func NewBash(cwd string, authorizeNetwork NetworkAuthorizer, jobs *background.Manager) agent.Tool {
-	bash := bashTool{workspace: newWorkspace(cwd), authorizeNetwork: authorizeNetwork, background: jobs}
+// NewBash returns a Bash tool whose commands are killed instead of continuing
+// in the background when jobs is nil.
+func NewBash(cwd string, policy sandbox.Policy, jobs *background.Manager) agent.Tool {
+	bash := bashTool{workspace: newWorkspace(cwd), policy: policy, background: jobs}
 	return spec[bashArguments]{
-		definition: bashDefinition(jobs != nil),
+		definition: bashDefinition(!policy.Unrestricted, jobs != nil),
 		present:    bash.present,
 		run:        bash.run,
 	}
-}
-
-func (b bashTool) sandboxed() bool {
-	return b.authorizeNetwork != nil
 }
 
 func (b bashTool) present(args bashArguments) agent.ToolPresentation {
@@ -88,14 +89,19 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	network, err := b.allowNetwork(ctx, args)
+	access, err := b.policy.Authorize(ctx, sandbox.AccessRequest{
+		Subject:     args.Command,
+		Network:     args.Network,
+		Write:       args.Write,
+		Unsandboxed: args.Unsandboxed,
+	})
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
 
 	capture := &tailCapture{}
 	if wait == 0 {
-		return b.runInBackground(args, network, capture)
+		return b.runInBackground(args, access, capture)
 	}
 
 	started := time.Now()
@@ -103,7 +109,7 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 		presentation := b.presentOutput(args, output, outcome, time.Since(started))
 		return &presentation
 	}
-	process, err := b.start(args.Command, network, capture)
+	process, err := b.start(args.Command, access, capture)
 	if err != nil {
 		result := errorResult(bashToolName, err)
 		result.Presentation = present("", "")
@@ -130,12 +136,12 @@ func (b bashTool) run(ctx context.Context, args bashArguments, run agent.ToolRun
 	return agent.ToolResult{Output: text, IsError: failed, Presentation: present(output, outcome)}, ctx.Err()
 }
 
-func (b bashTool) runInBackground(args bashArguments, network bool, capture *tailCapture) (agent.ToolResult, error) {
+func (b bashTool) runInBackground(args bashArguments, access sandbox.AccessRequest, capture *tailCapture) (agent.ToolResult, error) {
 	jobs, err := b.background.Start([]background.Job{commandJob(jobDescription(args), capture, func(ctx context.Context) (string, error) {
 		if err := context.Cause(ctx); err != nil {
 			return err.Error(), err
 		}
-		process, err := b.start(args.Command, network, capture)
+		process, err := b.start(args.Command, access, capture)
 		if err != nil {
 			return err.Error(), err
 		}
@@ -256,22 +262,4 @@ func (b bashTool) wait(value *json.Number) (time.Duration, error) {
 		return 0, fmt.Errorf("wait must not exceed %s (requested: %ds)", maximumBashWait, seconds)
 	}
 	return time.Duration(seconds) * time.Second, nil
-}
-
-func (b bashTool) allowNetwork(ctx context.Context, args bashArguments) (bool, error) {
-	switch {
-	case !b.sandboxed():
-		return true, nil
-	case !args.Network:
-		return false, nil
-	}
-
-	allowed, err := b.authorizeNetwork(ctx, args.Command)
-	if err != nil {
-		return false, fmt.Errorf("authorize network access: %w", err)
-	}
-	if !allowed {
-		return false, errors.New("network access denied")
-	}
-	return true, nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/skill"
 )
 
@@ -84,20 +85,20 @@ type Session struct {
 
 	saveMu sync.Mutex
 
-	mu             sync.Mutex
-	transcript     Transcript
-	draft          Draft
-	running        bool
-	interrupted    bool
-	cancel         context.CancelFunc
-	queue          []agent.Content
-	queued         chan struct{}
-	permissions    []*PermissionRequest
-	networkAllowed bool
+	mu          sync.Mutex
+	transcript  Transcript
+	draft       Draft
+	running     bool
+	interrupted bool
+	cancel      context.CancelFunc
+	queue       []agent.Content
+	queued      chan struct{}
+	permissions []*PermissionRequest
+	allowed     sandbox.AccessRequest // for the rest of the session
 }
 
 // New opens a session around a stored conversation. The engine and background
-// jobs that Start hands it may already refer to its AuthorizeNetwork,
+// jobs that Start hands it may already refer to its Authorize,
 // SaveCheckpoint and queued prompts.
 func New(config Config) (*Session, error) {
 	record := config.Handle.Record()

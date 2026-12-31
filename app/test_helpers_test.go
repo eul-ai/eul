@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,9 +15,15 @@ import (
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/keychain"
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal"
 )
+
+func TestMain(m *testing.M) {
+	sandbox.RunHelper()
+	os.Exit(m.Run())
+}
 
 type providerFunction func(context.Context, agent.Request, agent.TextSink) (agent.Response, error)
 
@@ -65,6 +72,7 @@ func testLauncher(t *testing.T, cwd string, runtime *backend.Runtime) *launcher 
 	t.Helper()
 	t.Chdir(cwd)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
 	return newLauncher(Dependencies{
 		Home:     t.TempDir(),
 		Backends: backend.Registry{testBackend("test", runtime)},

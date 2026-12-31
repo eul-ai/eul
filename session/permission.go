@@ -2,7 +2,10 @@ package session
 
 import (
 	"context"
+	"errors"
 	"slices"
+
+	"github.com/eul-ai/eul/sandbox"
 )
 
 type PermissionDecision uint8
@@ -13,35 +16,37 @@ const (
 	PermissionAllowSession
 )
 
-// PermissionRequest asks to run a command with network access.
+var errAccessDenied = errors.New("the user denied this access")
+
+// PermissionRequest asks the user for access that the sandbox does not allow.
 type PermissionRequest struct {
-	Command  string
-	response chan bool
+	sandbox.AccessRequest
+	response chan error
 }
 
-// AuthorizeNetwork asks the user whether command may use the network. It
-// matches tool.NetworkAuthorizer.
-func (s *Session) AuthorizeNetwork(ctx context.Context, command string) (bool, error) {
-	request := &PermissionRequest{Command: command, response: make(chan bool, 1)}
+// Authorize asks the user for access, unless it was allowed for the rest of the
+// session. It is a sandbox.Authorizer.
+func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) error {
+	request := &PermissionRequest{AccessRequest: access, response: make(chan error, 1)}
 
 	s.mu.Lock()
 	switch {
-	case s.networkAllowed:
+	case s.allowed.Covers(access):
 		s.mu.Unlock()
-		return true, nil
+		return nil
 	case s.interrupted:
 		s.mu.Unlock()
-		return false, nil
+		return errAccessDenied
 	}
 	s.permissions = append(s.permissions, request)
 	s.mu.Unlock()
 	s.publish(Update{Kind: UpdatePermissions})
 
 	select {
-	case allowed := <-request.response:
-		return allowed, nil
+	case err := <-request.response:
+		return err
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return ctx.Err()
 	}
 }
 
@@ -53,23 +58,44 @@ func (s *Session) Permissions() []*PermissionRequest {
 	return slices.Clone(s.permissions)
 }
 
-// ResolvePermission answers the first pending request, or all of them when
-// the user allows network access for the rest of the session.
+// ResolvePermission answers the first pending request. Allowing its access for
+// the rest of the session also answers the others that need nothing more.
 func (s *Session) ResolvePermission(decision PermissionDecision) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	count := min(1, len(s.permissions))
-	if decision == PermissionAllowSession {
-		s.networkAllowed = true
-		count = len(s.permissions)
+	if len(s.permissions) == 0 {
+		return
 	}
-	s.answerLocked(count, decision != PermissionDenyOnce)
+
+	request := s.permissions[0]
+	s.permissions = slices.Delete(s.permissions, 0, 1)
+	switch decision {
+	case PermissionDenyOnce:
+		request.response <- errAccessDenied
+	case PermissionAllowOnce:
+		request.response <- nil
+	case PermissionAllowSession:
+		request.response <- nil
+		s.allowLocked(request.AccessRequest)
+	}
 }
 
-func (s *Session) answerLocked(count int, allowed bool) {
-	for _, request := range s.permissions[:count] {
-		request.response <- allowed
+func (s *Session) allowLocked(access sandbox.AccessRequest) {
+	s.allowed.Network = s.allowed.Network || access.Network
+	s.allowed.Write = append(s.allowed.Write, access.Write...)
+
+	s.permissions = slices.DeleteFunc(s.permissions, func(request *PermissionRequest) bool {
+		covered := s.allowed.Covers(request.AccessRequest)
+		if covered {
+			request.response <- nil
+		}
+		return covered
+	})
+}
+
+func (s *Session) denyPermissionsLocked() {
+	for _, request := range s.permissions {
+		request.response <- errAccessDenied
 	}
-	s.permissions = slices.Delete(s.permissions, 0, count)
+	s.permissions = nil
 }

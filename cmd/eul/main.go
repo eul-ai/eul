@@ -15,6 +15,7 @@ import (
 	"github.com/eul-ai/eul/backend/codex"
 	"github.com/eul-ai/eul/backend/opencodego"
 	"github.com/eul-ai/eul/keychain"
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/terminal"
 )
 
@@ -36,6 +37,8 @@ type appRuntime struct {
 }
 
 func main() {
+	sandbox.RunHelper()
+
 	interrupts := make(chan os.Signal, 2)
 	signal.Notify(interrupts, os.Interrupt)
 

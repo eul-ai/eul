@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/sandbox"
 )
 
 func testRun(arguments string) agent.ToolRun {
@@ -25,7 +26,7 @@ func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 	readTool := NewRead(cwd)
 	writeTool := NewWrite(cwd)
 	editTool := NewEdit(cwd)
-	bashTool := NewBash(cwd, nil, nil)
+	bashTool := NewBash(cwd, sandbox.Policy{}, nil)
 
 	tests := []struct {
 		tool       agent.Tool
@@ -35,7 +36,7 @@ func TestCoreToolDefinitionsUseStrictSchemas(t *testing.T) {
 		{tool: readTool, required: []string{"path", "offset", "limit"}, properties: map[string]any{"path": "string", "offset": []any{"integer", "null"}, "limit": []any{"integer", "null"}}},
 		{tool: writeTool, required: []string{"path", "content"}, properties: map[string]any{"path": "string", "content": "string"}},
 		{tool: editTool, required: []string{"path", "old_text", "new_text", "all"}, properties: map[string]any{"path": "string", "old_text": "string", "new_text": "string", "all": "boolean"}},
-		{tool: bashTool, required: []string{"label", "command", "wait", "network"}, properties: map[string]any{"label": "string", "command": "string", "wait": []any{"integer", "null"}, "network": "boolean"}},
+		{tool: bashTool, required: []string{"label", "command", "wait", "network", "write", "unsandboxed"}, properties: map[string]any{"label": "string", "command": "string", "wait": []any{"integer", "null"}, "network": "boolean", "write": "array", "unsandboxed": "boolean"}},
 	}
 	for _, test := range tests {
 		definition := test.tool.Definition()

@@ -14,24 +14,42 @@ import (
 	"unicode/utf8"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/sandbox"
 )
 
-func newTestBash(cwd string) agent.Tool {
-	return NewBash(cwd, func(context.Context, string) (bool, error) {
-		return true, nil
-	}, nil)
+func TestMain(m *testing.M) {
+	sandbox.RunHelper()
+	os.Exit(m.Run())
 }
 
-func TestBashNetworkAccessRequiresApproval(t *testing.T) {
+// answerAll returns a policy for cwd that answers every request with err.
+func answerAll(cwd string, err error) sandbox.Policy {
+	return sandbox.Policy{
+		Writable:   []string{cwd},
+		Cache:      filepath.Join(cwd, "cache"),
+		Authorizer: func(context.Context, sandbox.AccessRequest) error { return err },
+	}
+}
+
+func newTestBash(cwd string) agent.Tool {
+	return NewBash(cwd, answerAll(cwd, nil), nil)
+}
+
+func TestBashAccessRequiresApproval(t *testing.T) {
 	cwd := t.TempDir()
 	marker := filepath.Join(cwd, "started")
 	command := `: > "$EUL_NETWORK_MARKER"`
 	t.Setenv("EUL_NETWORK_MARKER", marker)
 
-	denied := NewBash(cwd, func(context.Context, string) (bool, error) { return false, nil }, nil)
-	result := executeJSON(t, denied, map[string]any{"command": command, "network": true})
-	if !result.IsError {
-		t.Fatalf("result = %+v", result)
+	denied := NewBash(cwd, answerAll(cwd, errors.New("denied")), nil)
+	for _, arguments := range []map[string]any{
+		{"command": command, "network": true},
+		{"command": command, "write": []string{"/"}},
+		{"command": command, "unsandboxed": true},
+	} {
+		if result := executeJSON(t, denied, arguments); !result.IsError || !strings.Contains(result.Output, "denied") {
+			t.Fatalf("arguments = %v, result = %+v", arguments, result)
+		}
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("command started without approval: %v", err)

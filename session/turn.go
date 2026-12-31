@@ -49,7 +49,7 @@ func (s *Session) Interrupt() []agent.Content {
 		s.interrupted = true
 		s.cancel()
 	}
-	s.answerLocked(len(s.permissions), false)
+	s.denyPermissionsLocked()
 	return s.takeQueuedLocked()
 }
 

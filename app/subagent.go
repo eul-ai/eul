@@ -4,22 +4,22 @@ import (
 	"context"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/subagent"
-	"github.com/eul-ai/eul/tool"
 )
 
 const subagentInstructions = "You are a research subagent of a coding agent. Use the available tools to investigate your task, but leave the project and system as you found them; the main agent makes any changes. Your final response is your report. Be concise and report findings clearly."
 
 type subagentRunner struct {
-	provider         agent.Provider
-	authorizeNetwork tool.NetworkAuthorizer
-	config           resolvedConfig
-	contextWindow    int64
-	settings         *agent.Settings
+	provider      agent.Provider
+	policy        sandbox.Policy
+	config        resolvedConfig
+	contextWindow int64
+	settings      *agent.Settings
 }
 
 func (runner subagentRunner) run(ctx context.Context, task subagent.Task, progress func(agent.Usage)) (string, error) {
-	tools := buildToolset(runner.config.WorkingDirectory, subagentToolAccess, runner.authorizeNetwork, nil)
+	tools := buildToolset(runner.config.WorkingDirectory, subagentToolAccess, runner.policy, nil)
 	_, fastMode := runner.settings.Snapshot()
 	engine := agent.New(runner.provider, tools, agent.Options{
 		Model:         runner.config.Model,

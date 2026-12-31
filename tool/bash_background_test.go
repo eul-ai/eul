@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/background"
+	"github.com/eul-ai/eul/sandbox"
 )
 
 const waitForRelease = `while [ ! -e "$EUL_RELEASE" ]; do sleep 0.01; done; `
@@ -21,7 +23,7 @@ func newBackgroundBash(t *testing.T) (bashTool agent.Tool, manager *background.M
 	t.Setenv("EUL_RELEASE", path)
 	manager = background.NewManager(background.Checkpoint{})
 	t.Cleanup(manager.Close)
-	return NewBash(t.TempDir(), nil, manager), manager, func() {
+	return NewBash(t.TempDir(), sandbox.Policy{Unrestricted: true}, manager), manager, func() {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +153,7 @@ func TestBashExitAndCancellationWinOverMoving(t *testing.T) {
 	cancel()
 
 	for range 20 {
-		process, err := bash.start("sleep 60", true, &tailCapture{})
+		process, err := bash.start("sleep 60", sandbox.AccessRequest{Unsandboxed: true}, &tailCapture{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,10 +172,11 @@ func TestBashExitAndCancellationWinOverMoving(t *testing.T) {
 	}
 }
 
-func TestBashDeniedNetworkStartsNoBackgroundCommand(t *testing.T) {
+func TestBashDeniedAccessStartsNoBackgroundCommand(t *testing.T) {
 	manager := background.NewManager(background.Checkpoint{})
 	defer manager.Close()
-	bashTool := NewBash(t.TempDir(), func(context.Context, string) (bool, error) { return false, nil }, manager)
+	cwd := t.TempDir()
+	bashTool := NewBash(cwd, answerAll(cwd, errors.New("denied")), manager)
 
 	result, err := bashTool.Execute(context.Background(), bashRun(t, "true", 0, nil))
 	if err != nil || !result.IsError || manager.Checkpoint().NextID != 0 {
@@ -218,7 +221,7 @@ func TestBackgroundCommandProcessGroupIsKilled(t *testing.T) {
 }
 
 func TestBashWithoutBackgroundIgnoresSteering(t *testing.T) {
-	bashTool := NewBash(t.TempDir(), nil, nil)
+	bashTool := NewBash(t.TempDir(), sandbox.Policy{Unrestricted: true}, nil)
 	result, err := bashTool.Execute(context.Background(), bashRun(t, "sleep 1.3; printf done", 60, closedChannel()))
 	if err != nil || result.IsError || !strings.Contains(result.Output, "done") {
 		t.Fatalf("result = %+v, error = %v", result, err)
