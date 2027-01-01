@@ -138,6 +138,10 @@ func (s *Session) deliverLocked() agent.Content {
 }
 
 func (s *Session) addPromptLocked(content agent.Content) {
+	prompt := content.Text()
+	if strings.TrimSpace(prompt) != "" && description(s.transcript.entries) == "" {
+		s.startTitleLocked(prompt)
+	}
 	s.transcript.AppendUser(content)
 	s.justDenied = false
 }

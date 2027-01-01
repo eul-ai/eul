@@ -80,14 +80,18 @@ func (runner *Runner) Run(ctx context.Context, options Options) (RunOutcome, err
 	if err != nil {
 		return RunOutcome{}, fmt.Errorf("terminal: get size: %w", err)
 	}
-	if err := setTerminalTitle(runner.output, options.Session.Settings().WorkingDirectory); err != nil {
+	if err := setTerminalTitle(runner.output, options.Session.Info().Title, options.Session.Settings().WorkingDirectory); err != nil {
 		return RunOutcome{}, err
 	}
 	return runner.run(ctx, options, width, height)
 }
 
-func setTerminalTitle(output io.Writer, workingDirectory string) error {
-	return writeOutput(output, "\x1b]2;ℯ - %s\x07", replaceControls(filepath.Base(workingDirectory)))
+func setTerminalTitle(output io.Writer, sessionTitle, workingDirectory string) error {
+	title := filepath.Base(workingDirectory)
+	if sessionTitle != "" {
+		title = sessionTitle + " - " + title
+	}
+	return writeOutput(output, "\x1b]2;ℯ - %s\x07", replaceControls(title))
 }
 
 func (runner *Runner) Close() error {

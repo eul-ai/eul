@@ -9,6 +9,7 @@ import (
 	"github.com/eul-ai/eul/reviewer"
 	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/session"
+	"github.com/eul-ai/eul/titler"
 	"github.com/eul-ai/eul/tool"
 )
 
@@ -35,6 +36,11 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		Skills:        config.skills,
 		Warnings:      config.warnings,
 		Prompt:        prompt,
+		Title: titler.Titler{
+			Provider:      provider,
+			Model:         config.Model,
+			ThinkingLevel: model.ClampThinkingLevel(agent.ThinkingOff),
+		}.Title,
 	}
 	if !launcher.noSandbox {
 		saved, err := loadPreferences(launcher.home)

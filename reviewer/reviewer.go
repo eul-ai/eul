@@ -67,32 +67,24 @@ func (r Reviewer) Review(ctx context.Context, entries []session.Entry, access sa
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	response, err := r.Provider.Generate(ctx, agent.Request{
-		Model:         r.Model,
-		ThinkingLevel: r.ThinkingLevel,
-		Instructions:  instructions,
-		Inputs:        []agent.Input{agent.NewTextInput(prompt)},
-		Tools:         []agent.ToolDefinition{decideTool},
-	}, agent.StreamObserver{})
-	if err != nil {
-		return false, failure(err)
-	}
-	return decision(response.ToolCalls)
-}
-
-func failure(err error) string {
-	return clip.SingleLine("failed: "+err.Error(), maxReasonBytes)
-}
-
-func decision(calls []agent.ToolCall) (allowed bool, reason string) {
 	var answer struct {
 		Allow  bool   `json:"allow"`
 		Reason string `json:"reason"`
 	}
-	if len(calls) != 1 || calls[0].Name != decideTool.Name || json.Unmarshal(calls[0].Arguments, &answer) != nil {
-		return false, "no answer"
+	err = agent.Ask(ctx, r.Provider, agent.Request{
+		Model:         r.Model,
+		ThinkingLevel: r.ThinkingLevel,
+		Instructions:  instructions,
+		Inputs:        []agent.Input{agent.NewTextInput(prompt)},
+	}, decideTool, &answer)
+	if err != nil {
+		return false, failure(err)
 	}
 	return answer.Allow, clip.SingleLine(answer.Reason, maxReasonBytes)
+}
+
+func failure(err error) string {
+	return clip.SingleLine("failed: "+err.Error(), maxReasonBytes)
 }
 
 // prompt is a single JSON object, so that no text in it can pose as another

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -107,6 +108,48 @@ func TestNewAgentSessionWiresRuntimeUsage(t *testing.T) {
 	}
 	if !transcriptHas(wired, session.EntryNotice, filepath.ToSlash(brokenSkill)) {
 		t.Fatal("skill warning was not shown")
+	}
+}
+
+func TestSessionModelTitlesSession(t *testing.T) {
+	var titled agent.Request
+	runtime := testBackendRuntime(emptyProvider())
+	runtime.Provider = providerFunction(func(_ context.Context, request agent.Request, _ agent.TextSink) (agent.Response, error) {
+		if len(request.Tools) != 1 {
+			return agent.Response{Text: "done"}, nil
+		}
+		titled = request
+		return agent.Response{ToolCalls: []agent.ToolCall{{Name: "set_title", Arguments: json.RawMessage(`{"title":"Fix the login"}`)}}}, nil
+	})
+	cwd := t.TempDir()
+	launcher := testLauncher(t, cwd, runtime)
+	opened := startTestSession(t, launcher, session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
+	if _, err := opened.Send(agent.TextContent("login is broken")); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		update, err := opened.next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if update.Kind == session.UpdateTitle {
+			break
+		}
+	}
+	if err := opened.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed, err := launcher.resume(context.Background(), cwd, opened.Info().ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	if title := resumed.Info().Title; title != "Fix the login" {
+		t.Fatalf("resumed title = %q", title)
+	}
+	if titled.Model != "model" || titled.ThinkingLevel != agent.ThinkingOff || titled.Inputs[0].PlainText() != "login is broken" {
+		t.Fatalf("title request = %+v", titled)
 	}
 }
 

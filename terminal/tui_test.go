@@ -24,14 +24,30 @@ func TestScreenModesRestoreEnhancedKeyboardReporting(t *testing.T) {
 	}
 }
 
-func TestSetTerminalTitleUsesWorkingDirectoryName(t *testing.T) {
-	var output bytes.Buffer
-	if err := setTerminalTitle(&output, filepath.Join("home", "daniel", "Code", "eul")); err != nil {
-		t.Fatal(err)
+func TestTerminalTitleNamesSessionAndDirectory(t *testing.T) {
+	directory := filepath.Join("home", "daniel", "Code", "eul")
+	for _, test := range []struct{ session, want string }{
+		{want: "\x1b]2;ℯ - eul\x07"},
+		{session: "Fix the \x1blogin", want: "\x1b]2;ℯ - Fix the  login - eul\x07"},
+	} {
+		var output bytes.Buffer
+		if err := setTerminalTitle(&output, test.session, directory); err != nil {
+			t.Fatal(err)
+		}
+		if got := output.String(); got != test.want {
+			t.Errorf("terminal title = %q, want %q", got, test.want)
+		}
 	}
-	got := output.String()
-	if !strings.HasPrefix(got, "\x1b]2;") || !strings.Contains(got, filepath.Base(filepath.Join("home", "daniel", "Code", "eul"))) || !strings.HasSuffix(got, "\x07") {
-		t.Fatalf("terminal title = %q", got)
+}
+
+func TestSessionTitleUpdatesTerminalTitle(t *testing.T) {
+	fake := newFakeSession()
+	fake.settings.WorkingDirectory = filepath.Join("home", "daniel", "Code", "eul")
+	terminal := newTestTerminal(t, 80, 24, fake)
+	terminal.output.Reset()
+	terminal.receive(session.Update{Kind: session.UpdateTitle, Title: "Fix the login"})
+	if got := terminal.output.String(); !strings.Contains(got, "Fix the login - eul\x07") {
+		t.Fatalf("output = %q", got)
 	}
 }
 

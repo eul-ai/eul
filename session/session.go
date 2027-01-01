@@ -22,6 +22,7 @@ const (
 	UpdateDelivered
 	UpdateBackground
 	UpdatePermissions
+	UpdateTitle
 	UpdateSettled
 )
 
@@ -31,6 +32,7 @@ type Update struct {
 	Kind       UpdateKind
 	Event      agent.Event
 	Background background.Status
+	Title      string
 	Err        error
 }
 
@@ -45,6 +47,7 @@ type Config struct {
 	Skills        []skill.Skill
 	Warnings      []string
 	Prompt        string
+	Title         Title
 	Review        Review
 	AutoMode      bool
 	SaveAutoMode  func(enabled bool) error
@@ -53,6 +56,7 @@ type Config struct {
 // Info describes the session as it was opened.
 type Info struct {
 	ID            string
+	Title         string
 	Model         backend.ModelMetadata
 	ContextTokens int64
 	Skills        []skill.Skill
@@ -80,6 +84,7 @@ type Session struct {
 	agentSettings *agent.Settings
 	goal          *agent.Goal
 	usage         func(context.Context) (backend.AccountUsage, error)
+	title         Title
 	review        Review
 	saveAutoMode  func(bool) error
 	engine        *agent.Engine
@@ -96,6 +101,7 @@ type Session struct {
 	running     bool
 	interrupted bool
 	cancel      context.CancelFunc
+	cancelTitle context.CancelFunc
 	queue       []agent.Content
 	queued      chan struct{}
 	permissions []*PermissionRequest
@@ -116,6 +122,7 @@ func New(config Config) (*Session, error) {
 	s := &Session{
 		info: Info{
 			ID:            record.ID,
+			Title:         record.Description,
 			Model:         config.Model,
 			ContextTokens: record.Agent.ContextUsage.TotalTokens,
 			Skills:        config.Skills,
@@ -131,6 +138,7 @@ func New(config Config) (*Session, error) {
 		agentSettings: config.AgentSettings,
 		goal:          config.Goal,
 		usage:         config.Usage,
+		title:         config.Title,
 		review:        config.Review,
 		saveAutoMode:  config.SaveAutoMode,
 		autoMode:      config.AutoMode,
@@ -252,6 +260,9 @@ func (s *Session) Close() error {
 		s.interrupted = true
 		s.cancel()
 	}
+	if s.cancelTitle != nil {
+		s.cancelTitle()
+	}
 	s.mu.Unlock()
 	close(s.closing)
 	s.workers.Wait()
@@ -317,7 +328,7 @@ func (s *Session) backgroundUpdate() Update {
 	return Update{Kind: UpdateBackground, Background: status}
 }
 
-// saveIdle persists background changes between turns. Its errors are not
+// saveIdle persists changes made between turns. Its errors are not
 // reported, because every later save rewrites the whole session.
 func (s *Session) saveIdle() {
 	s.saveMu.Lock()

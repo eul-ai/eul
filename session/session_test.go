@@ -47,6 +47,9 @@ func openConfiguredSession(t *testing.T, config Config, provider agent.Provider)
 	t.Helper()
 	config.History = NewHistory(t.TempDir())
 	config.AgentSettings = agent.NewSettings(agent.ThinkingMedium, false)
+	if config.Title == nil {
+		config.Title = func(context.Context, string) (string, error) { return "", nil }
+	}
 	conversation, err := New(config)
 	if err != nil {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/background"
@@ -268,10 +269,17 @@ func description(entries []Entry) string {
 		if prompt == "" {
 			continue
 		}
-		line, _, _ := strings.Cut(prompt, "\n")
-		return clip.SingleLine(strings.TrimSpace(line), maxDescriptionBytes)
+		lines := strings.Split(prompt, "\n")
+		readable := max(0, slices.IndexFunc(lines, hasWord))
+		return clip.SingleLine(lines[readable], maxDescriptionBytes)
 	}
 	return ""
+}
+
+func hasWord(line string) bool {
+	return strings.ContainsFunc(line, func(character rune) bool {
+		return unicode.IsLetter(character) || unicode.IsDigit(character)
+	})
 }
 
 // toolResultOutcome is empty for a success that needs no remark. An error

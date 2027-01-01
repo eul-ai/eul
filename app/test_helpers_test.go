@@ -50,9 +50,21 @@ func testCatalog(models ...string) map[string]backend.ModelMetadata {
 	return catalog
 }
 
+// untitledProvider keeps title requests away from the provider under test.
+type untitledProvider struct {
+	agent.Provider
+}
+
+func (provider untitledProvider) Generate(ctx context.Context, request agent.Request, observer agent.StreamObserver) (agent.Response, error) {
+	if len(request.Tools) == 1 && request.Tools[0].Name == "set_title" {
+		return agent.Response{}, nil
+	}
+	return provider.Provider.Generate(ctx, request, observer)
+}
+
 func testBackendRuntime(provider agent.Provider) *backend.Runtime {
 	return &backend.Runtime{
-		Provider: provider,
+		Provider: untitledProvider{provider},
 		Catalog:  testCatalog("model", "main-model", "other-model"),
 	}
 }

@@ -150,6 +150,8 @@ func (c *tuiController) handleUpdate(ctx context.Context, update session.Update)
 		if c.model.permission.active() {
 			c.model.selection = textSelection{}
 		}
+	case session.UpdateTitle:
+		return false, setTerminalTitle(c.output, update.Title, c.model.session.Settings().WorkingDirectory)
 	case session.UpdateSettled:
 		return c.handleSettled(ctx, update.Err)
 	}

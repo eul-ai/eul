@@ -121,6 +121,19 @@ func TestDescriptionUsesFirstPromptLine(t *testing.T) {
 	}
 }
 
+func TestDescriptionSkipsLinesWithoutWords(t *testing.T) {
+	for _, test := range []struct{ prompt, want string }{
+		{prompt: "────────\n\n  error: no such file  \n────────", want: "error: no such file"},
+		{prompt: "???\n!!!", want: "???"},
+	} {
+		var transcript Transcript
+		transcript.AppendUser(agent.TextContent(test.prompt))
+		if description := description(transcript.entries); description != test.want {
+			t.Errorf("description = %q, want %q", description, test.want)
+		}
+	}
+}
+
 func TestDescriptionOfImageOnlyPrompt(t *testing.T) {
 	var transcript Transcript
 	transcript.AppendUser(agent.Content{{Kind: agent.ContentPartImage, Image: &agent.Image{MediaType: "image/png"}}})
