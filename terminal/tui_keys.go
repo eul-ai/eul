@@ -14,6 +14,13 @@ import (
 )
 
 func (c *tuiController) handleKey(ctx context.Context, key keys.Event) (bool, error) {
+	if key.Code == keys.MouseInput {
+		c.mouse = key.Mouse
+		if key.Mouse.Kind == keys.MouseMove {
+			return false, c.updatePointer()
+		}
+	}
+
 	c.dirty = true
 	defer c.shareDraft()
 

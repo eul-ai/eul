@@ -35,6 +35,24 @@ type cellRange struct {
 	end   int
 }
 
+func (c *tuiController) updatePointer() error {
+	pointing := c.openURL != nil && c.setup == nil && !c.model.permission.active() &&
+		c.renderer.frame.linkAt(c.mouse) != ""
+	if pointing == c.pointing {
+		return nil
+	}
+
+	shape := resetPointer
+	if pointing {
+		shape = linkPointer
+	}
+	if err := writeOutput(c.output, "%s", shape); err != nil {
+		return err
+	}
+	c.pointing = pointing
+	return nil
+}
+
 func (frame terminalFrame) linkAt(event keys.Mouse) string {
 	if event.Row < 0 || event.Row >= len(frame.rows) || event.Column < 0 {
 		return ""

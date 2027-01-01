@@ -13,6 +13,7 @@ import (
 	"github.com/eul-ai/eul/filesearch"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/terminal/clipboard"
+	"github.com/eul-ai/eul/terminal/keys"
 )
 
 type tuiController struct {
@@ -21,6 +22,8 @@ type tuiController struct {
 	output             io.Writer
 	loadSetup          func() (Setup, error)
 	openURL            func(string) error
+	mouse              keys.Mouse
+	pointing           bool
 	setup              *setupScreen
 	usageResults       chan providerUsageMessage
 	usageLoading       bool
@@ -41,6 +44,7 @@ func newTUIController(model *tuiModel, output io.Writer) *tuiController {
 		model:              model,
 		renderer:           &tuiRenderer{},
 		output:             output,
+		mouse:              keys.Mouse{Row: -1},
 		usageResults:       make(chan providerUsageMessage, 1),
 		readClipboardImage: clipboard.ReadImage,
 		clipboardImages:    make(chan clipboardImage, maxAttachedImages),
@@ -264,5 +268,5 @@ func (c *tuiController) render() error {
 	c.renderer.commit(frame)
 	c.dirty = false
 	c.forceRedraw = false
-	return nil
+	return c.updatePointer()
 }

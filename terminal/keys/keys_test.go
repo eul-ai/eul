@@ -105,11 +105,12 @@ func TestDecoderHandlesSGRMouseEvents(t *testing.T) {
 	if events := d.feed([]byte("\x1b[<0;10"), false); len(events) != 0 {
 		t.Fatalf("partial mouse events = %+v", events)
 	}
-	events := d.feed([]byte(";5M\x1b[<32;12;7M\x1b[<0;12;7m\x1b[<64;3;4M\x1b[<65;3;4M"), false)
+	events := d.feed([]byte(";5M\x1b[<32;12;7M\x1b[<0;12;7m\x1b[<35;13;8M\x1b[<64;3;4M\x1b[<65;3;4M"), false)
 	assertEvents(t, events, []Event{
 		{Code: MouseInput, Mouse: Mouse{Kind: MousePress, Column: 9, Row: 4}},
 		{Code: MouseInput, Mouse: Mouse{Kind: MouseDrag, Column: 11, Row: 6}},
 		{Code: MouseInput, Mouse: Mouse{Kind: MouseRelease, Column: 11, Row: 6}},
+		{Code: MouseInput, Mouse: Mouse{Kind: MouseMove, Column: 12, Row: 7}},
 		{Code: MouseInput, Mouse: Mouse{Kind: MouseWheelUp, Column: 2, Row: 3}},
 		{Code: MouseInput, Mouse: Mouse{Kind: MouseWheelDown, Column: 2, Row: 3}},
 	})
@@ -122,8 +123,9 @@ func TestDecoderHandlesSGRMouseEvents(t *testing.T) {
 	if events := d.feed([]byte("\x1b[M`#"), false); len(events) != 0 {
 		t.Fatalf("partial X10 mouse events = %+v", events)
 	}
-	assertEvents(t, d.feed([]byte("$"), false), []Event{
+	assertEvents(t, d.feed([]byte("$\x1b[MC#$"), false), []Event{
 		{Code: MouseInput, Mouse: Mouse{Kind: MouseWheelUp, Column: 2, Row: 3}},
+		{Code: MouseInput, Mouse: Mouse{Kind: MouseMove, Column: 2, Row: 3}},
 	})
 }
 

@@ -34,6 +34,55 @@ func TestReverseSplitsRunsAtCells(t *testing.T) {
 	}
 }
 
+func TestHoverChangesOnlyTheMousePointer(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 10, nil)
+	terminal.controller.openURL = func(string) error {
+		t.Fatal("hover opened a link")
+		return nil
+	}
+	terminal.append(session.EntryAssistant, "[docs](https://example.com) next")
+	terminal.render()
+
+	for _, test := range []struct {
+		column int
+		want   string
+	}{
+		{0, ""},
+		{1, "\x1b]22;pointer\x1b\\"},
+		{4, ""},
+		{5, "\x1b]22;\x1b\\"},
+		{6, ""},
+	} {
+		terminal.output.Reset()
+		move := keys.Mouse{Kind: keys.MouseMove, Column: test.column, Row: 1}
+		exit, err := terminal.controller.handleKey(t.Context(), keys.Event{Code: keys.MouseInput, Mouse: move})
+		if err != nil || exit || terminal.controller.dirty {
+			t.Fatalf("move to column %d: exit=%t dirty=%t error=%v", test.column, exit, terminal.controller.dirty, err)
+		}
+		if got := terminal.output.String(); got != test.want {
+			t.Fatalf("column %d: output = %q, want %q", test.column, got, test.want)
+		}
+	}
+}
+
+func TestPointerFollowsLinksWhenScrolling(t *testing.T) {
+	terminal := newScrollTerminal(t)
+	terminal.controller.openURL = func(string) error { return nil }
+	terminal.append(session.EntryAssistant, "[docs](https://example.com)")
+	terminal.render()
+	row := terminal.frame().layout.conversationHeight - 1
+	terminal.mouse(keys.MouseMove, 1, row)
+
+	up := terminal.drawn(func() { terminal.mouse(keys.MouseWheelUp, 1, row) })
+	if !strings.Contains(up, resetPointer) {
+		t.Fatalf("scrolling off link did not reset pointer: %q", up)
+	}
+	down := terminal.drawn(func() { terminal.mouse(keys.MouseWheelDown, 1, row) })
+	if !strings.Contains(down, linkPointer) {
+		t.Fatalf("scrolling onto link did not set pointer: %q", down)
+	}
+}
+
 func TestClickLinkOpensButDragCopies(t *testing.T) {
 	terminal := newTestTerminal(t, 40, 10, nil)
 	const url = "https://example.com/docs"
@@ -346,12 +395,12 @@ func TestPermissionRequestEndsDrag(t *testing.T) {
 }
 
 func TestFullScreenModeEnablesAndDisablesMouseReporting(t *testing.T) {
-	for _, sequence := range []string{"\x1b[?1000h", "\x1b[?1002h", "\x1b[?1006h"} {
+	for _, sequence := range []string{"\x1b[?1003h", "\x1b[?1006h"} {
 		if !strings.Contains(enterScreen, sequence) {
 			t.Fatalf("enter screen is missing %q", sequence)
 		}
 	}
-	for _, sequence := range []string{"\x1b[?1006l", "\x1b[?1002l", "\x1b[?1000l"} {
+	for _, sequence := range []string{"\x1b[?1006l", "\x1b[?1003l", "\x1b]22;\x1b\\"} {
 		if !strings.Contains(leaveScreen, sequence) {
 			t.Fatalf("leave screen is missing %q", sequence)
 		}

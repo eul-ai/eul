@@ -60,6 +60,8 @@ func matchMouse(size, button int, released bool, column, row int) match {
 		mouse.Kind = MouseWheelUp
 	case wheel && button&3 == 1:
 		mouse.Kind = MouseWheelDown
+	case button&32 != 0 && button&3 == 3:
+		mouse.Kind = MouseMove
 	case released:
 		mouse.Kind = MouseRelease
 	case button&3 != 0:

@@ -56,6 +56,7 @@ type MouseKind uint8
 
 const (
 	MousePress MouseKind = iota
+	MouseMove
 	MouseDrag
 	MouseRelease
 	MouseWheelUp

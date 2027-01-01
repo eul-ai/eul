@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	enableMouse             = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
-	disableMouse            = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
+	enableMouse             = "\x1b[?1003h\x1b[?1006h"
+	disableMouse            = "\x1b[?1006l\x1b[?1003l" + resetPointer
+	linkPointer             = "\x1b]22;pointer\x1b\\"
+	resetPointer            = "\x1b]22;\x1b\\"
 	enterScreen             = "\x1b[?1049h\x1b[?2004h\x1b[>1u" + enableMouse + "\x1b[2J\x1b[H"
 	leaveScreen             = ansiEndSynchronizedOutput + disableMouse + "\x1b[<u\x1b[?2004l\x1b[?25h\x1b[?1049l"
 	providerUsageTimeout    = 10 * time.Second
@@ -197,7 +199,10 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 			return RunOutcome{}, err
 		}
 		if exit {
-			return controller.outcome, nil
+			if controller.pointing && controller.outcome.Action != RunExit {
+				err = writeOutput(runner.output, resetPointer)
+			}
+			return controller.outcome, err
 		}
 		if controller.dirty && renderClock == nil {
 			renderTimer.Reset(renderDelay)
@@ -233,6 +238,7 @@ func (runner *Runner) runSetup(ctx context.Context, screen *setupScreen, interru
 		}
 		renderer.commit(frame)
 
+	wait:
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -244,6 +250,9 @@ func (runner *Runner) runSetup(ctx context.Context, screen *setupScreen, interru
 				return fmt.Errorf("terminal: get size: %w", err)
 			}
 		case key := <-runner.keys:
+			if key.Code == keys.MouseInput && key.Mouse.Kind == keys.MouseMove {
+				goto wait
+			}
 			if key.Fatal {
 				return fmt.Errorf("terminal: read input: %w", key.Err)
 			}
