@@ -221,6 +221,27 @@ func TestAutoModeOffAsksWithoutReview(t *testing.T) {
 	conversation.ResolvePermission(false)
 }
 
+func TestAutoModeOffDuringReviewAsksUser(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	conversation, _ := openReviewedSession(t, func(sandbox.AccessRequest) (bool, string) {
+		close(started)
+		<-release
+		return true, ""
+	})
+	push := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
+	<-started
+	if err := conversation.SetAutoMode(false); err != nil {
+		t.Fatal(err)
+	}
+
+	close(release)
+	awaitPermissions(t, conversation, 1)
+	conversation.ResolvePermission(false)
+	if err := awaitAuthorization(t, push); !errors.Is(err, errAccessDenied) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestCancellationDuringReviewDoesNotAsk(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	conversation, _ := openReviewedSession(t, func(sandbox.AccessRequest) (bool, string) {

@@ -48,8 +48,15 @@ type Reviewer struct {
 type input struct {
 	AgentsMD string                `json:"agents_md,omitempty"`
 	UserGoal string                `json:"user_goal,omitempty"`
-	History  []map[string]any      `json:"history"`
+	History  []historyEntry        `json:"history"`
 	Request  sandbox.AccessRequest `json:"agent_request"`
+}
+
+type historyEntry struct {
+	User      string          `json:"user,omitempty"`
+	Tool      string          `json:"tool,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+	Outcome   string          `json:"outcome,omitempty"`
 }
 
 func (r Reviewer) Review(ctx context.Context, entries []session.Entry, access sandbox.AccessRequest) (allowed bool, reason string) {
@@ -104,34 +111,35 @@ func (r Reviewer) prompt(entries []session.Entry, access sandbox.AccessRequest) 
 	return encoded.String(), err
 }
 
-func history(entries []session.Entry) []map[string]any {
-	var kept []map[string]any
+// history leaves out older actions when there are too many, but never pending
+// ones, because the request comes from one of those.
+func history(entries []session.Entry) []historyEntry {
+	var kept []historyEntry
 	size := 0
 	for _, entry := range slices.Backward(entries) {
 		switch {
 		case entry.Kind == session.EntryUser:
-			kept = append(kept, map[string]any{"user": entry.Text})
+			kept = append(kept, historyEntry{User: entry.Text})
 			continue
 		case entry.Call.Arguments == nil:
 			continue
 		}
 
-		size += len(entry.Call.Arguments)
+		action := historyEntry{Tool: entry.Call.Name, Arguments: entry.Call.Arguments}
+		switch entry.Kind {
+		case session.EntryToolPending:
+			action.Outcome = "pending"
+			kept = append(kept, action)
+			continue
+		case session.EntryToolError:
+			action.Outcome = entry.Tool.Outcome
+		}
+
+		size += len(action.Arguments)
 		if size <= maxActionsBytes {
-			kept = append(kept, action(entry))
+			kept = append(kept, action)
 		}
 	}
 	slices.Reverse(kept)
 	return kept
-}
-
-func action(entry session.Entry) map[string]any {
-	action := map[string]any{entry.Call.Name: entry.Call.Arguments}
-	switch entry.Kind {
-	case session.EntryToolPending:
-		action["outcome"] = "pending"
-	case session.EntryToolError:
-		action["outcome"] = entry.Tool.Outcome
-	}
-	return action
 }

@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -184,6 +185,34 @@ func TestPermissionShowsFoldersBeforeLongCommand(t *testing.T) {
 	terminal := newTestTerminal(t, 72, 14, nil)
 	terminal.requestAccess(sandbox.AccessRequest{Subject: strings.Repeat("command ", 200), Network: true, Write: []string{"/first", "/second"}})
 	terminal.requireScreen("/first", "/second", "command", "network access")
+}
+
+func TestManyPermissionFoldersScroll(t *testing.T) {
+	terminal := newTestTerminal(t, 72, 14, nil)
+	folders := make([]string, 60)
+	for index := range folders {
+		folders[index] = fmt.Sprintf("/folder-%02d", index)
+	}
+	terminal.requestAccess(sandbox.AccessRequest{Subject: "first\nsecond\nthird", Write: folders})
+	terminal.requireScreen("first", folders[0], "more lines")
+
+	unwrapped := func() string { return strings.Join(strings.Fields(terminal.screen()), "") }
+	seen := unwrapped()
+	for range folders {
+		terminal.press(keys.PageDown)
+		seen += unwrapped()
+	}
+	for _, want := range append(folders, "second", "third") {
+		if !strings.Contains(seen, want) {
+			t.Fatalf("%q was never visible", want)
+		}
+	}
+	terminal.requireScreen("third", folders[len(folders)-1], "Allow", "Deny")
+
+	for range folders {
+		terminal.press(keys.PageUp)
+	}
+	terminal.requireScreen("first", folders[0])
 }
 
 func TestUnsandboxedPermissionWarns(t *testing.T) {

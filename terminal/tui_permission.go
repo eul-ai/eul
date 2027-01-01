@@ -84,9 +84,9 @@ func (p *permissionPrompt) handleKey(key keys.Event, width, height int) (allow, 
 }
 
 func (p *permissionPrompt) scrollPages(pages, width, height int) {
-	rows := p.layout(width, height).commandRows
-	maximum := max(0, len(p.command(width))-rows)
-	p.scroll = max(0, min(maximum, p.scroll+pages*max(1, rows-1)))
+	layout := p.layout(width, height)
+	maximum := max(len(p.command(width))-layout.commandRows, len(layout.notes)-layout.noteRows)
+	p.scroll = max(0, min(maximum, p.scroll+pages*max(1, layout.commandRows-1)))
 }
 
 func permissionNeed(request sandbox.AccessRequest) string {
@@ -166,7 +166,7 @@ func (p *permissionPrompt) layout(width, height int) permissionLayout {
 func (p *permissionPrompt) render(width, height int) []styledLine {
 	layout := p.layout(width, height)
 	lines := linesFrom(p.command(width), p.scroll, layout.commandRows)
-	lines = append(lines, linesFrom(layout.notes, 0, layout.noteRows)...)
+	lines = append(lines, linesFrom(layout.notes, p.scroll, layout.noteRows)...)
 	return append(lines, p.renderOptions(width, layout.optionRows)...)
 }
 

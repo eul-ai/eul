@@ -45,7 +45,7 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 		s.mu.Unlock()
 		return errAccessDenied
 	}
-	if allowed && !s.justDenied {
+	if allowed && s.autoMode && !s.justDenied {
 		s.transcript.autoApprove(agent.CallID(ctx))
 		s.mu.Unlock()
 		return nil
