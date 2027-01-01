@@ -19,30 +19,37 @@ const (
 )
 
 type permissionOption struct {
-	decision    session.PermissionDecision
-	label       string
-	keyIndex    int
-	description string
+	decision   session.PermissionDecision
+	label      string
+	shortLabel string
+	keyWord    string
 }
 
 func (option permissionOption) key() string {
-	return strings.ToLower(option.label[option.keyIndex : option.keyIndex+1])
+	return strings.ToLower(option.keyWord[:1])
 }
 
 // permissionOptions leaves out allowing for the session when the request is to
 // run without the sandbox, which takes a new approval every time.
 func permissionOptions(request sandbox.AccessRequest) []permissionOption {
-	once := permissionOption{decision: session.PermissionAllowOnce, label: "Allow once"}
-	deny := permissionOption{decision: session.PermissionDenyOnce, label: "Deny"}
+	once := permissionOption{decision: session.PermissionAllowOnce, label: "Allow once", keyWord: "Allow"}
+	deny := permissionOption{decision: session.PermissionDenyOnce, label: "Deny", keyWord: "Deny"}
 	if request.Unsandboxed {
-		once.description = "it can change and reach everything you can"
 		return []permissionOption{once, deny}
 	}
+
+	var access []string
+	if request.Network {
+		access = append(access, "network access")
+	}
+	if len(request.Write) > 0 {
+		access = append(access, "changes in "+permissionFolders(request))
+	}
 	return []permissionOption{once, {
-		decision:    session.PermissionAllowSession,
-		label:       "Allow for this session",
-		keyIndex:    len("Allow for this "),
-		description: "also later commands and file changes",
+		decision:   session.PermissionAllowSession,
+		label:      "Allow " + strings.Join(access, " and ") + " for this session",
+		shortLabel: "Allow for this session",
+		keyWord:    "session",
 	}, deny}
 }
 
@@ -111,22 +118,25 @@ func (p *permissionPrompt) scrollPages(pages, width, height int) {
 }
 
 func permissionNeed(request sandbox.AccessRequest) string {
-	folders := make([]string, len(request.Write))
-	for index, folder := range request.Write {
-		folders[index] = shortenHome(folder)
-	}
-	write := "to change files in " + strings.Join(folders, ", ")
-
+	write := "to change files in " + permissionFolders(request)
 	switch {
 	case request.Unsandboxed:
-		return "Needs to run without the sandbox"
-	case request.Network && len(folders) > 0:
+		return "Needs to run without the sandbox, so it can change and reach everything you can"
+	case request.Network && len(request.Write) > 0:
 		return "Needs network access and " + write
 	case request.Network:
 		return "Needs network access"
 	default:
 		return "Needs " + write
 	}
+}
+
+func permissionFolders(request sandbox.AccessRequest) string {
+	folders := make([]string, len(request.Write))
+	for index, folder := range request.Write {
+		folders[index] = replaceControls(shortenHome(folder))
+	}
+	return strings.Join(folders, ", ")
 }
 
 func shortenHome(path string) string {
@@ -241,20 +251,19 @@ func permissionText(content string, style lineStyle, width, reserved int) []styl
 }
 
 func (p *permissionPrompt) renderOptions(width, height int) []styledLine {
-	widest := 0
-	for _, option := range p.options.items {
-		if option.description != "" {
-			widest = max(widest, len(option.label))
-		}
-	}
+	available := contentWidth(width, contentColumn(width, pickerMarker))
 	return renderPickerRows(p.options, width, height, func(option permissionOption, _ int, style text.Style) styledLine {
-		before, key, after := option.label[:option.keyIndex], option.label[option.keyIndex:option.keyIndex+1], option.label[option.keyIndex+1:]
+		label := option.label
+		if option.shortLabel != "" && text.Width(label) > available {
+			label = option.shortLabel
+		}
+		key := strings.LastIndex(label, option.keyWord)
 		underlined := style
 		underlined.Underline = true
-		spans := []text.Span{{Text: before, Style: style}, {Text: key, Style: underlined}, {Text: after, Style: style}}
-		if option.description != "" {
-			spans = append(spans, mutedSpan(strings.Repeat(" ", widest-len(option.label)+3)+option.description))
-		}
-		return styledLine{spans: spans}
+		return styledLine{spans: []text.Span{
+			{Text: label[:key], Style: style},
+			{Text: label[key : key+1], Style: underlined},
+			{Text: label[key+1:], Style: style},
+		}}
 	})
 }

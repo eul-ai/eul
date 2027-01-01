@@ -166,7 +166,7 @@ func TestPermissionFitsEveryHeight(t *testing.T) {
 			terminal.requireScreen("git push origin main")
 		}
 		if height >= 8 {
-			terminal.requireScreen("network access", "Allow for this session", "Deny")
+			terminal.requireScreen("Needs network access", "Allow network access for this session", "Deny")
 		}
 		if rows := len(terminal.frame().rows); rows != height {
 			t.Fatalf("height %d drew %d rows", height, rows)
@@ -178,7 +178,17 @@ func TestPermissionShortensHome(t *testing.T) {
 	t.Setenv("HOME", "/home/user")
 	terminal := newTestTerminal(t, 80, 24, nil)
 	terminal.requestAccess(sandbox.AccessRequest{Subject: "/home/user/.config/app.json", Write: []string{"/home/user/.config", "/home/username"}})
-	terminal.requireScreen(" ~/.config/app.json", "~/.config, /home/username")
+	terminal.requireScreen(" ~/.config/app.json", "changes in ~/.config, /home/username for this session")
+}
+
+func TestSessionPermissionStaysClearInNarrowWindow(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 24, nil)
+	terminal.requestAccess(sandbox.AccessRequest{Subject: "make", Write: []string{"/opt/a-rather-long-name\nfor-a-folder"}})
+	terminal.requireScreen("Allow for this session")
+	terminal.typeText("s")
+	if want := []session.PermissionDecision{session.PermissionAllowSession}; !slices.Equal(terminal.session.decisions, want) {
+		t.Fatalf("decisions = %v, want %v", terminal.session.decisions, want)
+	}
 }
 
 func TestPermissionShowsFoldersBeforeLongCommand(t *testing.T) {
