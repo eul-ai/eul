@@ -44,16 +44,13 @@ go install github.com/eul-ai/eul/cmd/eul@latest
 Then run `eul` in your project. It asks for a provider and a model the first time,
 and `/config` changes them later.
 
-## Safety and limitations
+## Safety
 
-- Tools can change files in your project and the temp folders. They need approval
-  to change other files, use the network, or run without the sandbox.
-- In auto mode, which is on by default, a model approves what follows from your
-  messages or `AGENTS.md`, and Eul asks you about the rest. The model can make
-  mistakes. Use `/auto` to turn it off and decide everything yourself.
-- Tools can read every file your account can, including credentials.
-- On Linux, the sandbox needs kernel 6.12 or later. Use `--no-sandbox` to turn it
-  and all prompts off.
-- Saved sessions can contain prompts, source code, and tool output. They are
-  protected with local filesystem permissions but are not encrypted at rest.
-- Canceling a turn does not undo tool side effects that already occurred.
+Tools can read all your files, but only change your project and the temp folders,
+and they have no network access. Anything else needs approval.
+
+By default, a model approves requests that fit what you or `AGENTS.md` asked for,
+and you decide on the rest. Use `/auto` to decide on all of them yourself.
+
+On Linux, the sandbox needs kernel 6.12 or later. `--no-sandbox` turns it and all
+prompts off.
