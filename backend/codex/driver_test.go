@@ -38,10 +38,10 @@ func TestReviewerIsUsableButNotListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := opened.Model(opened.Reviewer); opened.Reviewer == "" || err == nil {
-		t.Fatalf("reviewer = %q, listed = %t", opened.Reviewer, err == nil)
+	if _, err := opened.Model(opened.ReviewerModel); opened.ReviewerModel == "" || err == nil {
+		t.Fatalf("reviewer = %q, listed = %t", opened.ReviewerModel, err == nil)
 	}
-	request := agent.Request{Model: opened.Reviewer, ThinkingLevel: agent.ThinkingLow}
+	request := agent.Request{Model: opened.ReviewerModel, ThinkingLevel: agent.ThinkingLow}
 	if _, err := opened.Provider.(provider).codec.Options(request); err != nil {
 		t.Fatal(err)
 	}

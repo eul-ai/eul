@@ -47,7 +47,7 @@ func open(ctx context.Context, home string, httpClient *http.Client) (*backend.R
 		Usage: func(ctx context.Context) (backend.AccountUsage, error) {
 			return loadUsage(ctx, manager, httpClient)
 		},
-		Catalog:  models,
-		Reviewer: reviewerModel,
+		Catalog:       models,
+		ReviewerModel: reviewerModel,
 	}, nil
 }

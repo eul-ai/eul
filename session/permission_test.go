@@ -156,7 +156,6 @@ func TestAuthorizeHonorsCancellation(t *testing.T) {
 	}
 }
 
-// openReviewedSession reviews requests with answer and counts them.
 func openReviewedSession(t *testing.T, answer func(sandbox.AccessRequest) (bool, string)) (*Session, *atomic.Int32) {
 	t.Helper()
 	reviews := &atomic.Int32{}
@@ -184,7 +183,7 @@ func TestReviewAnswersInPlaceOfUser(t *testing.T) {
 	}
 
 	done := authorizeAsync(context.Background(), conversation, networkAccess("curl host"))
-	if requests := awaitPermissions(t, conversation, 1); requests[0].Reason != "check this" {
+	if requests := awaitPermissions(t, conversation, 1); requests[0].ReviewReason != "check this" {
 		t.Fatalf("request = %+v", requests[0])
 	}
 	conversation.ResolvePermission(PermissionAllowSession)

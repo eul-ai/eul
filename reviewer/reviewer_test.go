@@ -101,8 +101,8 @@ func TestPromptKeepsAllUserTextButOnlyLatestActions(t *testing.T) {
 		entries = append(entries, call(session.EntryTool, "write", fmt.Sprintf(`{"path":"%d","content":%q}`, index, large), ""))
 	}
 	_, decoded := decodePrompt(t, Reviewer{Goal: &agent.Goal{}}, entries, sandbox.AccessRequest{})
-	if len(decoded.History) != 4 || decoded.ActionsLeftOut != 3 || decoded.History[0]["user"] != "do not push" {
-		t.Fatalf("history = %d entries, left out = %d", len(decoded.History), decoded.ActionsLeftOut)
+	if len(decoded.History) != 4 || decoded.History[0]["user"] != "do not push" {
+		t.Fatalf("history = %d entries", len(decoded.History))
 	}
 	if latest := decoded.History[3]["write"].(map[string]any)["path"]; latest != "5" {
 		t.Fatalf("latest = %v", latest)

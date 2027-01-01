@@ -8,12 +8,13 @@ import (
 	"slices"
 )
 
-// AccessRequest is what a command or file change needs beyond reading files.
+// AccessRequest is what the command or path in Subject needs beyond reading
+// files. The folders in Write are absolute and without symlinks.
 type AccessRequest struct {
-	Subject     string   `json:"subject"` // command or path
+	Subject     string   `json:"subject"`
 	Network     bool     `json:"network,omitempty"`
-	Write       []string `json:"write,omitempty"`       // folders, absolute and without symlinks
-	Unsandboxed bool     `json:"unsandboxed,omitempty"` // no limits at all
+	Write       []string `json:"write,omitempty"`
+	Unsandboxed bool     `json:"unsandboxed,omitempty"`
 }
 
 // Authorizer returns nil to allow a request. The error tells the agent why it

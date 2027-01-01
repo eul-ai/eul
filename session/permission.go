@@ -22,12 +22,10 @@ var errAccessDenied = errors.New("the user denied this access")
 // PermissionRequest asks the user for access that the sandbox does not allow.
 type PermissionRequest struct {
 	sandbox.AccessRequest
-	// Reason is why the review did not allow the access, if there was one.
-	Reason   string
-	response chan error
+	ReviewReason string
+	response     chan error
 }
 
-// Review reports whether access can go ahead without asking the user, and why.
 type Review func(ctx context.Context, entries []Entry, access sandbox.AccessRequest) (allowed bool, reason string)
 
 // Authorize asks the user for access, unless it was allowed for the rest of the
@@ -38,7 +36,7 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 		s.mu.Unlock()
 		return err
 	}
-	review := s.autoMode && !s.denied
+	review := s.autoMode && !s.justDenied
 	entries := slices.Clone(s.transcript.entries)
 	s.mu.Unlock()
 
@@ -55,12 +53,12 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 		s.mu.Unlock()
 		return err
 	}
-	if allowed && !s.denied {
+	if allowed && !s.justDenied {
 		s.transcript.autoApprove(agent.CallID(ctx))
 		s.mu.Unlock()
 		return nil
 	}
-	request := &PermissionRequest{AccessRequest: access, Reason: reason, response: make(chan error, 1)}
+	request := &PermissionRequest{AccessRequest: access, ReviewReason: reason, response: make(chan error, 1)}
 	s.permissions = append(s.permissions, request)
 	s.mu.Unlock()
 	s.publish(Update{Kind: UpdatePermissions})
@@ -105,7 +103,7 @@ func (s *Session) ResolvePermission(decision PermissionDecision) {
 	s.permissions = slices.Delete(s.permissions, 0, 1)
 	switch decision {
 	case PermissionDenyOnce:
-		s.denied = true
+		s.justDenied = true
 		request.response <- errAccessDenied
 	case PermissionAllowOnce:
 		request.response <- nil

@@ -139,7 +139,7 @@ func (s *Session) deliverLocked() agent.Content {
 
 func (s *Session) addPromptLocked(content agent.Content) {
 	s.transcript.AppendUser(content)
-	s.denied = false
+	s.justDenied = false
 }
 
 func (s *Session) startLocked(run operation) {

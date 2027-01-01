@@ -106,8 +106,8 @@ func (p *permissionPrompt) body(width int) []styledLine {
 	}
 
 	request := p.requests[0]
-	if request.Reason != "" {
-		add("Review: "+request.Reason, lineStyle{foreground: currentTheme.muted})
+	if request.ReviewReason != "" {
+		add("Review: "+request.ReviewReason, lineStyle{foreground: currentTheme.muted})
 	}
 	for _, folder := range request.Write {
 		add("write to "+folder, lineStyle{foreground: currentTheme.warning})

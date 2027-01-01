@@ -88,8 +88,8 @@ func newReviewer(
 		ProjectInstructions: config.projectInstructions,
 		Goal:                goal,
 	}
-	if runtime.Reviewer != "" {
-		review.Model = runtime.Reviewer
+	if runtime.ReviewerModel != "" {
+		review.Model = runtime.ReviewerModel
 		review.ThinkingLevel = agent.ThinkingLow
 	}
 	return review

@@ -171,7 +171,7 @@ func TestAutoModeReviewsAccessWithReviewerOrSessionModel(t *testing.T) {
 				return agent.Response{ToolCalls: []agent.ToolCall{{Name: "decide", Arguments: json.RawMessage(`{"allow":true,"reason":"asked for"}`)}}}
 			}}
 			runtime := caller.runtime()
-			runtime.Reviewer = test.reviewer
+			runtime.ReviewerModel = test.reviewer
 			cwd := t.TempDir()
 			opened := startTestSession(t, testLauncher(t, cwd, runtime), session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
 			defer opened.Close()

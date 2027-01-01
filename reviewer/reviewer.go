@@ -46,15 +46,12 @@ type Reviewer struct {
 }
 
 type input struct {
-	AgentsMD       string                `json:"agents_md,omitempty"`
-	UserGoal       string                `json:"user_goal,omitempty"`
-	ActionsLeftOut int                   `json:"older_agent_actions_left_out,omitempty"`
-	History        []map[string]any      `json:"history"`
-	Request        sandbox.AccessRequest `json:"agent_request"`
+	AgentsMD string                `json:"agents_md,omitempty"`
+	UserGoal string                `json:"user_goal,omitempty"`
+	History  []map[string]any      `json:"history"`
+	Request  sandbox.AccessRequest `json:"agent_request"`
 }
 
-// Review reports whether access can go ahead without asking the user, and why.
-// It never goes ahead when the model fails to answer.
 func (r Reviewer) Review(ctx context.Context, entries []session.Entry, access sandbox.AccessRequest) (allowed bool, reason string) {
 	prompt, err := r.prompt(entries, access)
 	if err != nil {
@@ -92,13 +89,13 @@ func decision(calls []agent.ToolCall) (allowed bool, reason string) {
 }
 
 // prompt is a single JSON object, so that no text in it can pose as another
-// part. It keeps characters such as & readable.
+// part.
 func (r Reviewer) prompt(entries []session.Entry, access sandbox.AccessRequest) (string, error) {
 	in := input{AgentsMD: r.ProjectInstructions, Request: access}
 	if goal, ok := r.Goal.State(); ok && goal.Status == agent.GoalActive {
 		in.UserGoal = goal.Objective
 	}
-	in.History, in.ActionsLeftOut = history(entries)
+	in.History = history(entries)
 
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
@@ -107,9 +104,8 @@ func (r Reviewer) prompt(entries []session.Entry, access sandbox.AccessRequest) 
 	return encoded.String(), err
 }
 
-// history keeps everything the user said, but only the latest of the agent's
-// actions.
-func history(entries []session.Entry) (kept []map[string]any, leftOut int) {
+func history(entries []session.Entry) []map[string]any {
+	var kept []map[string]any
 	size := 0
 	for _, entry := range slices.Backward(entries) {
 		switch {
@@ -121,14 +117,12 @@ func history(entries []session.Entry) (kept []map[string]any, leftOut int) {
 		}
 
 		size += len(entry.Call.Arguments)
-		if size > maxActionsBytes {
-			leftOut++
-			continue
+		if size <= maxActionsBytes {
+			kept = append(kept, action(entry))
 		}
-		kept = append(kept, action(entry))
 	}
 	slices.Reverse(kept)
-	return kept, leftOut
+	return kept
 }
 
 func action(entry session.Entry) map[string]any {

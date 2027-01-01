@@ -206,8 +206,7 @@ func sessionDirectory(t *testing.T, launcher *launcher, id string) string {
 
 // toolCaller is a provider for driving session tools. A main agent prompt of the
 // form "call <tool> <arguments>" calls that tool, and the turn ends after its
-// result. Subagent requests go to the subagent provider, and reviews of access
-// requests get no answer without a review function.
+// result. Subagent requests go to the subagent provider.
 type toolCaller struct {
 	subagent providerFunction
 	review   func(agent.Request) agent.Response

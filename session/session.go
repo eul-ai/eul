@@ -46,10 +46,9 @@ type Config struct {
 	Skills        []skill.Skill
 	Warnings      []string
 	Prompt        string
-	// Review is nil when nothing needs access.
-	Review       Review
-	AutoMode     bool
-	SaveAutoMode func(enabled bool) error
+	Review        Review
+	AutoMode      bool
+	SaveAutoMode  func(enabled bool) error
 }
 
 // Info describes the session as it was opened.
@@ -103,7 +102,7 @@ type Session struct {
 	permissions []*PermissionRequest
 	allowed     sandbox.AccessRequest // for the rest of the session
 	autoMode    bool
-	denied      bool // the user denied access since their last prompt
+	justDenied  bool
 }
 
 // New opens a session around a stored conversation. The engine and background
@@ -175,15 +174,12 @@ func (s *Session) SetFastMode(enabled bool) {
 	s.agentSettings.SetFastMode(enabled)
 }
 
-// AutoMode reports whether requests for access are reviewed before the user is
-// asked.
 func (s *Session) AutoMode() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.autoMode
 }
 
-// SetAutoMode also applies to later sessions.
 func (s *Session) SetAutoMode(enabled bool) error {
 	if err := s.saveAutoMode(enabled); err != nil {
 		return err

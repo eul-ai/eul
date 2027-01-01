@@ -72,7 +72,6 @@ type ToolRun struct {
 
 type callIDKey struct{}
 
-// CallID returns the ID of the tool call that ctx was passed to.
 func CallID(ctx context.Context) string {
 	id, _ := ctx.Value(callIDKey{}).(string)
 	return id
