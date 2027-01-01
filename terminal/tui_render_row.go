@@ -14,6 +14,8 @@ const (
 	ansiNormalIntensity = "\x1b[22m"
 	ansiItalic          = "\x1b[3m"
 	ansiNotItalic       = "\x1b[23m"
+	ansiUnderline       = "\x1b[4m"
+	ansiNotUnderline    = "\x1b[24m"
 	ansiReverse         = "\x1b[7m"
 	ansiNotReverse      = "\x1b[27m"
 )
@@ -22,6 +24,7 @@ type textStyle struct {
 	foreground terminalColor
 	bold       bool
 	italic     bool
+	underline  bool
 	link       string
 	reversed   bool
 }
@@ -69,6 +72,7 @@ func (style textStyle) withSpan(span text.Style) textStyle {
 	}
 	style.bold = style.bold || span.Bold
 	style.italic = style.italic || span.Italic
+	style.underline = style.underline || span.Underline
 	style.link = span.Link
 	return style
 }
@@ -141,6 +145,7 @@ func writeTextStyle(output *strings.Builder, next, current textStyle) {
 	}
 	writeAttribute(output, next.bold, current.bold, ansiBold, ansiNormalIntensity)
 	writeAttribute(output, next.italic, current.italic, ansiItalic, ansiNotItalic)
+	writeAttribute(output, next.underline, current.underline, ansiUnderline, ansiNotUnderline)
 	if next.link != current.link {
 		writeLink(output, next.link)
 	}

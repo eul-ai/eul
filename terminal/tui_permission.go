@@ -2,7 +2,10 @@ package terminal
 
 import (
 	"fmt"
+	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/session"
@@ -10,25 +13,45 @@ import (
 	"github.com/eul-ai/eul/terminal/text"
 )
 
-const maximumPermissionHeight = 12
+const (
+	maximumPermissionHeight = 12
+	permissionPause         = 500 * time.Millisecond
+)
 
-type permissionButton struct {
-	key        string
-	label      string
-	foreground text.Foreground
+type permissionOption struct {
+	decision    session.PermissionDecision
+	label       string
+	keyIndex    int
+	description string
 }
 
-var permissionButtons = [...]permissionButton{
-	session.PermissionDenyOnce:     {key: "d", label: "[d]eny once", foreground: text.ForegroundFailure},
-	session.PermissionAllowOnce:    {key: "a", label: "[a]llow once", foreground: text.ForegroundYou},
-	session.PermissionAllowSession: {key: "s", label: "allow for [s]ession", foreground: text.ForegroundYou},
+func (option permissionOption) key() string {
+	return strings.ToLower(option.label[option.keyIndex : option.keyIndex+1])
+}
+
+// permissionOptions leaves out allowing for the session when the request is to
+// run without the sandbox, which takes a new approval every time.
+func permissionOptions(request sandbox.AccessRequest) []permissionOption {
+	once := permissionOption{decision: session.PermissionAllowOnce, label: "Allow once"}
+	deny := permissionOption{decision: session.PermissionDenyOnce, label: "Deny"}
+	if request.Unsandboxed {
+		once.description = "it can change and reach everything you can"
+		return []permissionOption{once, deny}
+	}
+	return []permissionOption{once, {
+		decision:    session.PermissionAllowSession,
+		label:       "Allow for this session",
+		keyIndex:    len("Allow for this "),
+		description: "also later commands and file changes",
+	}, deny}
 }
 
 // permissionPrompt asks about the first of the session's pending requests.
 type permissionPrompt struct {
 	requests []*session.PermissionRequest
-	selected session.PermissionDecision
+	options  pickerList[permissionOption]
 	scroll   int
+	shown    time.Time
 }
 
 func (p *permissionPrompt) active() bool {
@@ -37,103 +60,87 @@ func (p *permissionPrompt) active() bool {
 
 // follow shows the pending requests, starting over when the first one changes.
 func (p *permissionPrompt) follow(requests []*session.PermissionRequest) {
-	if len(requests) == 0 || !p.active() || requests[0] != p.requests[0] {
+	switch {
+	case len(requests) == 0:
 		*p = permissionPrompt{}
+	case !p.active() || requests[0] != p.requests[0]:
+		*p = permissionPrompt{
+			options: pickerList[permissionOption]{items: permissionOptions(requests[0].AccessRequest)},
+			shown:   time.Now(),
+		}
 	}
 	p.requests = requests
 }
 
-// buttons returns the possible decisions. Running without the sandbox cannot be
-// allowed for the session.
-func (p *permissionPrompt) buttons() []permissionButton {
-	if p.requests[0].Unsandboxed {
-		return permissionButtons[:session.PermissionAllowSession]
-	}
-	return permissionButtons[:]
-}
-
-// handleKey reports the user's decision once there is one.
+// handleKey reports the user's decision once there is one. It ignores keys right
+// after a request appears, because they were meant for the input.
 func (p *permissionPrompt) handleKey(key keys.Event, width, height int) (session.PermissionDecision, bool) {
-	buttons := p.buttons()
-	count := session.PermissionDecision(len(buttons))
+	if time.Since(p.shown) < permissionPause {
+		return session.PermissionDenyOnce, false
+	}
 
 	switch key.Code {
 	case keys.Text:
 		pressed := strings.ToLower(strings.TrimSpace(key.Text))
-		for decision, button := range buttons {
-			if button.key == pressed {
-				return session.PermissionDecision(decision), true
+		for _, option := range p.options.items {
+			if option.key() == pressed {
+				return option.decision, true
 			}
 		}
 	case keys.Enter:
-		return p.selected, true
+		selected, ok := p.options.current()
+		return selected.decision, ok
 	case keys.Escape, keys.CtrlC:
 		return session.PermissionDenyOnce, true
-	case keys.Left:
-		p.selected -= min(p.selected, 1)
-	case keys.Right:
-		p.selected = min(p.selected+1, count-1)
-	case keys.Tab:
-		p.selected = (p.selected + 1) % count
-	case keys.ShiftTab:
-		p.selected = (p.selected + count - 1) % count
-	case keys.Up:
-		p.scrollBy(-1, width, height)
-	case keys.Down:
-		p.scrollBy(1, width, height)
+	case keys.Up, keys.ShiftTab:
+		p.options.move(-1)
+	case keys.Down, keys.Tab:
+		p.options.move(1)
 	case keys.PageUp:
-		p.scrollBy(-permissionBodyHeight(height), width, height)
+		p.scrollPages(-1, width, height)
 	case keys.PageDown:
-		p.scrollBy(permissionBodyHeight(height), width, height)
+		p.scrollPages(1, width, height)
 	}
 	return session.PermissionDenyOnce, false
 }
 
-func (p *permissionPrompt) scrollBy(rows, width, height int) {
-	maximum := max(0, len(p.body(width))-permissionBodyHeight(height))
-	p.scroll = max(0, min(maximum, p.scroll+rows))
+func (p *permissionPrompt) scrollPages(pages, width, height int) {
+	rows := p.layout(width, height).commandRows
+	maximum := max(0, len(p.command(width))-rows)
+	p.scroll = max(0, min(maximum, p.scroll+pages*max(1, rows-1)))
 }
 
-// body lists the review's reason and the requested folders before the command or
-// path, so that a long command cannot push them out of view.
-func (p *permissionPrompt) body(width int) []styledLine {
-	column := contentColumn(width, "")
-	var lines []styledLine
-	add := func(content string, style lineStyle) {
-		for _, line := range text.Wrap(sanitizeAssistantText(content), contentWidth(width, column)) {
-			lines = append(lines, styledLine{column: column, text: line, style: style})
-		}
+func permissionNeed(request sandbox.AccessRequest) string {
+	folders := make([]string, len(request.Write))
+	for index, folder := range request.Write {
+		folders[index] = shortenHome(folder)
 	}
+	write := "to change files in " + strings.Join(folders, ", ")
 
-	request := p.requests[0]
-	if request.ReviewReason != "" {
-		add("Review: "+request.ReviewReason, lineStyle{foreground: currentTheme.muted})
-	}
-	for _, folder := range request.Write {
-		add("write to "+folder, lineStyle{foreground: currentTheme.warning})
-	}
-	add(request.Subject, lineStyle{foreground: currentTheme.strong, bold: true})
-	return lines
-}
-
-func permissionDescription(request sandbox.AccessRequest) string {
 	switch {
 	case request.Unsandboxed:
-		return "This needs to run outside the sandbox:"
-	case request.Network && len(request.Write) > 0:
-		return "This needs network access and to change files elsewhere:"
+		return "Needs to run without the sandbox"
+	case request.Network && len(folders) > 0:
+		return "Needs network access and " + write
 	case request.Network:
-		return "This needs network access:"
+		return "Needs network access"
 	default:
-		return "This needs to change files outside the project:"
+		return "Needs " + write
 	}
 }
 
-func permissionNotice(request sandbox.AccessRequest) string {
-	if request.Unsandboxed {
-		return "It can change and reach everything your account can."
+func shortenHome(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
 	}
-	return "Allowing it for the session covers later commands and edits too."
+	if path == home {
+		return "~"
+	}
+	if inHome, found := strings.CutPrefix(path, home+"/"); found {
+		return "~/" + inHome
+	}
+	return path
 }
 
 // permissionHeight returns the height of the prompt when available rows are
@@ -149,71 +156,105 @@ func permissionHeight(available int) int {
 	}
 }
 
-// permissionPanel arranges a prompt of the given height around the body,
-// which gets the rows that remain: at least one unless only the buttons fit.
-func permissionPanel(height int, description, notice, buttons styledLine) (above, below []styledLine) {
-	switch {
-	case height <= 2:
-		return nil, []styledLine{buttons}
-	case height == 3:
-		return []styledLine{description}, []styledLine{buttons}
-	case height == 4:
-		return []styledLine{description}, []styledLine{notice, buttons}
-	default:
-		return []styledLine{description}, []styledLine{notice, {}, buttons}
-	}
+type permissionLayout struct {
+	commandRows int
+	notes       []styledLine
+	noteRows    int
+	optionRows  int
 }
 
-func permissionBodyHeight(height int) int {
-	above, below := permissionPanel(height, styledLine{}, styledLine{}, styledLine{})
-	return max(0, height-len(above)-len(below))
+// layout gives the command the rows that the notes and options leave: at least
+// one unless only an option fits.
+func (p *permissionPrompt) layout(width, height int) permissionLayout {
+	optionRows := max(min(height, 1), min(len(p.options.items), height-2))
+	remaining := height - optionRows
+	notes := p.notes(width)
+	if len(notes) < remaining-1 {
+		notes = append(notes, styledLine{})
+	}
+	noteRows := max(0, min(len(notes), remaining-1))
+	return permissionLayout{
+		commandRows: remaining - noteRows,
+		notes:       notes,
+		noteRows:    noteRows,
+		optionRows:  optionRows,
+	}
 }
 
 func (p *permissionPrompt) render(width, height int) []styledLine {
-	muted := lineStyle{foreground: currentTheme.muted}
-	request := p.requests[0].AccessRequest
-	body := p.body(width)
-	visible := permissionBodyHeight(height)
-	start := min(p.scroll, max(0, len(body)-visible))
-	end := min(len(body), start+visible)
+	layout := p.layout(width, height)
+	lines := linesFrom(p.command(width), p.scroll, layout.commandRows)
+	lines = append(lines, linesFrom(layout.notes, 0, layout.noteRows)...)
+	return append(lines, p.renderOptions(width, layout.optionRows)...)
+}
 
-	label := text.Span{Text: "allow?", Style: text.Style{Bold: true, Foreground: text.ForegroundWarning}}
-	column := contentColumn(width, "")
-	description := styledLine{label: label, column: contentColumn(width, label.Text), text: permissionDescription(request)}
+// linesFrom returns the lines that fit in height, ending with the number of
+// lines that follow them.
+func linesFrom(lines []styledLine, start, height int) []styledLine {
+	start = max(0, min(start, len(lines)-height))
+	end := min(len(lines), start+height)
+	visible := slices.Clone(lines[start:end])
+	if end < len(lines) && height > 1 {
+		visible[height-1] = styledLine{
+			column: visible[height-1].column,
+			text:   fmt.Sprintf("… %d more lines", len(lines)-end+1),
+			style:  lineStyle{foreground: currentTheme.muted},
+		}
+	}
+	return visible
+}
+
+func (p *permissionPrompt) command(width int) []styledLine {
+	style := lineStyle{foreground: currentTheme.strong, bold: true}
+	return permissionText(shortenHome(p.requests[0].Subject), style, width, 0)
+}
+
+func (p *permissionPrompt) notes(width int) []styledLine {
+	request := p.requests[0]
+	style := lineStyle{foreground: currentTheme.warning}
+	if request.Unsandboxed {
+		style.foreground = currentTheme.failure
+	}
+
+	position := ""
 	if len(p.requests) > 1 {
-		description.details = []text.Span{{Text: fmt.Sprintf("1 of %d", len(p.requests))}}
+		position = fmt.Sprintf("1 of %d", len(p.requests))
 	}
-	notice := styledLine{column: column, text: permissionNotice(request), style: muted}
-	if len(body) > visible {
-		notice.details = []text.Span{{Text: fmt.Sprintf("lines %d–%d of %d", start+1, end, len(body))}}
+	lines := permissionText(permissionNeed(request.AccessRequest), style, width, len(detailSeparator)+len(position))
+	if position != "" {
+		lines[0].details = []text.Span{{Text: position}}
 	}
-
-	lines, below := permissionPanel(height, description, notice, p.buttonLine(width))
-	lines = append(lines, body[start:end]...)
-	return append(lines, below...)
+	if request.ReviewReason != "" {
+		lines = append(lines, permissionText(request.ReviewReason, lineStyle{foreground: currentTheme.muted}, width, 0)...)
+	}
+	return lines
 }
 
-func (p *permissionPrompt) buttonLine(width int) styledLine {
+func permissionText(content string, style lineStyle, width, reserved int) []styledLine {
 	column := contentColumn(width, "")
-	spans := p.buttonSpans("   ")
-	if spansWidth(spans) > contentWidth(width, column) {
-		spans = p.buttonSpans("")
+	wrapped := text.Wrap(sanitizeAssistantText(content), max(1, contentWidth(width, column)-reserved))
+	lines := make([]styledLine, len(wrapped))
+	for index, line := range wrapped {
+		lines[index] = styledLine{column: column, text: line, style: style}
 	}
-	return styledLine{column: column, spans: spans, style: lineStyle{foreground: currentTheme.muted}}
+	return lines
 }
 
-func (p *permissionPrompt) buttonSpans(separator string) []text.Span {
-	buttons := p.buttons()
-	spans := make([]text.Span, len(buttons))
-	for index, button := range buttons {
-		span := text.Span{Text: "  " + button.label}
-		if session.PermissionDecision(index) == p.selected {
-			span = text.Span{Text: "› " + button.label, Style: text.Style{Bold: true, Foreground: button.foreground}}
+func (p *permissionPrompt) renderOptions(width, height int) []styledLine {
+	widest := 0
+	for _, option := range p.options.items {
+		if option.description != "" {
+			widest = max(widest, len(option.label))
 		}
-		if index > 0 {
-			span.Text = separator + span.Text
-		}
-		spans[index] = span
 	}
-	return spans
+	return renderPickerRows(p.options, width, height, func(option permissionOption, _ int, style text.Style) styledLine {
+		before, key, after := option.label[:option.keyIndex], option.label[option.keyIndex:option.keyIndex+1], option.label[option.keyIndex+1:]
+		underlined := style
+		underlined.Underline = true
+		spans := []text.Span{{Text: before, Style: style}, {Text: key, Style: underlined}, {Text: after, Style: style}}
+		if option.description != "" {
+			spans = append(spans, mutedSpan(strings.Repeat(" ", widest-len(option.label)+3)+option.description))
+		}
+		return styledLine{spans: spans}
+	})
 }

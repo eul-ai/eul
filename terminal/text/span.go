@@ -25,6 +25,7 @@ const (
 type Style struct {
 	Bold       bool
 	Italic     bool
+	Underline  bool
 	Code       bool
 	Foreground Foreground
 	Link       string
@@ -541,6 +542,7 @@ func mergeStyles(left, right Style) Style {
 	return Style{
 		Bold:       left.Bold || right.Bold,
 		Italic:     left.Italic || right.Italic,
+		Underline:  left.Underline || right.Underline,
 		Code:       left.Code || right.Code,
 		Foreground: foreground,
 		Link:       link,

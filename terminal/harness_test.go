@@ -58,8 +58,10 @@ func (terminal *testTerminal) key(key keys.Event) (bool, error) {
 	return exit, err
 }
 
+// send presses a key once the permission prompt no longer ignores it.
 func (terminal *testTerminal) send(key keys.Event) {
 	terminal.t.Helper()
+	terminal.controller.model.permission.shown = time.Time{}
 	if exit, err := terminal.key(key); err != nil || exit {
 		terminal.t.Fatalf("key %+v: exit=%t error=%v", key, exit, err)
 	}
