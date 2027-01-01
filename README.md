@@ -31,6 +31,7 @@ persisted locally, and tools run on your machine in a sandbox.
 - OpenAI Codex
 - OpenRouter
 - OpenCode Go
+- Abliteration
 
 ## Getting started
 
@@ -52,8 +53,9 @@ your choices later.
 
 API keys are stored in Keychain on macOS, and on Linux in a keyring that supports
 the Secret Service, such as GNOME Keyring. Where there is none, for example on a
-server, set `OPENROUTER_API_KEY` or `OPENCODE_API_KEY` instead. To sign in with
-ChatGPT on a machine without a browser, run `./eul login --device-auth`.
+server, set `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, or `ABLITERATION_API_KEY`
+instead. To sign in with ChatGPT on a machine without a browser, run
+`./eul login --device-auth`.
 
 To use another provider or model for one session, pass them as flags:
 
