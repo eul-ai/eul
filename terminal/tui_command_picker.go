@@ -9,19 +9,26 @@ import (
 	"github.com/eul-ai/eul/terminal/text"
 )
 
+const (
+	descriptionGap      = 3
+	minDescriptionWidth = 30
+)
+
 type commandCompletion struct {
 	text               string
 	description        string
 	availableDuringRun bool
 }
 
-// commandPicker completes the command at the start of the input.
+// commandPicker completes the command at the start of the input. It is inline
+// when its only match is shown behind the cursor instead of in a list.
 type commandPicker struct {
 	pickerList[commandCompletion]
 	completions []commandCompletion
 	query       string
 	start       int
 	end         int
+	inline      bool
 	active      bool
 	dismissed   bool
 }
@@ -55,6 +62,7 @@ func (p *commandPicker) refresh(input *editor, running, reopen bool) {
 		return match.text == selected.text
 	}))
 	p.query, p.start, p.end = query, start, end
+	p.inline = len(matches) == 1 && input.cursor == len(input.items)
 	p.active, p.dismissed = true, false
 }
 
@@ -106,7 +114,24 @@ func (p *commandPicker) choose(input *editor) error {
 }
 
 func (p *commandPicker) height() int {
+	if p.inline {
+		return 0
+	}
 	return min(pickerMaxVisible, len(p.items))
+}
+
+// hint is what an inline picker shows behind the cursor.
+func (p *commandPicker) hint(width int) string {
+	if !p.inline {
+		return ""
+	}
+
+	match := p.items[0]
+	hint := strings.TrimPrefix(match.text, p.query)
+	if width >= minDescriptionWidth {
+		hint += strings.Repeat(" ", descriptionGap) + match.description
+	}
+	return hint
 }
 
 func (p *commandPicker) render(width, height int) []styledLine {
@@ -114,13 +139,12 @@ func (p *commandPicker) render(width, height int) []styledLine {
 	for _, completion := range p.items {
 		widest = max(widest, text.Width(completion.text))
 	}
-	const gap = 3
-	available := contentWidth(width, contentColumn(width, pickerMarker)) - widest - gap
+	available := contentWidth(width, contentColumn(width, pickerMarker)) - widest - descriptionGap
 	return renderPickerRows(p.pickerList, width, height, func(completion commandCompletion, _ int, style text.Style) styledLine {
 		spans := []text.Span{{Text: completion.text, Style: style}}
-		if width >= 30 {
-			description := strings.Repeat(" ", widest-text.Width(completion.text)+gap) + text.Truncate(completion.description, available, true)
-			spans = append(spans, text.Span{Text: description, Style: text.Style{Foreground: style.Foreground}})
+		if width >= minDescriptionWidth {
+			description := strings.Repeat(" ", widest-text.Width(completion.text)+descriptionGap) + text.Truncate(completion.description, available, true)
+			spans = append(spans, text.Span{Text: description, Style: text.Style{Foreground: text.ForegroundMuted}})
 		}
 		return styledLine{spans: spans}
 	})

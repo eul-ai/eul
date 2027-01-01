@@ -102,7 +102,8 @@ func (m *tuiModel) jobHeight() int {
 func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
 	jobHeight := model.jobHeight()
 	pickerHeight := 0
-	if picker := model.visiblePicker(); picker != nil {
+	picker := model.visiblePicker()
+	if picker != nil {
 		pickerHeight = min(picker.height(), max(0, maximumPickerHeight(model.height)-jobHeight))
 	}
 	availableHeight := model.height - jobHeight
@@ -113,6 +114,9 @@ func modelInputLayout(model *tuiModel) (renderedInput, tuiLayout) {
 	} else {
 		maximumHeight := min(maximumInputHeight(availableHeight, pickerHeight), model.height/2)
 		input = renderInput(&model.editor, model.width, maximumHeight)
+		if picker == &model.commandPicker {
+			input.addHint(model.commandPicker.hint(model.width), model.width)
+		}
 	}
 	return input, calculateLayout(model.height, len(input.lines), pickerHeight, jobHeight)
 }
@@ -159,6 +163,12 @@ func renderInput(editor *editor, width, maximumHeight int) renderedInput {
 		cursorRow:    wrapped.cursorRow - start,
 		cursorColumn: column + wrapped.cursorOffset + 1,
 	}
+}
+
+func (input renderedInput) addHint(hint string, width int) {
+	line := &input.lines[input.cursorRow]
+	hint = text.Truncate(hint, contentWidth(width, line.column)-text.Width(line.text), true)
+	line.spans = []text.Span{{Text: line.text}, {Text: hint, Style: text.Style{Foreground: text.ForegroundMuted}}}
 }
 
 const imageAttachmentLabel = "[image attached]"

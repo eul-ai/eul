@@ -38,9 +38,7 @@ func TestCommandReferenceRequiresCommandPositionAndTracksReplacement(t *testing.
 func TestFastCommandOnlyAppearsWhenAvailable(t *testing.T) {
 	unavailable := newTestTerminal(t, 80, 24, nil)
 	unavailable.typeText("/fast")
-	if picker := unavailable.pickerRows(); picker != nil {
-		t.Fatalf("picker = %q", picker)
-	}
+	unavailable.requireInputRow("/fast")
 	unavailable.press(keys.Enter)
 	if unavailable.session.Settings().FastMode {
 		t.Fatal("unavailable fast mode was enabled")
@@ -48,17 +46,13 @@ func TestFastCommandOnlyAppearsWhenAvailable(t *testing.T) {
 
 	available := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Model: backend.ModelMetadata{FastMode: true}}})
 	available.typeText("/fast")
-	if picker := available.pickerRows(); len(picker) != 1 || !strings.Contains(picker[0], "/fast") {
-		t.Fatalf("picker = %q", picker)
-	}
+	available.requireInputRow("/fast   toggle fast inference mode")
 }
 
 func TestAutoCommandNeedsSandbox(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, nil)
 	terminal.typeText("/auto")
-	if picker := terminal.pickerRows(); picker != nil {
-		t.Fatalf("picker = %q", picker)
-	}
+	terminal.requireInputRow("/auto")
 }
 
 func TestCommandPickerFiltersCommandsAndSkills(t *testing.T) {
@@ -67,15 +61,50 @@ func TestCommandPickerFiltersCommandsAndSkills(t *testing.T) {
 		{Name: "refactor"},
 		{Name: "Invalid Name", Description: "Cannot be invoked"},
 	}}})
-	terminal.typeText("/skill:rev")
+	terminal.typeText("/skill:re")
 	picker := terminal.pickerRows()
-	if len(picker) != 1 || !strings.HasPrefix(picker[0], "› /skill:review") || !strings.HasSuffix(picker[0], "Review code") {
+	if len(picker) != 2 || !strings.HasPrefix(picker[0], "› /skill:review") || !strings.HasSuffix(picker[0], "Review code") || picker[1] != "/skill:refactor" {
 		t.Fatalf("picker = %q", picker)
 	}
 
 	terminal.press(keys.CtrlC)
 	terminal.typeText("/skill:I")
+	terminal.requireInputRow("/skill:I")
+}
+
+func TestOnlyMatchingCommandIsShownBehindCursor(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("/re")
+	terminal.requireInputRow("/resume   resume a saved session")
+	terminal.requireInput("/re")
 	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
+	}
+	row := terminal.frame().rows[terminal.frame().layout.inputRow-1]
+	typed := strings.Index(row.text, "/re") + len("/re")
+	if !slices.ContainsFunc(row.runs, func(run textRun) bool {
+		return run.end == typed && run.style.foreground == currentTheme.text
+	}) {
+		t.Fatalf("typed text ends at %d, runs = %+v", typed, row.runs)
+	}
+
+	terminal.press(keys.Tab)
+	terminal.requireInput("/resume")
+	terminal.requireInputRow("/resume")
+}
+
+func TestLongHintEndsWithEllipsis(t *testing.T) {
+	terminal := newTestTerminal(t, 34, 12, nil)
+	terminal.typeText("/config")
+	terminal.requireInputRow("/config   choose the provider, …")
+}
+
+func TestOnlyMatchingCommandIsListedWhenTextFollowsCursor(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("/re")
+	terminal.press(keys.Left)
+	terminal.requireInputRow("/re")
+	if picker := terminal.pickerRows(); len(picker) != 1 || !strings.HasPrefix(picker[0], "› /resume") {
 		t.Fatalf("picker = %q", picker)
 	}
 }
@@ -134,7 +163,7 @@ func TestCommandPickerReplacementStopsBeforeImage(t *testing.T) {
 
 func TestCommandPickerStaysDismissedUntilEdit(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, nil)
-	terminal.typeText("/h")
+	terminal.typeText("/c")
 	terminal.press(keys.Escape)
 	if picker := terminal.pickerRows(); picker != nil {
 		t.Fatalf("picker = %q", picker)
@@ -143,8 +172,8 @@ func TestCommandPickerStaysDismissedUntilEdit(t *testing.T) {
 	if picker := terminal.pickerRows(); picker != nil {
 		t.Fatalf("picker reopened without an edit: %q", picker)
 	}
-	terminal.typeText("e")
-	if picker := terminal.pickerRows(); len(picker) != 1 {
+	terminal.typeText("o")
+	if picker := terminal.pickerRows(); len(picker) != 2 {
 		t.Fatalf("picker = %q", picker)
 	}
 }
@@ -183,8 +212,10 @@ func TestFilePickerCanOpenInCommandArguments(t *testing.T) {
 
 func TestCommandPickerHidesDescriptionsOnNarrowScreens(t *testing.T) {
 	terminal := newTestTerminal(t, 29, 12, nil)
-	terminal.typeText("/he")
-	if picker := terminal.pickerRows(); !slices.Equal(picker, []string{"› /help"}) {
+	terminal.typeText("/co")
+	if picker := terminal.pickerRows(); !slices.Equal(picker, []string{"› /compact", "/config"}) {
 		t.Fatalf("picker = %q", picker)
 	}
+	terminal.typeText("m")
+	terminal.requireInputRow("/compact")
 }

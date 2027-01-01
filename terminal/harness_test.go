@@ -374,6 +374,14 @@ func (terminal *testTerminal) requireInput(want string) {
 	}
 }
 
+// requireInputRow checks the input as it is shown, which includes hints.
+func (terminal *testTerminal) requireInputRow(want string) {
+	terminal.t.Helper()
+	if rows := terminal.inputRows(); len(rows) != 1 || rows[0] != want {
+		terminal.t.Fatalf("input rows = %q, want %q", rows, want)
+	}
+}
+
 var clipboardSequence = regexp.MustCompile("\x1b\\]52;c;([^\x07]*)\x07")
 
 // copied returns the texts written to the system clipboard.
