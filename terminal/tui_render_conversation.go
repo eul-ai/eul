@@ -40,7 +40,7 @@ func renderConversationBlock(block session.Entry, width int, open bool) rendered
 		rows[index] = newConversationRow(line, width)
 	}
 	if isCommand(block) {
-		rows[0].command = block.ToolCallID
+		rows[0].command = block.Call.ID
 	}
 	return renderedConversationBlock{block: block, open: open, rows: rows}
 }
@@ -49,8 +49,8 @@ func conversationBlocksEqual(left, right session.Entry) bool {
 	return left.Kind == right.Kind &&
 		left.Text == right.Text &&
 		slices.Equal(left.Content, right.Content) &&
-		left.ToolCallID == right.ToolCallID &&
-		left.ToolName == right.ToolName &&
+		left.Call.ID == right.Call.ID &&
+		left.Call.Name == right.Call.Name &&
 		left.Tool.Equal(right.Tool)
 }
 
@@ -160,7 +160,7 @@ func toolConversationLines(block session.Entry, width int, open bool) []styledLi
 		outcomeStyle, outcomeColor = text.Style{Foreground: text.ForegroundFailure}, currentTheme.failure
 		labelStyle.Foreground = text.ForegroundFailure
 	}
-	label := text.Span{Text: toolLabel(block.ToolName), Style: labelStyle}
+	label := text.Span{Text: toolLabel(block.Call.Name), Style: labelStyle}
 	column := contentColumn(width, label.Text)
 	available := contentWidth(min(width, maxToolRowWidth), column)
 	title := cmp.Or(block.Tool.Label, block.Tool.Arguments)
@@ -306,7 +306,7 @@ func diffLabel(line agent.ToolDiffLine) text.Span {
 }
 
 func isCommand(entry session.Entry) bool {
-	return isToolBlock(entry.Kind) && entry.ToolName == "bash"
+	return isToolBlock(entry.Kind) && entry.Call.Name == "bash"
 }
 
 // startsOpen reports whether a command shows in full until the user closes it.

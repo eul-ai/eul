@@ -16,7 +16,7 @@ const (
 
 func sanitizeEntry(entry session.Entry) session.Entry {
 	entry.Text = sanitizeAssistantText(entry.Text)
-	entry.ToolName = clip.SingleLine(entry.ToolName, maxToolPresentationSummaryBytes)
+	entry.Call.Name = clip.SingleLine(entry.Call.Name, maxToolPresentationSummaryBytes)
 	entry.Tool.Label = clip.SingleLine(entry.Tool.Label, maxToolPresentationSummaryBytes)
 	entry.Tool.Arguments = clip.SingleLine(entry.Tool.Arguments, maxToolArgumentsBytes)
 	entry.Tool.Outcome = clip.SingleLine(entry.Tool.Outcome, maxToolPresentationSummaryBytes)

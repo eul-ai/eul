@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -30,12 +31,12 @@ const (
 )
 
 type Entry struct {
-	Kind       EntryKind              `json:"kind"`
-	Text       string                 `json:"text,omitempty"`
-	Content    agent.Content          `json:"content,omitempty"`
-	ToolCallID string                 `json:"tool_call_id,omitempty"`
-	ToolName   string                 `json:"tool_name,omitempty"`
-	Tool       agent.ToolPresentation `json:"tool,omitzero"`
+	Kind    EntryKind     `json:"kind"`
+	Text    string        `json:"text,omitempty"`
+	Content agent.Content `json:"content,omitempty"`
+	// Call has no arguments until it is executed.
+	Call agent.ToolCall         `json:"call,omitzero"`
+	Tool agent.ToolPresentation `json:"tool,omitzero"`
 }
 
 type Transcript struct {
@@ -96,7 +97,7 @@ func (t *Transcript) Apply(event agent.Event) {
 		t.updateTool(event.Call, event.Presentation)
 	case agent.EventToolExecute:
 		t.executedTool = true
-		t.updateTool(event.Call, event.Presentation)
+		t.executeTool(event.Call, event.Presentation)
 	case agent.EventToolEnd:
 		t.finishTool(event.Call, event.Presentation, event.Result)
 	}
@@ -163,10 +164,9 @@ func (t *Transcript) appendStream(kind EntryKind, text string) {
 func (t *Transcript) startTool(call agent.ToolCall, presentation agent.ToolPresentation) {
 	t.stream.Reset()
 	t.entries = append(t.entries, Entry{
-		Kind:       EntryToolPending,
-		ToolCallID: call.ID,
-		ToolName:   call.Name,
-		Tool:       presentation,
+		Kind: EntryToolPending,
+		Call: agent.ToolCall{ID: call.ID, Name: call.Name},
+		Tool: presentation,
 	})
 }
 
@@ -178,6 +178,13 @@ func (t *Transcript) updateTool(call agent.ToolCall, presentation agent.ToolPres
 	}
 	t.entries[index].Tool = presentation
 	t.changed(index)
+}
+
+func (t *Transcript) executeTool(call agent.ToolCall, presentation agent.ToolPresentation) {
+	t.updateTool(call, presentation)
+	if json.Valid(call.Arguments) {
+		t.entries[t.toolIndex(call.ID)].Call = call
+	}
 }
 
 func (t *Transcript) finishTool(call agent.ToolCall, presentation agent.ToolPresentation, result agent.ToolResult) {
@@ -209,9 +216,8 @@ func (t *Transcript) addFinishedJob(completion background.Completion) {
 		kind = EntryTool
 	}
 	t.entries = append(t.entries, Entry{
-		Kind:       kind,
-		ToolCallID: completion.ID,
-		ToolName:   completion.ID,
+		Kind: kind,
+		Call: agent.ToolCall{ID: completion.ID, Name: completion.ID},
 		Tool: agent.ToolPresentation{
 			Arguments: clip.SingleLine(completion.Description, maxDescriptionBytes),
 			Outcome:   string(completion.Status),
@@ -224,7 +230,7 @@ func (t *Transcript) toolIndex(callID string) int {
 	for index := len(t.entries) - 1; index >= 0; index-- {
 		switch t.entries[index].Kind {
 		case EntryToolPending, EntryTool, EntryToolError:
-			if t.entries[index].ToolCallID == callID {
+			if t.entries[index].Call.ID == callID {
 				return index
 			}
 		}

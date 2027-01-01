@@ -113,7 +113,7 @@ func (v *conversationView) renderEntry(entry session.Entry) renderedConversation
 }
 
 func (v *conversationView) isOpen(entry session.Entry) bool {
-	if open, chosen := v.open[entry.ToolCallID]; chosen && isCommand(entry) {
+	if open, chosen := v.open[entry.Call.ID]; chosen && isCommand(entry) {
 		return open
 	}
 	return startsOpen(entry)
@@ -123,7 +123,7 @@ func (v *conversationView) isOpen(entry session.Entry) bool {
 func (v *conversationView) toggleCommand(row int) {
 	id := v.rows[row].command
 	index := slices.IndexFunc(v.blocks, func(block renderedConversationBlock) bool {
-		return block.block.ToolCallID == id
+		return block.block.Call.ID == id
 	})
 	if id == "" || index < 0 {
 		return

@@ -191,7 +191,7 @@ func transcriptHas(conversation terminal.Session, kind session.EntryKind, text s
 
 func hasJob(entries []session.Entry, kind session.EntryKind, id string) bool {
 	return slices.ContainsFunc(entries, func(entry session.Entry) bool {
-		return entry.Kind == kind && entry.ToolName == id
+		return entry.Kind == kind && entry.Call.Name == id
 	})
 }
 

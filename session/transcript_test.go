@@ -11,7 +11,7 @@ import (
 )
 
 func TestRestoreTranscriptInterruptsPendingTools(t *testing.T) {
-	transcript := restoreTranscript([]Entry{{Kind: EntryToolPending, ToolCallID: "call", ToolName: "edit"}})
+	transcript := restoreTranscript([]Entry{{Kind: EntryToolPending, Call: agent.ToolCall{ID: "call", Name: "edit"}}})
 	if len(transcript.entries) != 1 || transcript.entries[0].Kind != EntryToolError || transcript.entries[0].Tool.Outcome != "interrupted" {
 		t.Fatalf("restored entries = %+v", transcript.entries)
 	}
@@ -61,8 +61,35 @@ func TestFinishedJobDoesNotSplitStreamedAnswer(t *testing.T) {
 		t.Fatalf("entries = %+v", copied)
 	}
 	job := copied[1]
-	if job.Kind != EntryToolError || job.ToolName != "command-1" || strings.Contains(job.Tool.Arguments, "\n") || job.Tool.Outcome != "failed" || job.Tool.Elapsed != 5*time.Second {
+	if job.Kind != EntryToolError || job.Call.Name != "command-1" || strings.Contains(job.Tool.Arguments, "\n") || job.Tool.Outcome != "failed" || job.Tool.Elapsed != 5*time.Second {
 		t.Fatalf("job entry = %+v", job)
+	}
+}
+
+func TestEntriesKeepArgumentsOfExecutedCalls(t *testing.T) {
+	var transcript Transcript
+	partial := agent.ToolCall{ID: "call", Name: "write", Arguments: json.RawMessage(`{"path":"scr`)}
+	complete := agent.ToolCall{ID: "call", Name: "write", Arguments: json.RawMessage(`{"path":"script","content":"echo"}`)}
+	invalid := agent.ToolCall{ID: "invalid", Name: "write", Arguments: json.RawMessage(`{`)}
+
+	transcript.Apply(agent.Event{Kind: agent.EventToolStart, Call: partial})
+	if _, err := json.Marshal(transcript.persisted()); err != nil {
+		t.Fatal(err)
+	}
+	transcript.Apply(agent.Event{Kind: agent.EventToolExecute, Call: complete})
+	transcript.Apply(agent.Event{Kind: agent.EventToolExecute, Call: invalid})
+	transcript.Apply(agent.Event{Kind: agent.EventToolEnd, Call: complete})
+	encoded, err := json.Marshal(transcript.persisted())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var restored []Entry
+	if err := json.Unmarshal(encoded, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if len(restored) != 2 || string(restored[0].Call.Arguments) != string(complete.Arguments) || restored[1].Call.Arguments != nil {
+		t.Fatalf("entries = %+v", restored)
 	}
 }
 

@@ -23,9 +23,9 @@ func TestConversationEntriesHaveLabelsAndColors(t *testing.T) {
 		{entry: session.Entry{Kind: session.EntryUser, Text: "content"}, style: you},
 		{entry: session.Entry{Kind: session.EntryAssistant, Text: "content"}, style: lineStyle{foreground: currentTheme.text}},
 		{entry: session.Entry{Kind: session.EntryReasoning, Text: "content"}, style: lineStyle{foreground: currentTheme.thought, italic: true}},
-		{entry: session.Entry{Kind: session.EntryToolPending, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.working, style: lineStyle{foreground: currentTheme.text}},
-		{entry: session.Entry{Kind: session.EntryTool, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.tool, style: lineStyle{foreground: currentTheme.text}},
-		{entry: session.Entry{Kind: session.EntryToolError, ToolName: "read", Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.failure, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryToolPending, Call: agent.ToolCall{Name: "read"}, Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.working, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryTool, Call: agent.ToolCall{Name: "read"}, Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.tool, style: lineStyle{foreground: currentTheme.text}},
+		{entry: session.Entry{Kind: session.EntryToolError, Call: agent.ToolCall{Name: "read"}, Tool: agent.ToolPresentation{Arguments: "content"}}, label: "read", color: currentTheme.failure, style: lineStyle{foreground: currentTheme.text}},
 		{entry: session.Entry{Kind: session.EntryContext, Text: "content"}, style: muted},
 		{entry: session.Entry{Kind: session.EntryInfo, Text: "content"}, style: muted},
 		{entry: session.Entry{Kind: session.EntryError, Text: "content"}, style: lineStyle{foreground: currentTheme.failure}},
@@ -69,8 +69,8 @@ func TestConversationProseWrapsAtWordBoundaries(t *testing.T) {
 
 func TestRawToolOutputRemainsHardWrapped(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryToolError,
-		ToolName: "bash", Tool: agent.ToolPresentation{Lines: []string{"abc def"}},
+		Kind: session.EntryToolError,
+		Call: agent.ToolCall{Name: "bash"}, Tool: agent.ToolPresentation{Lines: []string{"abc def"}},
 	}}, 7)
 	if !slices.ContainsFunc(lines, func(line styledLine) bool { return line.text == "abc d" }) {
 		t.Fatalf("lines = %+v", lines)
@@ -79,8 +79,8 @@ func TestRawToolOutputRemainsHardWrapped(t *testing.T) {
 
 func TestToolDiffRemainsHardWrapped(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryTool,
-		ToolName: "edit",
+		Kind: session.EntryTool,
+		Call: agent.ToolCall{Name: "edit"},
 		Tool: agent.ToolPresentation{
 			Diff: []agent.ToolDiffLine{{Kind: agent.ToolDiffLineContext, OldLine: 1, NewLine: 1, Text: "abc def"}},
 		},
@@ -185,8 +185,8 @@ func TestReasoningHasOneColor(t *testing.T) {
 
 func TestFailedCommandShowsOutputTailAndDuration(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryToolError,
-		ToolName: "bash",
+		Kind: session.EntryToolError,
+		Call: agent.ToolCall{Name: "bash"},
 		Tool: agent.ToolPresentation{
 			Arguments: "go test ./...",
 			Lines:     []string{"one", "two", "three", "ok github.com/eul-ai/eul/cmd", "ok github.com/eul-ai/eul/provider", "ok github.com/eul-ai/eul/terminal", "ok github.com/eul-ai/eul/tool", "ok github.com/eul-ai/eul/terminal race"},
@@ -228,7 +228,7 @@ func TestOpenCommandShowsAllOfIt(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, width := range []int{30, 80, 250} {
-				entry := session.Entry{Kind: session.EntryTool, ToolName: "bash", Tool: agent.ToolPresentation{
+				entry := session.Entry{Kind: session.EntryTool, Call: agent.ToolCall{Name: "bash"}, Tool: agent.ToolPresentation{
 					Label: test.label, Arguments: test.command, Lines: []string{"output"}, Elapsed: 2 * time.Second,
 				}}
 				closed := conversationBlockLines(entry, width, false)
@@ -256,7 +256,7 @@ func TestOpenCommandShowsAllOfIt(t *testing.T) {
 
 func TestToolCallIsCutToOneRow(t *testing.T) {
 	lines := blockLines(session.Entry{
-		Kind: session.EntryTool, ToolName: "bash", Tool: agent.ToolPresentation{Arguments: strings.Repeat("command ", 20), Elapsed: time.Second},
+		Kind: session.EntryTool, Call: agent.ToolCall{Name: "bash"}, Tool: agent.ToolPresentation{Arguments: strings.Repeat("command ", 20), Elapsed: time.Second},
 	}, 40)
 	if len(lines) != 1 {
 		t.Fatalf("lines = %+v", lines)
@@ -287,7 +287,7 @@ func TestToolDetailsDescribeOutcome(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.tool.Arguments = "title"
-			lines := blockLines(session.Entry{Kind: test.kind, ToolName: "bash", Tool: test.tool}, test.width)
+			lines := blockLines(session.Entry{Kind: test.kind, Call: agent.ToolCall{Name: "bash"}, Tool: test.tool}, test.width)
 			if got := text.Plain(lines[0].details); got != test.want || lines[0].text != "title" {
 				t.Fatalf("line = %+v, details = %q, want %q", lines[0], got, test.want)
 			}
@@ -300,8 +300,8 @@ func TestToolDetailsDescribeOutcome(t *testing.T) {
 
 func TestToolTailLimitCountsWrappedVisualLines(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryToolError,
-		ToolName: "bash",
+		Kind: session.EntryToolError,
+		Call: agent.ToolCall{Name: "bash"},
 		Tool: agent.ToolPresentation{
 			Lines:     []string{strings.Repeat("x", 100)},
 			TailLines: 5,
@@ -321,8 +321,8 @@ func TestToolTailLimitCountsWrappedVisualLines(t *testing.T) {
 
 func TestToolPlainTextDetailsPreserveMarkdownMarkers(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryTool,
-		ToolName: "write", Tool: agent.ToolPresentation{Arguments: "README.md", Lines: []string{"Use `literal` and **markers**"}},
+		Kind: session.EntryTool,
+		Call: agent.ToolCall{Name: "write"}, Tool: agent.ToolPresentation{Arguments: "README.md", Lines: []string{"Use `literal` and **markers**"}},
 	}}, 80)
 	for _, line := range lines {
 		if line.text == "Use `literal` and **markers**" {
@@ -337,8 +337,8 @@ func TestToolPlainTextDetailsPreserveMarkdownMarkers(t *testing.T) {
 
 func TestToolDiffLinesUseAddedRemovedAndContextColors(t *testing.T) {
 	lines := conversationLines([]session.Entry{{
-		Kind:     session.EntryTool,
-		ToolName: "edit",
+		Kind: session.EntryTool,
+		Call: agent.ToolCall{Name: "edit"},
 		Tool: agent.ToolPresentation{
 			Arguments: "sample.txt",
 			Diff: []agent.ToolDiffLine{

@@ -141,7 +141,7 @@ func toolActivity(name string) activity {
 func (m *tuiModel) pendingToolActivity() activity {
 	for _, entry := range slices.Backward(m.conversation.entries) {
 		if entry.Kind == session.EntryToolPending {
-			return toolActivity(entry.ToolName)
+			return toolActivity(entry.Call.Name)
 		}
 	}
 	return activity{kind: activityThinking}
