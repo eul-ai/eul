@@ -24,11 +24,11 @@ func TestScreenModesRestoreEnhancedKeyboardReporting(t *testing.T) {
 	}
 }
 
-func TestTerminalTitleNamesSessionAndDirectory(t *testing.T) {
+func TestTerminalTitleNamesSessionOrDirectory(t *testing.T) {
 	directory := filepath.Join("home", "daniel", "Code", "eul")
 	for _, test := range []struct{ session, want string }{
 		{want: "\x1b]2;ℯ - eul\x07"},
-		{session: "Fix the \x1blogin", want: "\x1b]2;ℯ - Fix the  login - eul\x07"},
+		{session: "Fix the \x1blogin", want: "\x1b]2;ℯ - Fix the  login\x07"},
 	} {
 		var output bytes.Buffer
 		if err := setTerminalTitle(&output, test.session, directory); err != nil {
@@ -46,7 +46,7 @@ func TestSessionTitleUpdatesTerminalTitle(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, fake)
 	terminal.output.Reset()
 	terminal.receive(session.Update{Kind: session.UpdateTitle, Title: "Fix the login"})
-	if got := terminal.output.String(); !strings.Contains(got, "Fix the login - eul\x07") {
+	if got := terminal.output.String(); !strings.Contains(got, "ℯ - Fix the login\x07") {
 		t.Fatalf("output = %q", got)
 	}
 }

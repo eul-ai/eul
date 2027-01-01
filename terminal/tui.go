@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -87,10 +88,7 @@ func (runner *Runner) Run(ctx context.Context, options Options) (RunOutcome, err
 }
 
 func setTerminalTitle(output io.Writer, sessionTitle, workingDirectory string) error {
-	title := filepath.Base(workingDirectory)
-	if sessionTitle != "" {
-		title = sessionTitle + " - " + title
-	}
+	title := cmp.Or(sessionTitle, filepath.Base(workingDirectory))
 	return writeOutput(output, "\x1b]2;ℯ - %s\x07", replaceControls(title))
 }
 
