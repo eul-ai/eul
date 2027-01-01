@@ -147,7 +147,13 @@ func (c *tuiController) handleInputFailure(key keys.Event) error {
 }
 
 func (c *tuiController) handleMouse(event keys.Mouse) error {
-	text := selectWithMouse(c.model, event, c.renderer.frame)
+	text, link := selectWithMouse(c.model, event, c.renderer.frame)
+	if link != "" && c.openURL != nil {
+		if err := c.openURL(link); err != nil {
+			setInputError(c.model, fmt.Errorf("open link: %w", err))
+		}
+	}
+
 	if text == "" {
 		return nil
 	}

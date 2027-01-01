@@ -72,6 +72,7 @@ type RunOutcome struct {
 type Options struct {
 	Session    Session
 	Setup      func() (Setup, error)
+	OpenURL    func(string) error
 	Interrupts <-chan os.Signal
 }
 

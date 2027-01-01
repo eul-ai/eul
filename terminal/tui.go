@@ -129,6 +129,7 @@ func (runner *Runner) run(ctx context.Context, options Options, width, height in
 
 	controller := newTUIController(newTUIModel(width, height, options.Session, fileSearch), runner.output)
 	controller.loadSetup = options.Setup
+	controller.openURL = options.OpenURL
 	defer controller.usageLoads.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

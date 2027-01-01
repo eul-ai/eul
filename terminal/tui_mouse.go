@@ -20,6 +20,7 @@ type textSelection struct {
 	anchor   selectionPoint
 	focus    selectionPoint
 	pointer  keys.Mouse
+	link     string
 	set      bool
 	pressing bool
 }
@@ -34,10 +35,23 @@ type cellRange struct {
 	end   int
 }
 
-// selectWithMouse scrolls, selects, and opens or closes a command that is
-// clicked. It returns the selected text when the
-// selection is finished.
-func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) string {
+func (frame terminalFrame) linkAt(event keys.Mouse) string {
+	if event.Row < 0 || event.Row >= len(frame.rows) || event.Column < 0 {
+		return ""
+	}
+	row := frame.rows[event.Row]
+	start, column := 0, 0
+	for _, run := range row.runs {
+		column += text.Width(row.text[start:run.end])
+		if event.Column < column {
+			return run.style.link
+		}
+		start = run.end
+	}
+	return ""
+}
+
+func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) (copied, link string) {
 	switch event.Kind {
 	case keys.MouseWheelUp:
 		model.conversation.scroll(-mouseWheelScrollLines)
@@ -45,26 +59,32 @@ func selectWithMouse(model *tuiModel, event keys.Mouse, frame terminalFrame) str
 		model.conversation.scroll(mouseWheelScrollLines)
 	case keys.MousePress:
 		point := selectionPointAt(event, false, model, frame)
-		model.selection = textSelection{anchor: point, focus: point, set: true, pressing: true}
+		model.selection = textSelection{anchor: point, focus: point, link: frame.linkAt(event), set: true, pressing: true}
 	case keys.MouseDrag:
 		if model.selection.pressing {
+			model.selection.link = ""
 			model.selection.pointer = event
 			model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, model, frame)
 		}
 	case keys.MouseRelease:
 		if !model.selection.pressing {
-			return ""
+			return "", ""
 		}
 		model.selection.focus = selectionPointAt(event, model.selection.anchor.conversation, model, frame)
-		text := selectedText(model, frame)
-		clicked := model.selection.anchor
-		if clicked.conversation && clicked == model.selection.focus && clicked.row == frame.conversationTop+event.Row {
-			model.conversation.toggleCommand(clicked.row)
-		}
+		copied = selectedText(model, frame)
+		selection := model.selection
 		model.selection = textSelection{}
-		return text
+		clicked := selection.anchor
+		if clicked == selection.focus {
+			switch {
+			case selection.link != "" && selection.link == frame.linkAt(event):
+				link = selection.link
+			case clicked.conversation && clicked.row == frame.conversationTop+event.Row:
+				model.conversation.toggleCommand(clicked.row)
+			}
+		}
 	}
-	return ""
+	return copied, link
 }
 
 // scrollSelection scrolls down and extends the selection while the mouse is held

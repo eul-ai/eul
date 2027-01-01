@@ -34,6 +34,29 @@ func TestReverseSplitsRunsAtCells(t *testing.T) {
 	}
 }
 
+func TestClickLinkOpensButDragCopies(t *testing.T) {
+	terminal := newTestTerminal(t, 40, 10, nil)
+	const url = "https://example.com/docs"
+	var opened []string
+	terminal.controller.openURL = func(link string) error {
+		opened = append(opened, link)
+		return nil
+	}
+	terminal.append(session.EntryAssistant, "[docs界]("+url+") next")
+	terminal.render()
+
+	terminal.mouse(keys.MousePress, 6, 1)
+	terminal.mouse(keys.MouseRelease, 6, 1)
+	terminal.requireCopied()
+	terminal.mouse(keys.MousePress, 1, 1)
+	terminal.mouse(keys.MouseDrag, 4, 1)
+	terminal.mouse(keys.MouseRelease, 4, 1)
+	terminal.requireCopied("docs")
+	if !slices.Equal(opened, []string{url}) {
+		t.Fatalf("opened %q", opened)
+	}
+}
+
 func TestDragHighlightsAndCopiesText(t *testing.T) {
 	terminal := newTestTerminal(t, 20, 10, nil)
 	terminal.append(session.EntryAssistant, "alpha beta")

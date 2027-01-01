@@ -20,6 +20,7 @@ type tuiController struct {
 	renderer           *tuiRenderer
 	output             io.Writer
 	loadSetup          func() (Setup, error)
+	openURL            func(string) error
 	setup              *setupScreen
 	usageResults       chan providerUsageMessage
 	usageLoading       bool

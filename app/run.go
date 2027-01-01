@@ -70,7 +70,12 @@ func runSessions(
 	launcher *launcher,
 ) error {
 	for {
-		outcome, err := run(ctx, terminal.Options{Session: conversation, Setup: launcher.setup, Interrupts: launcher.interrupts})
+		outcome, err := run(ctx, terminal.Options{
+			Session:    conversation,
+			Setup:      launcher.setup,
+			OpenURL:    launcher.openURL,
+			Interrupts: launcher.interrupts,
+		})
 		if err := errors.Join(err, conversation.Close()); err != nil {
 			return err
 		}

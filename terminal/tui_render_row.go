@@ -74,6 +74,10 @@ func (style textStyle) withSpan(span text.Style) textStyle {
 	style.italic = style.italic || span.Italic
 	style.underline = style.underline || span.Underline
 	style.link = span.Link
+	if style.link != "" {
+		style.foreground = currentTheme.link
+		style.underline = true
+	}
 	return style
 }
 

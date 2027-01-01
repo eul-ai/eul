@@ -16,6 +16,7 @@ type theme struct {
 	muted   terminalColor
 	heading terminalColor
 	code    terminalColor
+	link    terminalColor
 	tool    terminalColor
 	thought terminalColor
 	you     terminalColor
@@ -34,6 +35,7 @@ var eulTheme = theme{
 	muted:   rgb(0x8c92a4),
 	heading: rgb(0xb79bff),
 	code:    rgb(0x7cc9e8),
+	link:    rgb(0x80b6ff),
 	tool:    rgb(0xa9a4f7),
 	thought: rgb(0x757b8f),
 	you:     rgb(0x5c9dff),

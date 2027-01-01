@@ -144,7 +144,9 @@ func TestAssistantLinksAreClickable(t *testing.T) {
 
 	rendered := encodeLine(lines[0], 80)
 	open := "\x1b]8;;https://example.com/docs\x1b\\"
-	if !strings.Contains(rendered, open+"the docs"+"\x1b]8;;\x1b\\") {
+	start := ansiForeground(currentTheme.link) + ansiUnderline + open
+	end := ansiForeground(currentTheme.text) + ansiNotUnderline + "\x1b]8;;\x1b\\"
+	if !strings.Contains(rendered, start+"the docs"+end) {
 		t.Fatalf("rendered line = %q", rendered)
 	}
 }
