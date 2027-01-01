@@ -15,6 +15,7 @@ persisted locally, and tools run on your machine in a sandbox.
 - File reading, writing, and targeted editing with visible diffs
 - Shell command execution with streamed output
 - Sandbox for commands and file changes
+- Auto mode, which only asks for approval when a model is unsure
 - File search and references from the prompt
 - Image attachments in prompts
 - Steering while the agent is working
@@ -62,8 +63,11 @@ To use another provider or model for one session, pass them as flags:
 
 ## Safety and limitations
 
-- Tools can change files in your project and the temp folders. Eul asks before
-  they change other files, use the network, or run without the sandbox.
+- Tools can change files in your project and the temp folders. They need approval
+  to change other files, use the network, or run without the sandbox.
+- In auto mode, which is on by default, a model approves what follows from your
+  messages or `AGENTS.md`, and Eul asks you about the rest. The model can make
+  mistakes. Use `/auto` to turn it off and decide everything yourself.
 - Tools can read every file your account can, including credentials.
 - On Linux, the sandbox needs kernel 6.12 or later. Use `--no-sandbox` to turn it
   and all prompts off.
