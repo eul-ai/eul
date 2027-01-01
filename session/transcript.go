@@ -37,6 +37,8 @@ type Entry struct {
 	// Call has no arguments until it is executed.
 	Call agent.ToolCall         `json:"call,omitzero"`
 	Tool agent.ToolPresentation `json:"tool,omitzero"`
+	// AutoApproved means that the review allowed the access the call needed.
+	AutoApproved bool `json:"auto_approved,omitempty"`
 }
 
 type Transcript struct {
@@ -184,6 +186,14 @@ func (t *Transcript) executeTool(call agent.ToolCall, presentation agent.ToolPre
 	t.updateTool(call, presentation)
 	if json.Valid(call.Arguments) {
 		t.entries[t.toolIndex(call.ID)].Call = call
+	}
+}
+
+// autoApprove ignores calls of subagents, which are not in the transcript.
+func (t *Transcript) autoApprove(callID string) {
+	if index := t.toolIndex(callID); index >= 0 {
+		t.entries[index].AutoApproved = true
+		t.changed(index)
 	}
 }
 

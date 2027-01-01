@@ -51,6 +51,7 @@ func conversationBlocksEqual(left, right session.Entry) bool {
 		slices.Equal(left.Content, right.Content) &&
 		left.Call.ID == right.Call.ID &&
 		left.Call.Name == right.Call.Name &&
+		left.AutoApproved == right.AutoApproved &&
 		left.Tool.Equal(right.Tool)
 }
 
@@ -166,7 +167,11 @@ func toolConversationLines(block session.Entry, width int, open bool) []styledLi
 	title := cmp.Or(block.Tool.Label, block.Tool.Arguments)
 
 	outcome := text.AppendSpan(nil, block.Tool.Outcome, outcomeStyle)
-	measures := joinDetails(diffCounts(block.Tool.Diff), elapsedDetail(elapsed))
+	var approval []text.Span
+	if block.AutoApproved {
+		approval = []text.Span{mutedSpan("auto-approved")}
+	}
+	measures := joinDetails(approval, diffCounts(block.Tool.Diff), elapsedDetail(elapsed))
 	details := joinDetails(outcome, measures)
 	room := max(available/2, available-text.Width(title)) - len(detailSeparator)
 	var outcomeBelow []styledLine

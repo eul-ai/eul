@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/eul-ai/eul/agent"
+	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
 	"github.com/eul-ai/eul/session"
 )
@@ -158,4 +160,64 @@ func networkBashSubagentProvider(result string, completed chan<- struct{}) provi
 			return agent.Response{}, fmt.Errorf("unexpected subagent provider call %d", calls)
 		}
 	})
+}
+
+func TestAutoModeReviewsAccessWithReviewerOrSessionModel(t *testing.T) {
+	for _, test := range []struct{ reviewer, want string }{{want: "model"}, {reviewer: "review-model", want: "review-model"}} {
+		t.Run(test.want, func(t *testing.T) {
+			var reviewed agent.Request
+			caller := &toolCaller{review: func(request agent.Request) agent.Response {
+				reviewed = request
+				return agent.Response{ToolCalls: []agent.ToolCall{{Name: "decide", Arguments: json.RawMessage(`{"allow":true,"reason":"asked for"}`)}}}
+			}}
+			runtime := caller.runtime()
+			runtime.Reviewer = test.reviewer
+			cwd := t.TempDir()
+			opened := startTestSession(t, testLauncher(t, cwd, runtime), session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
+			defer opened.Close()
+
+			result, err := caller.call(opened, "bash", `{"command":"printf approved","wait":null,"network":true}`)
+			if err != nil || result.IsError || !strings.Contains(result.PlainText(), "approved") {
+				t.Fatalf("result = %+v, error = %v", result, err)
+			}
+			if reviewed.Model != test.want || reviewed.ThinkingLevel != agent.ThinkingLow || !strings.Contains(reviewed.Inputs[0].PlainText(), "printf approved") {
+				t.Fatalf("review = %+v", reviewed)
+			}
+			entries, _ := opened.Sync(nil)
+			if !slices.ContainsFunc(entries, func(entry session.Entry) bool { return entry.Call.Name == "bash" && entry.AutoApproved }) {
+				t.Fatalf("entries = %+v", entries)
+			}
+		})
+	}
+}
+
+func TestAutoModeIsOnUntilTurnedOffForAllSessions(t *testing.T) {
+	cwd := t.TempDir()
+	launcher := testLauncher(t, cwd, testBackendRuntime(emptyProvider()))
+	if err := launcher.savePreferences(backend.Backend{ID: "test"}, "main-model", nil); err != nil {
+		t.Fatal(err)
+	}
+	launcher.runtimes = make(map[string]*backend.Runtime)
+	settings := session.Settings{Model: "model", WorkingDirectory: cwd}
+	first := startTestSession(t, launcher, settings)
+	defer first.Close()
+	if !first.AutoMode() || !first.Info().Sandboxed {
+		t.Fatalf("auto mode = %t, sandboxed = %t", first.AutoMode(), first.Info().Sandboxed)
+	}
+	if err := first.SetAutoMode(false); err != nil {
+		t.Fatal(err)
+	}
+
+	second := startTestSession(t, launcher, settings)
+	defer second.Close()
+	if saved, err := loadPreferences(launcher.home); err != nil || second.AutoMode() || saved.Models["test"] != "main-model" {
+		t.Fatalf("auto mode = %t, saved = %+v, error = %v", second.AutoMode(), saved, err)
+	}
+
+	launcher.noSandbox = true
+	unrestricted := startTestSession(t, launcher, settings)
+	defer unrestricted.Close()
+	if unrestricted.AutoMode() || unrestricted.Info().Sandboxed {
+		t.Fatal("auto mode is available without the sandbox")
+	}
 }

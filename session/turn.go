@@ -24,7 +24,7 @@ func (s *Session) Send(content agent.Content) (bool, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.transcript.AppendUser(content)
+	s.addPromptLocked(content)
 	s.startLocked(s.prompt(content))
 	return true, nil
 }
@@ -133,8 +133,13 @@ func (s *Session) takeQueuedLocked() []agent.Content {
 func (s *Session) deliverLocked() agent.Content {
 	prompt := s.queue[0]
 	s.queue = slices.Delete(s.queue, 0, 1)
-	s.transcript.AppendUser(prompt)
+	s.addPromptLocked(prompt)
 	return prompt
+}
+
+func (s *Session) addPromptLocked(content agent.Content) {
+	s.transcript.AppendUser(content)
+	s.denied = false
 }
 
 func (s *Session) startLocked(run operation) {

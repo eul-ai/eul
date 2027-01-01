@@ -6,6 +6,7 @@ import (
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
+	"github.com/eul-ai/eul/reviewer"
 	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/session"
 	"github.com/eul-ai/eul/tool"
@@ -23,7 +24,7 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 	settings := agent.NewSettings(model.ClampThinkingLevel(config.ThinkingLevel), config.FastMode)
 	goal := &agent.Goal{}
 	provider, usage := meterSession(runtime)
-	conversation, err := session.New(session.Config{
+	sessionConfig := session.Config{
 		Handle:        handle,
 		Store:         launcher.store,
 		History:       launcher.history,
@@ -34,7 +35,17 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		Skills:        config.skills,
 		Warnings:      config.warnings,
 		Prompt:        prompt,
-	})
+	}
+	if !launcher.noSandbox {
+		saved, err := loadPreferences(launcher.home)
+		if err != nil {
+			return nil, err
+		}
+		sessionConfig.Review = newReviewer(config, runtime, provider, model, goal).Review
+		sessionConfig.AutoMode = saved.AutoMode
+		sessionConfig.SaveAutoMode = func(enabled bool) error { return saveAutoMode(launcher.home, enabled) }
+	}
+	conversation, err := session.New(sessionConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +72,27 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		Goal:          goal,
 	}), jobs)
 	return conversation, nil
+}
+
+func newReviewer(
+	config resolvedConfig,
+	runtime *backend.Runtime,
+	provider agent.Provider,
+	model backend.ModelMetadata,
+	goal *agent.Goal,
+) reviewer.Reviewer {
+	review := reviewer.Reviewer{
+		Provider:            provider,
+		Model:               config.Model,
+		ThinkingLevel:       model.ClampThinkingLevel(agent.ThinkingLow),
+		ProjectInstructions: config.projectInstructions,
+		Goal:                goal,
+	}
+	if runtime.Reviewer != "" {
+		review.Model = runtime.Reviewer
+		review.ThinkingLevel = agent.ThinkingLow
+	}
+	return review
 }
 
 func newSessionTools(

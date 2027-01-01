@@ -19,6 +19,9 @@ func renderStatus(model *tuiModel) styledLine {
 	if settings.FastMode {
 		name += detailSeparator + "fast"
 	}
+	if model.session.AutoMode() {
+		name += detailSeparator + "auto"
+	}
 	context := "context " + contextText(model.contextTokens, model.contextWindow)
 	usageLong, usageShort := providerUsageText(model.providerUsage, time.Now())
 

@@ -165,3 +165,10 @@ func TestUnsandboxedPermissionCannotBeAllowedForSession(t *testing.T) {
 		t.Fatalf("decisions = %v, want %v", terminal.session.decisions, want)
 	}
 }
+
+func TestPermissionShowsReviewBeforeLongCommand(t *testing.T) {
+	terminal := newTestTerminal(t, 72, 14, nil)
+	access := sandbox.AccessRequest{Subject: strings.Repeat("command ", 200), Network: true}
+	terminal.receive(terminal.session.request(&session.PermissionRequest{AccessRequest: access, Reason: "uploads private keys"}))
+	terminal.requireScreen("uploads private keys", "command")
+}

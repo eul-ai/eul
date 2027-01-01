@@ -412,3 +412,13 @@ func conversationLines(entries []session.Entry, width int) []styledLine {
 	}
 	return lines
 }
+
+func TestAutoApprovedCallIsMarked(t *testing.T) {
+	entry := session.Entry{Kind: session.EntryTool, Call: agent.ToolCall{Name: "bash"}, Tool: agent.ToolPresentation{Arguments: "git push"}}
+	approved := entry
+	approved.AutoApproved = true
+	plain, marked := text.Plain(blockLines(entry, 80)[0].details), text.Plain(blockLines(approved, 80)[0].details)
+	if plain != "" || marked == "" || conversationBlocksEqual(entry, approved) {
+		t.Fatalf("details = %q, auto-approved = %q", plain, marked)
+	}
+}

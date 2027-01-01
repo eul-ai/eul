@@ -40,16 +40,18 @@ func createTestHandle(t *testing.T) *Handle {
 
 func openTestSession(t *testing.T, handle *Handle, provider agent.Provider, warnings ...string) *Session {
 	t.Helper()
-	conversation, err := New(Config{
-		Handle:        handle,
-		History:       NewHistory(t.TempDir()),
-		AgentSettings: agent.NewSettings(agent.ThinkingMedium, false),
-		Warnings:      warnings,
-	})
+	return openConfiguredSession(t, Config{Handle: handle, Warnings: warnings}, provider)
+}
+
+func openConfiguredSession(t *testing.T, config Config, provider agent.Provider) *Session {
+	t.Helper()
+	config.History = NewHistory(t.TempDir())
+	config.AgentSettings = agent.NewSettings(agent.ThinkingMedium, false)
+	conversation, err := New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := handle.Record()
+	record := config.Handle.Record()
 	conversation.Start(agent.New(provider, nil, agent.Options{Checkpoint: record.Agent, Prompts: conversation}), background.NewManager(record.Background))
 	return conversation
 }

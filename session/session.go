@@ -46,6 +46,10 @@ type Config struct {
 	Skills        []skill.Skill
 	Warnings      []string
 	Prompt        string
+	// Review is nil when nothing needs access.
+	Review       Review
+	AutoMode     bool
+	SaveAutoMode func(enabled bool) error
 }
 
 // Info describes the session as it was opened.
@@ -57,6 +61,7 @@ type Info struct {
 	History       []string
 	Draft         Draft
 	Prompt        string
+	Sandboxed     bool
 }
 
 // Session owns a conversation: it runs its turns, queues the prompts sent
@@ -77,6 +82,8 @@ type Session struct {
 	agentSettings *agent.Settings
 	goal          *agent.Goal
 	usage         func(context.Context) (backend.AccountUsage, error)
+	review        Review
+	saveAutoMode  func(bool) error
 	engine        *agent.Engine
 	background    *background.Manager
 	updates       chan Update
@@ -95,6 +102,8 @@ type Session struct {
 	queued      chan struct{}
 	permissions []*PermissionRequest
 	allowed     sandbox.AccessRequest // for the rest of the session
+	autoMode    bool
+	denied      bool // the user denied access since their last prompt
 }
 
 // New opens a session around a stored conversation. The engine and background
@@ -116,6 +125,7 @@ func New(config Config) (*Session, error) {
 			History:       history,
 			Draft:         record.Draft,
 			Prompt:        config.Prompt,
+			Sandboxed:     config.Review != nil,
 		},
 		settings:      record.Settings,
 		handle:        config.Handle,
@@ -124,6 +134,9 @@ func New(config Config) (*Session, error) {
 		agentSettings: config.AgentSettings,
 		goal:          config.Goal,
 		usage:         config.Usage,
+		review:        config.Review,
+		saveAutoMode:  config.SaveAutoMode,
+		autoMode:      config.AutoMode,
 		updates:       make(chan Update, 256),
 		closing:       make(chan struct{}),
 		transcript:    restoreTranscript(record.Transcript),
@@ -160,6 +173,26 @@ func (s *Session) SetThinkingLevel(level agent.ThinkingLevel) error {
 
 func (s *Session) SetFastMode(enabled bool) {
 	s.agentSettings.SetFastMode(enabled)
+}
+
+// AutoMode reports whether requests for access are reviewed before the user is
+// asked.
+func (s *Session) AutoMode() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.autoMode
+}
+
+// SetAutoMode also applies to later sessions.
+func (s *Session) SetAutoMode(enabled bool) error {
+	if err := s.saveAutoMode(enabled); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.autoMode = enabled
+	return nil
 }
 
 func (s *Session) Goal() (agent.GoalState, bool) {

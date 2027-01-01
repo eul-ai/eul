@@ -94,8 +94,8 @@ func (p *permissionPrompt) scrollBy(rows, width, height int) {
 	p.scroll = max(0, min(maximum, p.scroll+rows))
 }
 
-// body lists the requested folders before the command or path, so that a long
-// command cannot push them out of view.
+// body lists the review's reason and the requested folders before the command or
+// path, so that a long command cannot push them out of view.
 func (p *permissionPrompt) body(width int) []styledLine {
 	column := contentColumn(width, "")
 	var lines []styledLine
@@ -106,6 +106,9 @@ func (p *permissionPrompt) body(width int) []styledLine {
 	}
 
 	request := p.requests[0]
+	if request.Reason != "" {
+		add("Review: "+request.Reason, lineStyle{foreground: currentTheme.muted})
+	}
 	for _, folder := range request.Write {
 		add("write to "+folder, lineStyle{foreground: currentTheme.warning})
 	}

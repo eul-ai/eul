@@ -34,6 +34,8 @@ type fakeSession struct {
 	permissions []*session.PermissionRequest
 	decisions   []session.PermissionDecision
 	thinkingErr error
+	autoMode    bool
+	autoModeErr error
 	goal        *agent.GoalState
 	goalErr     error
 	remembered  []string
@@ -72,6 +74,22 @@ func (s *fakeSession) SetFastMode(enabled bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settings.FastMode = enabled
+}
+
+func (s *fakeSession) AutoMode() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.autoMode
+}
+
+func (s *fakeSession) SetAutoMode(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.autoModeErr != nil {
+		return s.autoModeErr
+	}
+	s.autoMode = enabled
+	return nil
 }
 
 func (s *fakeSession) Goal() (agent.GoalState, bool) {

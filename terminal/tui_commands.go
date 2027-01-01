@@ -28,6 +28,7 @@ var slashCommands = []slashCommand{
 	{name: "/compact", usage: "/compact", description: "compact the conversation context", run: (*tuiController).compact},
 	{name: "/config", usage: "/config", description: "choose the provider, API key and model for a new session", run: (*tuiController).openSetup},
 	{name: "/fast", usage: "/fast", description: "toggle fast inference mode", duringRun: true, run: (*tuiController).toggleFastMode},
+	{name: "/auto", usage: "/auto", description: "toggle auto mode, which asks only when a review does not allow access", duringRun: true, run: (*tuiController).toggleAutoMode},
 	{name: "/exit", usage: "/exit", description: "exit eul", run: (*tuiController).exit},
 	{name: "/goal", usage: "/goal [objective|clear]", description: "show, set or clear the active goal", duringRun: true, run: (*tuiController).goal},
 	{name: skillCommand, usage: "/skill:<name>", description: "load a skill", run: (*tuiController).loadSkill},
@@ -37,12 +38,9 @@ func (command slashCommand) acceptsArgument() bool {
 	return command.usage != command.name
 }
 
-func availableCommands(fastModeAvailable bool) []slashCommand {
-	if fastModeAvailable {
-		return slashCommands
-	}
+func availableCommands(info session.Info) []slashCommand {
 	return slices.DeleteFunc(slices.Clone(slashCommands), func(command slashCommand) bool {
-		return command.name == "/fast"
+		return command.name == "/fast" && !info.Model.FastMode || command.name == "/auto" && !info.Sandboxed
 	})
 }
 
@@ -154,6 +152,20 @@ func (c *tuiController) toggleFastMode(string) (bool, error) {
 		state = "on"
 	}
 	c.model.appendEntry(session.EntryInfo, "Fast mode "+state)
+	return false, nil
+}
+
+func (c *tuiController) toggleAutoMode(string) (bool, error) {
+	enabled := !c.model.session.AutoMode()
+	if err := c.model.session.SetAutoMode(enabled); err != nil {
+		setInputError(c.model, err)
+		return false, nil
+	}
+	state := "off"
+	if enabled {
+		state = "on"
+	}
+	c.model.appendEntry(session.EntryInfo, "Auto mode "+state)
 	return false, nil
 }
 

@@ -53,6 +53,14 @@ func TestFastCommandOnlyAppearsWhenAvailable(t *testing.T) {
 	}
 }
 
+func TestAutoCommandNeedsSandbox(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, nil)
+	terminal.typeText("/auto")
+	if picker := terminal.pickerRows(); picker != nil {
+		t.Fatalf("picker = %q", picker)
+	}
+}
+
 func TestCommandPickerFiltersCommandsAndSkills(t *testing.T) {
 	terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Skills: []skill.Skill{
 		{Name: "review", Description: "Review code"},

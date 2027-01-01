@@ -70,6 +70,14 @@ type ToolRun struct {
 	Steered <-chan struct{}
 }
 
+type callIDKey struct{}
+
+// CallID returns the ID of the tool call that ctx was passed to.
+func CallID(ctx context.Context) string {
+	id, _ := ctx.Value(callIDKey{}).(string)
+	return id
+}
+
 // Tool is a tool the model can call. Execute may be called concurrently for
 // calls from the same provider response. An error from Execute is reported to
 // the model as an error result, unless the context is done, which ends the turn.

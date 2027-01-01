@@ -73,7 +73,7 @@ func newTUIModel(width, height int, session Session, files fileSearcher) *tuiMod
 	if len(thinkingLevels) == 0 {
 		thinkingLevels = agent.ThinkingLevels()
 	}
-	commands := availableCommands(info.Model.FastMode)
+	commands := availableCommands(info)
 
 	model := &tuiModel{
 		session:        session,

@@ -329,6 +329,28 @@ func TestFastModeToggles(t *testing.T) {
 	}
 }
 
+func TestAutoModeToggles(t *testing.T) {
+	terminal := newTestTerminal(t, 80, 24, &fakeSession{info: session.Info{Sandboxed: true}})
+	terminal.submit("/auto")
+	if !terminal.session.AutoMode() {
+		t.Fatal("auto mode is off")
+	}
+	terminal.requireStatus("auto")
+
+	terminal.session.autoModeErr = errors.New("cannot save")
+	terminal.submit("/auto")
+	if !terminal.session.AutoMode() {
+		t.Fatal("auto mode was turned off")
+	}
+	terminal.requireMessage("cannot save")
+
+	terminal.session.autoModeErr = nil
+	terminal.submit("/auto")
+	if terminal.session.AutoMode() || strings.Contains(terminal.status(), "auto") {
+		t.Fatalf("auto mode = %t, status = %q", terminal.session.AutoMode(), terminal.status())
+	}
+}
+
 func TestThinkingLevelCyclesSupportedLevels(t *testing.T) {
 	levels := agent.ThinkingLevelMap{agent.ThinkingOff: "", agent.ThinkingLow: "", agent.ThinkingHigh: ""}
 	terminal := newTestTerminal(t, 80, 24, &fakeSession{

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/sandbox"
 )
 
@@ -21,23 +22,45 @@ var errAccessDenied = errors.New("the user denied this access")
 // PermissionRequest asks the user for access that the sandbox does not allow.
 type PermissionRequest struct {
 	sandbox.AccessRequest
+	// Reason is why the review did not allow the access, if there was one.
+	Reason   string
 	response chan error
 }
 
+// Review reports whether access can go ahead without asking the user, and why.
+type Review func(ctx context.Context, entries []Entry, access sandbox.AccessRequest) (allowed bool, reason string)
+
 // Authorize asks the user for access, unless it was allowed for the rest of the
-// session. It is a sandbox.Authorizer.
+// session or the review allows it. It is a sandbox.Authorizer.
 func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) error {
-	request := &PermissionRequest{AccessRequest: access, response: make(chan error, 1)}
+	s.mu.Lock()
+	if decided, err := s.decidedLocked(access); decided {
+		s.mu.Unlock()
+		return err
+	}
+	review := s.autoMode && !s.denied
+	entries := slices.Clone(s.transcript.entries)
+	s.mu.Unlock()
+
+	allowed, reason := false, ""
+	if review {
+		allowed, reason = s.review(ctx, entries, access)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	s.mu.Lock()
-	switch {
-	case s.allowed.Covers(access):
+	if decided, err := s.decidedLocked(access); decided {
+		s.mu.Unlock()
+		return err
+	}
+	if allowed && !s.denied {
+		s.transcript.autoApprove(agent.CallID(ctx))
 		s.mu.Unlock()
 		return nil
-	case s.interrupted:
-		s.mu.Unlock()
-		return errAccessDenied
 	}
+	request := &PermissionRequest{AccessRequest: access, Reason: reason, response: make(chan error, 1)}
 	s.permissions = append(s.permissions, request)
 	s.mu.Unlock()
 	s.publish(Update{Kind: UpdatePermissions})
@@ -47,6 +70,17 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+func (s *Session) decidedLocked(access sandbox.AccessRequest) (bool, error) {
+	switch {
+	case s.allowed.Covers(access):
+		return true, nil
+	case s.interrupted:
+		return true, errAccessDenied
+	default:
+		return false, nil
 	}
 }
 
@@ -71,6 +105,7 @@ func (s *Session) ResolvePermission(decision PermissionDecision) {
 	s.permissions = slices.Delete(s.permissions, 0, 1)
 	switch decision {
 	case PermissionDenyOnce:
+		s.denied = true
 		request.response <- errAccessDenied
 	case PermissionAllowOnce:
 		request.response <- nil

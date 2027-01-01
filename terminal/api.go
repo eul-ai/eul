@@ -28,6 +28,8 @@ type Session interface {
 	Settings() session.Settings
 	SetThinkingLevel(agent.ThinkingLevel) error
 	SetFastMode(bool)
+	AutoMode() bool
+	SetAutoMode(bool) error
 	Goal() (agent.GoalState, bool)
 	SetGoal(string) error
 	ClearGoal()

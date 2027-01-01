@@ -10,11 +10,12 @@ import (
 	"github.com/eul-ai/eul/atomicfile"
 )
 
-// preferences are the choices from the setup. Models has the model for each
-// provider.
+// preferences are the choices that apply to every new session. Models has the
+// model for each provider.
 type preferences struct {
 	Provider string            `json:"provider"`
 	Models   map[string]string `json:"models"`
+	AutoMode bool              `json:"auto_mode"`
 }
 
 func preferencesPath(home string) string {
@@ -22,7 +23,7 @@ func preferencesPath(home string) string {
 }
 
 func loadPreferences(home string) (preferences, error) {
-	saved := preferences{Models: make(map[string]string)}
+	saved := preferences{Models: make(map[string]string), AutoMode: true}
 	encoded, err := os.ReadFile(preferencesPath(home))
 	if errors.Is(err, os.ErrNotExist) {
 		return saved, nil
@@ -35,6 +36,15 @@ func loadPreferences(home string) (preferences, error) {
 		return preferences{}, fmt.Errorf("read configuration %s: %w", preferencesPath(home), err)
 	}
 	return saved, nil
+}
+
+func saveAutoMode(home string, enabled bool) error {
+	saved, err := loadPreferences(home)
+	if err != nil {
+		return err
+	}
+	saved.AutoMode = enabled
+	return saved.save(home)
 }
 
 func (saved preferences) save(home string) error {

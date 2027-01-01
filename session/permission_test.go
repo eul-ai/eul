@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,5 +153,123 @@ func TestAuthorizeHonorsCancellation(t *testing.T) {
 	cancel()
 	if err := awaitAuthorization(t, done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+// openReviewedSession reviews requests with answer and counts them.
+func openReviewedSession(t *testing.T, answer func(sandbox.AccessRequest) (bool, string)) (*Session, *atomic.Int32) {
+	t.Helper()
+	reviews := &atomic.Int32{}
+	conversation := openConfiguredSession(t, Config{
+		Handle:   createTestHandle(t),
+		AutoMode: true,
+		Review: func(_ context.Context, _ []Entry, access sandbox.AccessRequest) (bool, string) {
+			reviews.Add(1)
+			return answer(access)
+		},
+		SaveAutoMode: func(bool) error { return nil },
+	}, testProvider{generate: func(context.Context, agent.Request) (agent.Response, error) {
+		return agent.Response{Text: "done"}, nil
+	}})
+	t.Cleanup(func() { conversation.Close() })
+	return conversation, reviews
+}
+
+func TestReviewAnswersInPlaceOfUser(t *testing.T) {
+	conversation, reviews := openReviewedSession(t, func(access sandbox.AccessRequest) (bool, string) {
+		return access.Subject == "git push", "check this"
+	})
+	if err := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, networkAccess("git push"))); err != nil || len(conversation.Permissions()) != 0 {
+		t.Fatalf("error = %v, pending = %d", err, len(conversation.Permissions()))
+	}
+
+	done := authorizeAsync(context.Background(), conversation, networkAccess("curl host"))
+	if requests := awaitPermissions(t, conversation, 1); requests[0].Reason != "check this" {
+		t.Fatalf("request = %+v", requests[0])
+	}
+	conversation.ResolvePermission(PermissionAllowSession)
+	if err := awaitAuthorization(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, networkAccess("ssh host"))); err != nil || reviews.Load() != 2 {
+		t.Fatalf("covered request: error = %v, reviews = %d", err, reviews.Load())
+	}
+}
+
+func TestDenialStopsReviewsUntilNextPrompt(t *testing.T) {
+	allow := false
+	conversation, reviews := openReviewedSession(t, func(sandbox.AccessRequest) (bool, string) { return allow, "" })
+	first := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
+	awaitPermissions(t, conversation, 1)
+	conversation.ResolvePermission(PermissionDenyOnce)
+	if err := awaitAuthorization(t, first); !errors.Is(err, errAccessDenied) {
+		t.Fatalf("error = %v", err)
+	}
+
+	allow = true
+	retry := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
+	awaitPermissions(t, conversation, 1)
+	conversation.ResolvePermission(PermissionDenyOnce)
+	if err := awaitAuthorization(t, retry); !errors.Is(err, errAccessDenied) || reviews.Load() != 1 {
+		t.Fatalf("retry = %v, reviews = %d", err, reviews.Load())
+	}
+
+	send(t, conversation, "push after all")
+	if err := waitSettled(t, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, networkAccess("git push"))); err != nil || reviews.Load() != 2 {
+		t.Fatalf("after prompt = %v, reviews = %d", err, reviews.Load())
+	}
+}
+
+func TestDenialDuringReviewAsksUser(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	conversation, _ := openReviewedSession(t, func(access sandbox.AccessRequest) (bool, string) {
+		if access.Subject != "git push" {
+			return false, ""
+		}
+		close(started)
+		<-release
+		return true, ""
+	})
+	other := authorizeAsync(context.Background(), conversation, networkAccess("curl host"))
+	awaitPermissions(t, conversation, 1)
+	push := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
+	<-started
+	conversation.ResolvePermission(PermissionDenyOnce)
+	if err := awaitAuthorization(t, other); !errors.Is(err, errAccessDenied) {
+		t.Fatalf("error = %v", err)
+	}
+
+	close(release)
+	awaitPermissions(t, conversation, 1)
+	conversation.ResolvePermission(PermissionDenyOnce)
+	if err := awaitAuthorization(t, push); !errors.Is(err, errAccessDenied) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestAutoModeOffAsksWithoutReview(t *testing.T) {
+	conversation, reviews := openReviewedSession(t, func(sandbox.AccessRequest) (bool, string) { return true, "" })
+	if err := conversation.SetAutoMode(false); err != nil || conversation.AutoMode() {
+		t.Fatalf("auto mode = %t, error = %v", conversation.AutoMode(), err)
+	}
+	authorizeAsync(context.Background(), conversation, networkAccess("git push"))
+	awaitPermissions(t, conversation, 1)
+	if reviews.Load() != 0 {
+		t.Fatalf("reviews = %d", reviews.Load())
+	}
+	conversation.ResolvePermission(PermissionDenyOnce)
+}
+
+func TestCancellationDuringReviewDoesNotAsk(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	conversation, _ := openReviewedSession(t, func(sandbox.AccessRequest) (bool, string) {
+		cancel()
+		return true, ""
+	})
+	if err := awaitAuthorization(t, authorizeAsync(ctx, conversation, networkAccess("git push"))); !errors.Is(err, context.Canceled) || len(conversation.Permissions()) != 0 {
+		t.Fatalf("error = %v, pending = %d", err, len(conversation.Permissions()))
 	}
 }

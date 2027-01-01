@@ -1,6 +1,9 @@
 package agent
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 type toolCompletion struct {
 	index  int
@@ -70,7 +73,7 @@ func (t *turn) executeTool(call ToolCall, steered <-chan struct{}) ToolResult {
 		return ToolResult{CallID: call.ID, Tool: call.Name, Output: fmt.Sprintf("unknown tool %q", call.Name), IsError: true}
 	}
 
-	result, err := tool.Execute(t.ctx, ToolRun{
+	result, err := tool.Execute(context.WithValue(t.ctx, callIDKey{}, call.ID), ToolRun{
 		Arguments: call.Arguments,
 		Update:    func(presentation ToolPresentation) { t.tools.update(call, presentation) },
 		Steered:   steered,
