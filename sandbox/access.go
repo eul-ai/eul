@@ -10,10 +10,10 @@ import (
 
 // AccessRequest is what a command or file change needs beyond reading files.
 type AccessRequest struct {
-	Subject     string // command or path
-	Network     bool
-	Write       []string // folders, absolute and without symlinks
-	Unsandboxed bool     // no limits at all
+	Subject     string   `json:"subject"` // command or path
+	Network     bool     `json:"network,omitempty"`
+	Write       []string `json:"write,omitempty"`       // folders, absolute and without symlinks
+	Unsandboxed bool     `json:"unsandboxed,omitempty"` // no limits at all
 }
 
 // Authorizer returns nil to allow a request. The error tells the agent why it

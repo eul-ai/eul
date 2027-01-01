@@ -3,9 +3,11 @@ package codex
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"path/filepath"
 
+	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/backend/codex/oauth"
 )
@@ -38,11 +40,14 @@ func open(ctx context.Context, home string, httpClient *http.Client) (*backend.R
 		return nil, err
 	}
 
+	usable := maps.Clone(models)
+	usable[reviewerModel] = backend.ModelMetadata{ThinkingLevels: agent.ThinkingLevelMap{agent.ThinkingLow: "low"}}
 	return &backend.Runtime{
-		Provider: newProvider(manager, httpClient, models),
+		Provider: newProvider(manager, httpClient, usable),
 		Usage: func(ctx context.Context) (backend.AccountUsage, error) {
 			return loadUsage(ctx, manager, httpClient)
 		},
-		Catalog: models,
+		Catalog:  models,
+		Reviewer: reviewerModel,
 	}, nil
 }

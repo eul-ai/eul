@@ -19,6 +19,9 @@ const (
 	clientVersion = "999.0.0"
 
 	fastServiceTier = "priority"
+
+	// reviewerModel is not in the catalog, because it is only for reviews.
+	reviewerModel = "codex-auto-review"
 )
 
 // thinkingOptional lists the models that can also do without thinking, which the

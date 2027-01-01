@@ -34,6 +34,9 @@ type Runtime struct {
 	Provider agent.Provider
 	Usage    func(context.Context) (AccountUsage, error)
 	Catalog  map[string]ModelMetadata
+	// Reviewer names the model for reviewing access requests, which thinks at the
+	// low level. It is empty when the model of the session should do that.
+	Reviewer string
 	// ReportsCost is true when the provider's responses carry their cost.
 	ReportsCost bool
 }

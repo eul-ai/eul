@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 )
 
@@ -26,6 +27,22 @@ func TestOpenChecksAuthenticationAndLoadsModels(t *testing.T) {
 		t.Fatalf("provider = %T", opened.Provider)
 	}
 	if _, err := opened.Model("gpt-6-astra"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewerIsUsableButNotListed(t *testing.T) {
+	home := t.TempDir()
+	writeCredential(t, filepath.Join(home, "auth.json"), "access")
+	opened, err := open(context.Background(), home, handlerClient(serveModels))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := opened.Model(opened.Reviewer); opened.Reviewer == "" || err == nil {
+		t.Fatalf("reviewer = %q, listed = %t", opened.Reviewer, err == nil)
+	}
+	request := agent.Request{Model: opened.Reviewer, ThinkingLevel: agent.ThinkingLow}
+	if _, err := opened.Provider.(provider).codec.Options(request); err != nil {
 		t.Fatal(err)
 	}
 }
