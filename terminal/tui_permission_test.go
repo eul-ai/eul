@@ -28,7 +28,7 @@ func TestPermissionsAreAnsweredInOrder(t *testing.T) {
 	}
 
 	terminal.press(keys.Enter)
-	if want := []session.PermissionDecision{session.PermissionAllowOnce, session.PermissionAllowOnce}; !slices.Equal(terminal.session.decisions, want) {
+	if want := []bool{true, true}; !slices.Equal(terminal.session.decisions, want) {
 		t.Fatalf("decisions = %v, want %v", terminal.session.decisions, want)
 	}
 	terminal.requireActivity("thinking")
@@ -40,19 +40,18 @@ func TestPermissionKeysDecide(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		keys []keys.Event
-		want session.PermissionDecision
+		want bool
 	}{
-		{name: "allow", keys: []keys.Event{text("a")}, want: session.PermissionAllowOnce},
-		{name: "allow session", keys: []keys.Event{text("S")}, want: session.PermissionAllowSession},
-		{name: "deny", keys: []keys.Event{text("d")}, want: session.PermissionDenyOnce},
-		{name: "enter", keys: []keys.Event{code(keys.Enter)}, want: session.PermissionAllowOnce},
-		{name: "ignored text", keys: []keys.Event{text("x"), code(keys.Enter)}, want: session.PermissionAllowOnce},
-		{name: "escape", keys: []keys.Event{code(keys.Escape)}, want: session.PermissionDenyOnce},
-		{name: "down", keys: []keys.Event{code(keys.Down), code(keys.Enter)}, want: session.PermissionAllowSession},
-		{name: "up", keys: []keys.Event{code(keys.Down), code(keys.Down), code(keys.Up), code(keys.Enter)}, want: session.PermissionAllowSession},
-		{name: "up wraps", keys: []keys.Event{code(keys.Up), code(keys.Enter)}, want: session.PermissionDenyOnce},
-		{name: "tab wraps", keys: []keys.Event{code(keys.Tab), code(keys.Tab), code(keys.Tab), code(keys.Enter)}, want: session.PermissionAllowOnce},
-		{name: "shift tab wraps", keys: []keys.Event{code(keys.ShiftTab), code(keys.Enter)}, want: session.PermissionDenyOnce},
+		{name: "allow", keys: []keys.Event{text("a")}, want: true},
+		{name: "deny", keys: []keys.Event{text("d")}, want: false},
+		{name: "enter", keys: []keys.Event{code(keys.Enter)}, want: true},
+		{name: "ignored text", keys: []keys.Event{text("x"), code(keys.Enter)}, want: true},
+		{name: "escape", keys: []keys.Event{code(keys.Escape)}, want: false},
+		{name: "down", keys: []keys.Event{code(keys.Down), code(keys.Enter)}, want: false},
+		{name: "up", keys: []keys.Event{code(keys.Down), code(keys.Up), code(keys.Enter)}, want: true},
+		{name: "up wraps", keys: []keys.Event{code(keys.Up), code(keys.Enter)}, want: false},
+		{name: "tab wraps", keys: []keys.Event{code(keys.Tab), code(keys.Tab), code(keys.Enter)}, want: true},
+		{name: "shift tab wraps", keys: []keys.Event{code(keys.ShiftTab), code(keys.Enter)}, want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			terminal := newTestTerminal(t, 80, 24, nil)
@@ -62,7 +61,7 @@ func TestPermissionKeysDecide(t *testing.T) {
 			for _, key := range test.keys {
 				terminal.send(key)
 			}
-			if !slices.Equal(terminal.session.decisions, []session.PermissionDecision{test.want}) {
+			if !slices.Equal(terminal.session.decisions, []bool{test.want}) {
 				t.Fatalf("decisions = %v, want %v", terminal.session.decisions, test.want)
 			}
 			terminal.requireInput("queued steering")
@@ -88,7 +87,7 @@ func TestPermissionWhileIdleKeepsActivity(t *testing.T) {
 	terminal.requireScreen("git push")
 
 	terminal.press(keys.CtrlC)
-	if !slices.Equal(terminal.session.decisions, []session.PermissionDecision{session.PermissionDenyOnce}) {
+	if !slices.Equal(terminal.session.decisions, []bool{false}) {
 		t.Fatalf("decisions = %v", terminal.session.decisions)
 	}
 	terminal.requireMessage("update failed")
@@ -109,7 +108,7 @@ func TestKeysMeantForInputDoNotDecide(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		terminal := newTestTerminal(t, 80, 24, nil)
 		enter := keys.Event{Code: keys.Enter}
-		press := func(want ...session.PermissionDecision) {
+		press := func(want ...bool) {
 			t.Helper()
 			if _, err := terminal.key(enter); err != nil || !slices.Equal(terminal.session.decisions, want) {
 				t.Fatalf("decisions = %v, want %v, error = %v", terminal.session.decisions, want, err)
@@ -118,10 +117,10 @@ func TestKeysMeantForInputDoNotDecide(t *testing.T) {
 		terminal.requestNetwork("git push", "ssh host")
 		press()
 		time.Sleep(permissionPause)
-		press(session.PermissionAllowOnce)
-		press(session.PermissionAllowOnce)
+		press(true)
+		press(true)
 		time.Sleep(permissionPause)
-		press(session.PermissionAllowOnce, session.PermissionAllowOnce)
+		press(true, true)
 	})
 }
 
@@ -160,13 +159,13 @@ func TestPermissionFitsEveryHeight(t *testing.T) {
 		terminal := newTestTerminal(t, 72, height, nil)
 		terminal.requestNetwork("git push origin main")
 		if height >= 2 {
-			terminal.requireScreen("Allow once")
+			terminal.requireScreen("Allow")
 		}
 		if height >= 5 {
 			terminal.requireScreen("git push origin main")
 		}
 		if height >= 8 {
-			terminal.requireScreen("Needs network access", "Allow network access for this session", "Deny")
+			terminal.requireScreen("Needs network access", "Allow", "Deny")
 		}
 		if rows := len(terminal.frame().rows); rows != height {
 			t.Fatalf("height %d drew %d rows", height, rows)
@@ -178,17 +177,7 @@ func TestPermissionShortensHome(t *testing.T) {
 	t.Setenv("HOME", "/home/user")
 	terminal := newTestTerminal(t, 80, 24, nil)
 	terminal.requestAccess(sandbox.AccessRequest{Subject: "/home/user/.config/app.json", Write: []string{"/home/user/.config", "/home/username"}})
-	terminal.requireScreen(" ~/.config/app.json", "changes in ~/.config, /home/username for this session")
-}
-
-func TestSessionPermissionStaysClearInNarrowWindow(t *testing.T) {
-	terminal := newTestTerminal(t, 40, 24, nil)
-	terminal.requestAccess(sandbox.AccessRequest{Subject: "make", Write: []string{"/opt/a-rather-long-name\nfor-a-folder"}})
-	terminal.requireScreen("Allow for this session")
-	terminal.typeText("s")
-	if want := []session.PermissionDecision{session.PermissionAllowSession}; !slices.Equal(terminal.session.decisions, want) {
-		t.Fatalf("decisions = %v, want %v", terminal.session.decisions, want)
-	}
+	terminal.requireScreen(" ~/.config/app.json", "change files in ~/.config, /home/username")
 }
 
 func TestPermissionShowsFoldersBeforeLongCommand(t *testing.T) {
@@ -197,22 +186,10 @@ func TestPermissionShowsFoldersBeforeLongCommand(t *testing.T) {
 	terminal.requireScreen("/first", "/second", "command", "network access")
 }
 
-func TestUnsandboxedPermissionCannotBeAllowedForSession(t *testing.T) {
+func TestUnsandboxedPermissionWarns(t *testing.T) {
 	terminal := newTestTerminal(t, 72, 14, nil)
 	terminal.requestAccess(sandbox.AccessRequest{Subject: "docker ps", Unsandboxed: true})
-	terminal.requireScreen("docker ps", "without the sandbox", "Allow once")
-	if strings.Contains(terminal.screen(), "session") {
-		t.Fatalf("screen = %s", terminal.screen())
-	}
-
-	terminal.typeText("s")
-	if len(terminal.session.decisions) != 0 {
-		t.Fatalf("decisions = %v", terminal.session.decisions)
-	}
-	terminal.press(keys.Down, keys.Enter)
-	if want := []session.PermissionDecision{session.PermissionDenyOnce}; !slices.Equal(terminal.session.decisions, want) {
-		t.Fatalf("decisions = %v, want %v", terminal.session.decisions, want)
-	}
+	terminal.requireScreen("docker ps", "without the sandbox", "Allow", "Deny")
 }
 
 func TestPermissionShowsReviewBeforeLongCommand(t *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend"
 	"github.com/eul-ai/eul/background"
-	"github.com/eul-ai/eul/sandbox"
 	"github.com/eul-ai/eul/skill"
 )
 
@@ -100,7 +99,6 @@ type Session struct {
 	queue       []agent.Content
 	queued      chan struct{}
 	permissions []*PermissionRequest
-	allowed     sandbox.AccessRequest // for the rest of the session
 	autoMode    bool
 	justDenied  bool
 }

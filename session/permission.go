@@ -9,14 +9,6 @@ import (
 	"github.com/eul-ai/eul/sandbox"
 )
 
-type PermissionDecision uint8
-
-const (
-	PermissionDenyOnce PermissionDecision = iota
-	PermissionAllowOnce
-	PermissionAllowSession
-)
-
 var errAccessDenied = errors.New("the user denied this access")
 
 // PermissionRequest asks the user for access that the sandbox does not allow.
@@ -28,13 +20,13 @@ type PermissionRequest struct {
 
 type Review func(ctx context.Context, entries []Entry, access sandbox.AccessRequest) (allowed bool, reason string)
 
-// Authorize asks the user for access, unless it was allowed for the rest of the
-// session or the review allows it. It is a sandbox.Authorizer.
+// Authorize asks the user for access, unless the review allows it. It is a
+// sandbox.Authorizer.
 func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) error {
 	s.mu.Lock()
-	if decided, err := s.decidedLocked(access); decided {
+	if s.interrupted {
 		s.mu.Unlock()
-		return err
+		return errAccessDenied
 	}
 	review := s.autoMode && !s.justDenied
 	entries := slices.Clone(s.transcript.entries)
@@ -49,9 +41,9 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 	}
 
 	s.mu.Lock()
-	if decided, err := s.decidedLocked(access); decided {
+	if s.interrupted {
 		s.mu.Unlock()
-		return err
+		return errAccessDenied
 	}
 	if allowed && !s.justDenied {
 		s.transcript.autoApprove(agent.CallID(ctx))
@@ -71,17 +63,6 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 	}
 }
 
-func (s *Session) decidedLocked(access sandbox.AccessRequest) (bool, error) {
-	switch {
-	case s.allowed.Covers(access):
-		return true, nil
-	case s.interrupted:
-		return true, errAccessDenied
-	default:
-		return false, nil
-	}
-}
-
 // Permissions returns the pending requests, the first of which awaits an
 // answer.
 func (s *Session) Permissions() []*PermissionRequest {
@@ -90,9 +71,8 @@ func (s *Session) Permissions() []*PermissionRequest {
 	return slices.Clone(s.permissions)
 }
 
-// ResolvePermission answers the first pending request. Allowing its access for
-// the rest of the session also answers the others that need nothing more.
-func (s *Session) ResolvePermission(decision PermissionDecision) {
+// ResolvePermission answers the first pending request.
+func (s *Session) ResolvePermission(allow bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.permissions) == 0 {
@@ -101,29 +81,12 @@ func (s *Session) ResolvePermission(decision PermissionDecision) {
 
 	request := s.permissions[0]
 	s.permissions = slices.Delete(s.permissions, 0, 1)
-	switch decision {
-	case PermissionDenyOnce:
-		s.justDenied = true
-		request.response <- errAccessDenied
-	case PermissionAllowOnce:
+	if allow {
 		request.response <- nil
-	case PermissionAllowSession:
-		request.response <- nil
-		s.allowLocked(request.AccessRequest)
+		return
 	}
-}
-
-func (s *Session) allowLocked(access sandbox.AccessRequest) {
-	s.allowed.Network = s.allowed.Network || access.Network
-	s.allowed.Write = append(s.allowed.Write, access.Write...)
-
-	s.permissions = slices.DeleteFunc(s.permissions, func(request *PermissionRequest) bool {
-		covered := s.allowed.Covers(request.AccessRequest)
-		if covered {
-			request.response <- nil
-		}
-		return covered
-	})
+	s.justDenied = true
+	request.response <- errAccessDenied
 }
 
 func (s *Session) denyPermissionsLocked() {

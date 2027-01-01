@@ -19,39 +19,11 @@ const (
 )
 
 type permissionOption struct {
-	decision   session.PermissionDecision
-	label      string
-	shortLabel string
-	keyWord    string
+	label string
+	allow bool
 }
 
-func (option permissionOption) key() string {
-	return strings.ToLower(option.keyWord[:1])
-}
-
-// permissionOptions leaves out allowing for the session when the request is to
-// run without the sandbox, which takes a new approval every time.
-func permissionOptions(request sandbox.AccessRequest) []permissionOption {
-	once := permissionOption{decision: session.PermissionAllowOnce, label: "Allow once", keyWord: "Allow"}
-	deny := permissionOption{decision: session.PermissionDenyOnce, label: "Deny", keyWord: "Deny"}
-	if request.Unsandboxed {
-		return []permissionOption{once, deny}
-	}
-
-	var access []string
-	if request.Network {
-		access = append(access, "network access")
-	}
-	if len(request.Write) > 0 {
-		access = append(access, "changes in "+permissionFolders(request))
-	}
-	return []permissionOption{once, {
-		decision:   session.PermissionAllowSession,
-		label:      "Allow " + strings.Join(access, " and ") + " for this session",
-		shortLabel: "Allow for this session",
-		keyWord:    "session",
-	}, deny}
-}
+var permissionOptions = []permissionOption{{label: "Allow", allow: true}, {label: "Deny"}}
 
 // permissionPrompt asks about the first of the session's pending requests.
 type permissionPrompt struct {
@@ -72,33 +44,33 @@ func (p *permissionPrompt) follow(requests []*session.PermissionRequest) {
 		*p = permissionPrompt{}
 	case !p.active() || requests[0] != p.requests[0]:
 		*p = permissionPrompt{
-			options: pickerList[permissionOption]{items: permissionOptions(requests[0].AccessRequest)},
+			options: pickerList[permissionOption]{items: permissionOptions},
 			shown:   time.Now(),
 		}
 	}
 	p.requests = requests
 }
 
-// handleKey reports the user's decision once there is one. It ignores keys right
+// handleKey reports the user's answer once there is one. It ignores keys right
 // after a request appears, because they were meant for the input.
-func (p *permissionPrompt) handleKey(key keys.Event, width, height int) (session.PermissionDecision, bool) {
+func (p *permissionPrompt) handleKey(key keys.Event, width, height int) (allow, decided bool) {
 	if time.Since(p.shown) < permissionPause {
-		return session.PermissionDenyOnce, false
+		return false, false
 	}
 
 	switch key.Code {
 	case keys.Text:
-		pressed := strings.ToLower(strings.TrimSpace(key.Text))
+		pressed := strings.TrimSpace(key.Text)
 		for _, option := range p.options.items {
-			if option.key() == pressed {
-				return option.decision, true
+			if strings.EqualFold(option.label[:1], pressed) {
+				return option.allow, true
 			}
 		}
 	case keys.Enter:
 		selected, ok := p.options.current()
-		return selected.decision, ok
+		return selected.allow, ok
 	case keys.Escape, keys.CtrlC:
-		return session.PermissionDenyOnce, true
+		return false, true
 	case keys.Up, keys.ShiftTab:
 		p.options.move(-1)
 	case keys.Down, keys.Tab:
@@ -108,7 +80,7 @@ func (p *permissionPrompt) handleKey(key keys.Event, width, height int) (session
 	case keys.PageDown:
 		p.scrollPages(1, width, height)
 	}
-	return session.PermissionDenyOnce, false
+	return false, false
 }
 
 func (p *permissionPrompt) scrollPages(pages, width, height int) {
@@ -251,19 +223,9 @@ func permissionText(content string, style lineStyle, width, reserved int) []styl
 }
 
 func (p *permissionPrompt) renderOptions(width, height int) []styledLine {
-	available := contentWidth(width, contentColumn(width, pickerMarker))
 	return renderPickerRows(p.options, width, height, func(option permissionOption, _ int, style text.Style) styledLine {
-		label := option.label
-		if option.shortLabel != "" && text.Width(label) > available {
-			label = option.shortLabel
-		}
-		key := strings.LastIndex(label, option.keyWord)
-		underlined := style
-		underlined.Underline = true
-		return styledLine{spans: []text.Span{
-			{Text: label[:key], Style: style},
-			{Text: label[key : key+1], Style: underlined},
-			{Text: label[key+1:], Style: style},
-		}}
+		key := style
+		key.Underline = true
+		return styledLine{spans: []text.Span{{Text: option.label[:1], Style: key}, {Text: option.label[1:], Style: style}}}
 	})
 }

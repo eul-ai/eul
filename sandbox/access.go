@@ -5,7 +5,6 @@ package sandbox
 import (
 	"context"
 	"path/filepath"
-	"slices"
 )
 
 // AccessRequest is what the command or path in Subject needs beyond reading
@@ -20,21 +19,6 @@ type AccessRequest struct {
 // Authorizer returns nil to allow a request. The error tells the agent why it
 // was denied.
 type Authorizer func(context.Context, AccessRequest) error
-
-// Covers reports whether other needs nothing beyond access. Running without
-// limits is never covered, so it always takes a new approval.
-func (access AccessRequest) Covers(other AccessRequest) bool {
-	switch {
-	case other.Unsandboxed:
-		return false
-	case other.Network && !access.Network:
-		return false
-	}
-	return !slices.ContainsFunc(other.Write, func(folder string) bool {
-		_, _, found := containing(access.Write, folder)
-		return !found
-	})
-}
 
 // containing returns the folder that path is in, and its name relative to it.
 func containing(folders []string, path string) (folder, name string, found bool) {

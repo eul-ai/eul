@@ -32,7 +32,7 @@ type fakeSession struct {
 	draft       session.Draft
 	saves       int
 	permissions []*session.PermissionRequest
-	decisions   []session.PermissionDecision
+	decisions   []bool
 	thinkingErr error
 	autoMode    bool
 	autoModeErr error
@@ -199,15 +199,11 @@ func (s *fakeSession) Permissions() []*session.PermissionRequest {
 	return slices.Clone(s.permissions)
 }
 
-func (s *fakeSession) ResolvePermission(decision session.PermissionDecision) {
+func (s *fakeSession) ResolvePermission(allow bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.decisions = append(s.decisions, decision)
-	count := min(1, len(s.permissions))
-	if decision == session.PermissionAllowSession {
-		count = len(s.permissions)
-	}
-	s.permissions = slices.Delete(s.permissions, 0, count)
+	s.decisions = append(s.decisions, allow)
+	s.permissions = slices.Delete(s.permissions, 0, min(1, len(s.permissions)))
 }
 
 func (s *fakeSession) Sync(entries []session.Entry) ([]session.Entry, bool) {

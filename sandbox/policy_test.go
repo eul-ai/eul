@@ -159,24 +159,3 @@ func TestNewPolicyAllowsProjectTemporaryAndCacheFolders(t *testing.T) {
 		t.Fatalf("cache = %s, writable = %v", policy.Cache, policy.Writable)
 	}
 }
-
-func TestCovers(t *testing.T) {
-	granted := AccessRequest{Network: true, Write: []string{"/a", "/b"}}
-	for _, test := range []struct {
-		request AccessRequest
-		want    bool
-	}{
-		{request: AccessRequest{Network: true, Write: []string{"/b/c", "/a"}}, want: true},
-		{request: AccessRequest{Write: []string{"/a", "/c"}}},
-		{request: AccessRequest{Write: []string{"/ab"}}},
-		{request: AccessRequest{Write: []string{"/"}}},
-		{request: AccessRequest{Unsandboxed: true}},
-	} {
-		if got := granted.Covers(test.request); got != test.want {
-			t.Fatalf("Covers(%+v) = %t", test.request, got)
-		}
-	}
-	if (AccessRequest{Write: []string{"/"}}).Covers(AccessRequest{Network: true}) {
-		t.Fatal("writing covered network access")
-	}
-}

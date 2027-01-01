@@ -164,8 +164,8 @@ func (c *tuiController) handlePermissionKey(key keys.Event) (bool, error) {
 	}
 
 	height := permissionHeight(model.height - model.jobHeight())
-	if decision, decided := model.permission.handleKey(key, model.width, height); decided {
-		model.session.ResolvePermission(decision)
+	if allow, decided := model.permission.handleKey(key, model.width, height); decided {
+		model.session.ResolvePermission(allow)
 		model.permission.follow(model.session.Permissions())
 	}
 	return false, nil

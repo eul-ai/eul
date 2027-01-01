@@ -42,7 +42,7 @@ type Session interface {
 	Queued() []agent.Content
 	Running() bool
 	Permissions() []*session.PermissionRequest
-	ResolvePermission(session.PermissionDecision)
+	ResolvePermission(allow bool)
 
 	Sync([]session.Entry) ([]session.Entry, bool)
 	Append(session.EntryKind, string)

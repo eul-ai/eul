@@ -59,61 +59,16 @@ func TestAuthorizeAnswersRequestsInOrder(t *testing.T) {
 		t.Fatalf("requests = %+v, %+v", requests[0], requests[1])
 	}
 
-	conversation.ResolvePermission(PermissionAllowOnce)
+	conversation.ResolvePermission(true)
 	if err := awaitAuthorization(t, first); err != nil {
 		t.Fatalf("first = %v", err)
 	}
 	if requests := conversation.Permissions(); len(requests) != 1 || requests[0].Subject != "ssh host" {
 		t.Fatalf("pending = %+v", requests)
 	}
-	conversation.ResolvePermission(PermissionDenyOnce)
+	conversation.ResolvePermission(false)
 	if err := awaitAuthorization(t, second); !errors.Is(err, errAccessDenied) {
 		t.Fatalf("second = %v", err)
-	}
-}
-
-func TestAllowingSessionAnswersOnlyCoveredRequests(t *testing.T) {
-	conversation := openTestSession(t, createTestHandle(t), nil)
-	defer conversation.Close()
-
-	first := authorizeAsync(context.Background(), conversation, sandbox.AccessRequest{Subject: "first", Write: []string{"/cache"}})
-	awaitPermissions(t, conversation, 1)
-	covered := authorizeAsync(context.Background(), conversation, sandbox.AccessRequest{Subject: "covered", Write: []string{"/cache/go"}})
-	awaitPermissions(t, conversation, 2)
-	others := []sandbox.AccessRequest{
-		{Subject: "network", Network: true},
-		{Subject: "both", Network: true, Write: []string{"/cache"}},
-		{Subject: "folder", Write: []string{"/other"}},
-		{Subject: "unsandboxed", Unsandboxed: true},
-	}
-	for index, access := range others {
-		authorizeAsync(context.Background(), conversation, access)
-		awaitPermissions(t, conversation, index+3)
-	}
-
-	conversation.ResolvePermission(PermissionAllowSession)
-	for _, done := range []<-chan error{first, covered} {
-		if err := awaitAuthorization(t, done); err != nil {
-			t.Fatal(err)
-		}
-	}
-	pending := conversation.Permissions()
-	if len(pending) != len(others) {
-		t.Fatalf("pending = %d, want %d", len(pending), len(others))
-	}
-	for index, request := range pending {
-		if request.Subject != others[index].Subject {
-			t.Fatalf("pending %d = %+v", index, request)
-		}
-	}
-
-	conversation.ResolvePermission(PermissionAllowSession)
-	if pending := conversation.Permissions(); len(pending) != 2 || pending[0].Subject != "folder" || pending[1].Subject != "unsandboxed" {
-		t.Fatalf("pending = %+v", pending)
-	}
-	later := sandbox.AccessRequest{Network: true, Write: []string{"/cache"}}
-	if err := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, later)); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -186,12 +141,16 @@ func TestReviewAnswersInPlaceOfUser(t *testing.T) {
 	if requests := awaitPermissions(t, conversation, 1); requests[0].ReviewReason != "check this" {
 		t.Fatalf("request = %+v", requests[0])
 	}
-	conversation.ResolvePermission(PermissionAllowSession)
-	if err := awaitAuthorization(t, done); err != nil {
-		t.Fatal(err)
+	conversation.ResolvePermission(true)
+	if err := awaitAuthorization(t, done); err != nil || reviews.Load() != 2 {
+		t.Fatalf("error = %v, reviews = %d", err, reviews.Load())
 	}
-	if err := awaitAuthorization(t, authorizeAsync(context.Background(), conversation, networkAccess("ssh host"))); err != nil || reviews.Load() != 2 {
-		t.Fatalf("covered request: error = %v, reviews = %d", err, reviews.Load())
+
+	again := authorizeAsync(context.Background(), conversation, networkAccess("curl host"))
+	awaitPermissions(t, conversation, 1)
+	conversation.ResolvePermission(false)
+	if err := awaitAuthorization(t, again); !errors.Is(err, errAccessDenied) || reviews.Load() != 3 {
+		t.Fatalf("repeated request: error = %v, reviews = %d", err, reviews.Load())
 	}
 }
 
@@ -200,7 +159,7 @@ func TestDenialStopsReviewsUntilNextPrompt(t *testing.T) {
 	conversation, reviews := openReviewedSession(t, func(sandbox.AccessRequest) (bool, string) { return allow, "" })
 	first := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
 	awaitPermissions(t, conversation, 1)
-	conversation.ResolvePermission(PermissionDenyOnce)
+	conversation.ResolvePermission(false)
 	if err := awaitAuthorization(t, first); !errors.Is(err, errAccessDenied) {
 		t.Fatalf("error = %v", err)
 	}
@@ -208,7 +167,7 @@ func TestDenialStopsReviewsUntilNextPrompt(t *testing.T) {
 	allow = true
 	retry := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
 	awaitPermissions(t, conversation, 1)
-	conversation.ResolvePermission(PermissionDenyOnce)
+	conversation.ResolvePermission(false)
 	if err := awaitAuthorization(t, retry); !errors.Is(err, errAccessDenied) || reviews.Load() != 1 {
 		t.Fatalf("retry = %v, reviews = %d", err, reviews.Load())
 	}
@@ -236,14 +195,14 @@ func TestDenialDuringReviewAsksUser(t *testing.T) {
 	awaitPermissions(t, conversation, 1)
 	push := authorizeAsync(context.Background(), conversation, networkAccess("git push"))
 	<-started
-	conversation.ResolvePermission(PermissionDenyOnce)
+	conversation.ResolvePermission(false)
 	if err := awaitAuthorization(t, other); !errors.Is(err, errAccessDenied) {
 		t.Fatalf("error = %v", err)
 	}
 
 	close(release)
 	awaitPermissions(t, conversation, 1)
-	conversation.ResolvePermission(PermissionDenyOnce)
+	conversation.ResolvePermission(false)
 	if err := awaitAuthorization(t, push); !errors.Is(err, errAccessDenied) {
 		t.Fatalf("error = %v", err)
 	}
@@ -259,7 +218,7 @@ func TestAutoModeOffAsksWithoutReview(t *testing.T) {
 	if reviews.Load() != 0 {
 		t.Fatalf("reviews = %d", reviews.Load())
 	}
-	conversation.ResolvePermission(PermissionDenyOnce)
+	conversation.ResolvePermission(false)
 }
 
 func TestCancellationDuringReviewDoesNotAsk(t *testing.T) {
