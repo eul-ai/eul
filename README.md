@@ -44,6 +44,32 @@ go install github.com/eul-ai/eul/cmd/eul@latest
 Then run `eul` in your project. It asks for a provider and a model the first time,
 and `/config` changes them later.
 
+## Remote MCP tools
+
+To give the main agent access to a server, create `mcp.json` in Eul’s global
+configuration directory. This is `$EUL_HOME` if set. Otherwise, use
+`$XDG_CONFIG_HOME/eul` (default `~/.config/eul`) on Linux or
+`~/Library/Application Support/eul` on macOS:
+
+```json
+{
+  "servers": {
+    "sansec": { "url": "https://mcp.sans.ec/mcp" }
+  }
+}
+```
+
+**In auto mode, this trusts all current and future tools on that server across
+all projects.** Calls send their arguments directly to the server. Add
+`"review": true` alongside `url` to have Eul review each call instead. Manual
+mode asks you before every call. `--no-sandbox` skips review and prompts.
+
+Eul lists tools without approval when opening or resuming a session. The agent
+sees them as `server__tool`. Only Streamable HTTP endpoints supporting MCP
+`2026-07-28` without authentication are supported. Eul saves files embedded in
+tool results in a private temporary directory. They survive session close but
+may be removed by the OS.
+
 ## Safety
 
 Local tools can read all your files. They need approval to change files outside

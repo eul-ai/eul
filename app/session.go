@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/eul-ai/eul/agent"
@@ -13,13 +14,22 @@ import (
 	"github.com/eul-ai/eul/tool"
 )
 
-func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Runtime, handle *session.Handle, prompt string) (*session.Session, error) {
+func (launcher *launcher) newSession(ctx context.Context, config resolvedConfig, runtime *backend.Runtime, handle *session.Handle, prompt string) (*session.Session, error) {
 	model, err := runtime.Model(config.Model)
 	if err != nil {
 		return nil, connectionError{err}
 	}
 	if config.FastMode && !model.FastMode {
 		return nil, fmt.Errorf("fast mode is unavailable for model %q", config.Model)
+	}
+
+	catalog, err := launcher.loadMCP(ctx)
+	if err != nil {
+		return nil, err
+	}
+	instructions := mainAgentInstructions
+	if catalog.configured {
+		instructions += "\n\n" + mcpInstructions
 	}
 
 	config.webSearch = model.WebSearch
@@ -35,7 +45,7 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		Model:         model,
 		Usage:         usage,
 		Skills:        config.skills,
-		Warnings:      config.warnings,
+		Warnings:      append(config.warnings, catalog.warnings...),
 		Prompt:        prompt,
 		Title: titler.Titler{
 			Provider:      provider,
@@ -69,11 +79,11 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		}
 	}
 	record := handle.Record()
-	tools, jobs := newSessionTools(config, provider, model, settings, policy, goal, record.Background)
+	tools, jobs := newSessionTools(config, provider, model, settings, policy, goal, record.Background, catalog.tools, conversation.AutoMode)
 	conversation.Start(agent.New(provider, tools, agent.Options{
 		Model:         config.Model,
 		ContextWindow: model.ContextWindow,
-		Instructions:  systemPrompt(mainAgentInstructions, config),
+		Instructions:  systemPrompt(instructions, config),
 		SessionID:     record.ID,
 		Checkpoint:    record.Agent,
 		Save:          conversation.SaveCheckpoint,
@@ -114,6 +124,8 @@ func newSessionTools(
 	policy sandbox.Policy,
 	goal *agent.Goal,
 	checkpoint background.Checkpoint,
+	remotes []mcpTool,
+	autoMode func() bool,
 ) ([]agent.Tool, *background.Manager) {
 	runner := subagentRunner{
 		provider:      provider,
@@ -133,5 +145,8 @@ func newSessionTools(
 		tool.NewCancel(manager),
 		tool.NewUpdateGoal(goal),
 	)
+	for _, entry := range remotes {
+		tools = append(tools, tool.NewMCP(entry.name, entry.remote, policy, entry.review, autoMode))
+	}
 	return tools, manager
 }

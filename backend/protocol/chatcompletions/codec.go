@@ -46,7 +46,7 @@ func (codec Codec) Build(request agent.Request, history []json.RawMessage) (prot
 				Name:        definition.Name,
 				Description: definition.Description,
 				Parameters:  definition.Parameters,
-				Strict:      true,
+				Strict:      !definition.NonStrict,
 			},
 		}
 	}

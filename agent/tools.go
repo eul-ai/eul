@@ -12,6 +12,7 @@ type ToolDefinition struct {
 	Description string
 	// Parameters is the JSON Schema of the arguments.
 	Parameters json.RawMessage
+	NonStrict  bool
 }
 
 type ToolDiffLineKind uint8

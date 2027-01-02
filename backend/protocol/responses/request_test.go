@@ -20,7 +20,7 @@ func TestBuildCreateRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if wire.Model != "model" || len(wire.Input) != 2 || len(newItems) != 1 || len(wire.Tools) != 1 || !wire.Tools[0].Strict || wire.ToolChoice != "auto" || !wire.ParallelToolCalls {
+	if wire.Model != "model" || len(wire.Input) != 2 || len(newItems) != 1 || len(wire.Tools) != 1 || wire.Tools[0].Strict == nil || !*wire.Tools[0].Strict || wire.ToolChoice != "auto" || !wire.ParallelToolCalls {
 		t.Fatalf("wire=%+v newItems=%s", wire, newItems)
 	}
 	if !strings.Contains(string(newItems[0]), `[tool error]\nfailed`) {
@@ -217,5 +217,19 @@ func TestHostedToolsRequireAgentRequestAndBackendSupport(t *testing.T) {
 		if len(wire.Tools) != 1 || wire.Tools[0].Type != "function" || wire.Instructions != req.Instructions {
 			t.Fatalf("wire = %+v", wire)
 		}
+	}
+}
+
+func TestNonStrictToolsAndHostedTools(t *testing.T) {
+	codec := Codec{Options: func(agent.Request) (RequestOptions, error) {
+		return RequestOptions{HostedTools: []string{"web_search"}}, nil
+	}}
+	wire, _, err := codec.build(agent.Request{WebTools: true, Tools: []agent.ToolDefinition{{Name: "remote", NonStrict: true}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(wire.Tools)
+	if err != nil || len(wire.Tools) != 2 || !strings.Contains(string(data), `"strict":false`) || wire.Tools[1].Strict != nil {
+		t.Fatalf("tools = %s, error = %v", data, err)
 	}
 }

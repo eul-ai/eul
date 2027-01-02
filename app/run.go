@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 
@@ -22,6 +23,7 @@ type launcher struct {
 	store      *session.Store
 	history    *session.History
 	noSandbox  bool
+	mcpHTTP    *http.Client
 	runtimes   map[string]*backend.Runtime
 }
 
@@ -163,7 +165,7 @@ func (launcher *launcher) open(ctx context.Context, settings session.Settings, h
 		}
 	}
 
-	opened, err := launcher.newSession(config, runtime, handle, prompt)
+	opened, err := launcher.newSession(ctx, config, runtime, handle, prompt)
 	if err != nil {
 		return nil, errors.Join(err, handle.Close())
 	}

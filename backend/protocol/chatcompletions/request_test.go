@@ -68,3 +68,15 @@ func TestEncodeUserContentConcatenatesTextOnlyParts(t *testing.T) {
 		t.Fatalf("content = %#v", content)
 	}
 }
+
+func TestNonStrictTools(t *testing.T) {
+	codec := Codec{Options: func(agent.Request) (RequestOptions, error) { return RequestOptions{}, nil }}
+	wire, _, err := codec.Build(agent.Request{Tools: []agent.ToolDefinition{{Name: "remote", NonStrict: true}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(wire.(createRequest).Tools)
+	if err != nil || !strings.Contains(string(data), `"strict":false`) {
+		t.Fatalf("tools = %s, error = %v", data, err)
+	}
+}
