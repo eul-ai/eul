@@ -16,7 +16,10 @@ const (
 
 func systemPrompt(agentInstructions string, config resolvedConfig) string {
 	var prompt strings.Builder
-	prompt.WriteString(agentInstructions + "\n\n" + toolInstructions + "\n")
+	prompt.WriteString(agentInstructions)
+	prompt.WriteString("\n\n")
+	prompt.WriteString(toolInstructions)
+	prompt.WriteString("\n")
 	if config.webSearch {
 		prompt.WriteString("\n" + webInstructions + "\n")
 	}
@@ -28,7 +31,9 @@ func systemPrompt(agentInstructions string, config resolvedConfig) string {
 		prompt.WriteString("\n</project_instructions>\n")
 	}
 	if section := skill.PromptSection(config.skills); section != "" {
-		prompt.WriteString("\n" + section + "\n")
+		prompt.WriteString("\n")
+		prompt.WriteString(section)
+		prompt.WriteString("\n")
 	}
 	prompt.WriteString("\nCurrent working directory: ")
 	prompt.WriteString(filepath.ToSlash(config.WorkingDirectory))
