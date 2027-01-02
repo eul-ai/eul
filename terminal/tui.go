@@ -25,7 +25,7 @@ const (
 	leaveScreen             = ansiEndSynchronizedOutput + disableMouse + "\x1b[<u\x1b[?2004l\x1b[?25h\x1b[?1049l"
 	providerUsageTimeout    = 10 * time.Second
 	renderDelay             = time.Second / 60
-	spinnerInterval         = 80 * time.Millisecond
+	spinnerInterval         = 250 * time.Millisecond
 	selectionScrollInterval = 50 * time.Millisecond
 )
 
