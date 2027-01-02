@@ -141,6 +141,7 @@ func TestAutoModeReviewsAccessWithReviewerOrSessionModel(t *testing.T) {
 			}}
 			runtime := caller.runtime()
 			runtime.ReviewerModel = test.reviewer
+			runtime.UseReviewerSessionID = test.reviewer == ""
 			cwd := t.TempDir()
 			opened := startTestSession(t, testLauncher(t, cwd, runtime), session.Settings{Model: "model", ThinkingLevel: agent.ThinkingHigh, WorkingDirectory: cwd})
 			defer opened.Close()
@@ -148,6 +149,13 @@ func TestAutoModeReviewsAccessWithReviewerOrSessionModel(t *testing.T) {
 			result, err := caller.call(opened, "bash", `{"command":"printf approved","wait":null,"network":true}`)
 			if err != nil || result.IsError || !strings.Contains(result.PlainText(), "approved") {
 				t.Fatalf("result = %+v, error = %v", result, err)
+			}
+			wantID := ""
+			if runtime.UseReviewerSessionID {
+				wantID = opened.Info().ID + "-review"
+			}
+			if reviewed.SessionID != wantID {
+				t.Fatalf("review session ID = %q, want %q", reviewed.SessionID, wantID)
 			}
 			if reviewed.Model != test.want || reviewed.ThinkingLevel != agent.ThinkingLow || !strings.Contains(reviewed.Inputs[0].PlainText(), "printf approved") {
 				t.Fatalf("review = %+v", reviewed)

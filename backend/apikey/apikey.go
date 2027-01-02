@@ -68,10 +68,11 @@ func (config config) open(ctx context.Context, apiKey string, httpClient *http.C
 	}
 
 	return &backend.Runtime{
-		Provider:    account.newProvider(httpClient, models),
-		Usage:       account.usage,
-		Catalog:     models,
-		ReportsCost: config.reportsCost,
+		Provider:             account.newProvider(httpClient, models),
+		Usage:                account.usage,
+		Catalog:              models,
+		ReportsCost:          config.reportsCost,
+		UseReviewerSessionID: config.sendsSessionID,
 	}, nil
 }
 

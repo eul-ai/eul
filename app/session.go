@@ -47,7 +47,11 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		if err != nil {
 			return nil, err
 		}
-		sessionConfig.Review = newReviewer(config, runtime, provider, model, goal).Review
+		review := newReviewer(config, runtime, provider, model, goal)
+		if runtime.UseReviewerSessionID {
+			review.SessionID = handle.Record().ID + "-review"
+		}
+		sessionConfig.Review = review.Review
 		sessionConfig.AutoMode = saved.AutoMode
 		sessionConfig.SaveAutoMode = func(enabled bool) error { return saveAutoMode(launcher.home, enabled) }
 	}

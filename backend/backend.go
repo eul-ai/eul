@@ -31,10 +31,11 @@ type Backend struct {
 // Runtime is an opened backend. Provider is safe for concurrent use and is
 // shared by every agent that uses the backend.
 type Runtime struct {
-	Provider      agent.Provider
-	Usage         func(context.Context) (AccountUsage, error)
-	Catalog       map[string]ModelMetadata
-	ReviewerModel string
+	Provider             agent.Provider
+	Usage                func(context.Context) (AccountUsage, error)
+	Catalog              map[string]ModelMetadata
+	ReviewerModel        string
+	UseReviewerSessionID bool
 	// ReportsCost is true when the provider's responses carry their cost.
 	ReportsCost bool
 }

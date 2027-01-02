@@ -124,6 +124,9 @@ func TestOpenRouterChecksCredentialsLoadsModelsAndCreatesProvider(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !opened.UseReviewerSessionID {
+		t.Fatal("OpenRouter reviewer session ID disabled")
+	}
 	if requests != 2 {
 		t.Fatalf("requests = %d", requests)
 	}

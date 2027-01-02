@@ -38,6 +38,7 @@ var decideTool = agent.ToolDefinition{
 }
 
 type Reviewer struct {
+	SessionID           string
 	Provider            agent.Provider
 	Model               string
 	ThinkingLevel       agent.ThinkingLevel
@@ -72,6 +73,7 @@ func (r Reviewer) Review(ctx context.Context, entries []session.Entry, access sa
 		Reason string `json:"reason"`
 	}
 	err = agent.Ask(ctx, r.Provider, agent.Request{
+		SessionID:     r.SessionID,
 		Model:         r.Model,
 		ThinkingLevel: r.ThinkingLevel,
 		Instructions:  instructions,
