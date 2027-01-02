@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/eul-ai/eul/agent"
@@ -32,12 +33,13 @@ const (
 )
 
 type Entry struct {
-	Kind         EntryKind              `json:"kind"`
-	Text         string                 `json:"text,omitempty"`
-	Content      agent.Content          `json:"content,omitempty"`
-	Call         agent.ToolCall         `json:"call,omitzero"`
-	Tool         agent.ToolPresentation `json:"tool,omitzero"`
-	AutoApproved bool                   `json:"auto_approved,omitempty"`
+	Kind          EntryKind              `json:"kind"`
+	Text          string                 `json:"text,omitempty"`
+	Content       agent.Content          `json:"content,omitempty"`
+	Call          agent.ToolCall         `json:"call,omitzero"`
+	Tool          agent.ToolPresentation `json:"tool,omitzero"`
+	ReviewElapsed time.Duration          `json:"review_elapsed,omitempty"`
+	AutoApproved  bool                   `json:"auto_approved,omitempty"`
 }
 
 type Transcript struct {
@@ -188,9 +190,11 @@ func (t *Transcript) executeTool(call agent.ToolCall, presentation agent.ToolPre
 	}
 }
 
-func (t *Transcript) autoApprove(callID string) {
+func (t *Transcript) recordReview(callID string, elapsed time.Duration, approved bool) {
 	if index := t.toolIndex(callID); index >= 0 {
-		t.entries[index].AutoApproved = true
+		entry := &t.entries[index]
+		entry.ReviewElapsed += elapsed
+		entry.AutoApproved = entry.AutoApproved || approved
 		t.changed(index)
 	}
 }

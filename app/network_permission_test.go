@@ -52,6 +52,12 @@ func TestAgentSessionAsksForNetworkApproval(t *testing.T) {
 	if request := awaitPermission(t, opened.Session); request.Subject != "printf approved" {
 		t.Fatalf("request = %+v", request)
 	}
+	entries, _ := opened.Sync(nil)
+	if !slices.ContainsFunc(entries, func(entry session.Entry) bool {
+		return entry.Call.Name == "bash" && !entry.AutoApproved && entry.ReviewElapsed > 0
+	}) {
+		t.Fatalf("entries = %+v", entries)
+	}
 	opened.ResolvePermission(true)
 	select {
 	case completed := <-done:
@@ -147,7 +153,9 @@ func TestAutoModeReviewsAccessWithReviewerOrSessionModel(t *testing.T) {
 				t.Fatalf("review = %+v", reviewed)
 			}
 			entries, _ := opened.Sync(nil)
-			if !slices.ContainsFunc(entries, func(entry session.Entry) bool { return entry.Call.Name == "bash" && entry.AutoApproved }) {
+			if !slices.ContainsFunc(entries, func(entry session.Entry) bool {
+				return entry.Call.Name == "bash" && entry.AutoApproved && entry.ReviewElapsed > 0
+			}) {
 				t.Fatalf("entries = %+v", entries)
 			}
 		})

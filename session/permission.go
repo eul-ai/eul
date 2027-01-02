@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/sandbox"
@@ -32,9 +33,12 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 	entries := slices.Clone(s.transcript.entries)
 	s.mu.Unlock()
 
+	var elapsed time.Duration
 	allowed, reason := false, ""
 	if review {
+		started := time.Now()
 		allowed, reason = s.review(ctx, entries, access)
+		elapsed = time.Since(started)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -45,8 +49,11 @@ func (s *Session) Authorize(ctx context.Context, access sandbox.AccessRequest) e
 		s.mu.Unlock()
 		return errAccessDenied
 	}
-	if allowed && s.autoMode && !s.justDenied {
-		s.transcript.autoApprove(agent.CallID(ctx))
+	approved := allowed && s.autoMode && !s.justDenied
+	if review {
+		s.transcript.recordReview(agent.CallID(ctx), elapsed, approved)
+	}
+	if approved {
 		s.mu.Unlock()
 		return nil
 	}
