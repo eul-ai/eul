@@ -7,7 +7,7 @@ Eul is deliberately minimal, with *some* batteries included. It is implemented
 using only the Go standard library, with zero external dependencies.
 
 Eul is intended for trusted local use on macOS and Linux. Conversations are
-persisted locally, and tools run on your machine in a sandbox.
+persisted locally, and commands run on your machine in a sandbox.
 
 ## Features
 
@@ -46,11 +46,15 @@ and `/config` changes them later.
 
 ## Safety
 
-Tools can read all your files, but only change your project and the temp folders,
-and they have no network access. Anything else needs approval.
+Local tools can read all your files. They need approval to change files outside
+your project and the temp folders or to access the network.
 
 By default, a model approves requests that fit what you or `AGENTS.md` asked for,
 and you decide on the rest. Use `/auto` to decide on all of them yourself.
+
+OpenRouter and supported Codex models can search the web and read public pages.
+These tools run on the provider’s servers without a local approval prompt.
+Queries and URLs may go to third-party services and incur additional charges.
 
 On Linux, the sandbox needs kernel 6.12 or later. `--no-sandbox` turns it and all
 prompts off.

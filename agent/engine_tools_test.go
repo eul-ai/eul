@@ -581,3 +581,29 @@ func TestEngineTreatsToolLocalDeadlineAsRecoverable(t *testing.T) {
 		t.Fatalf("result text = %q", result.Text)
 	}
 }
+
+func TestHostedToolIsShownWithoutLocalExecution(t *testing.T) {
+	provider := providerFunc(func(_ context.Context, request Request, observer StreamObserver) (Response, error) {
+		if !request.WebTools {
+			t.Fatal("agent request did not enable web tools")
+		}
+		item := HostedToolSnapshot{ID: "ws_1", Name: "web_search"}
+		observer.HostedTool(item)
+		item.Done = true
+		item.Arguments = "Go releases"
+		observer.HostedTool(item)
+		return Response{Text: "answer", State: []byte("done")}, nil
+	})
+	engine := newTestEngine(t, provider, &fakeToolbox{}, Options{})
+	var events []Event
+	_, err := engine.Run(context.Background(), TextContent("search"), func(e Event) { events = append(events, e) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eventKinds(events); !slices.Equal(got, []EventKind{EventToolStart, EventToolEnd, EventContextUsage}) {
+		t.Fatalf("events = %v", got)
+	}
+	if end := events[1]; end.Result.IsError || end.Presentation.Arguments != "Go releases" || end.Call.ID != "ws_1" {
+		t.Fatalf("end = %+v", end)
+	}
+}

@@ -22,6 +22,7 @@ func (launcher *launcher) newSession(config resolvedConfig, runtime *backend.Run
 		return nil, fmt.Errorf("fast mode is unavailable for model %q", config.Model)
 	}
 
+	config.webSearch = model.WebSearch
 	settings := agent.NewSettings(model.ClampThinkingLevel(config.ThinkingLevel), config.FastMode)
 	goal := &agent.Goal{}
 	provider, usage := meterSession(runtime)

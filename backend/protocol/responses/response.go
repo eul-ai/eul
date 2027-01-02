@@ -31,11 +31,10 @@ type responseUsage struct {
 }
 
 type outputItem struct {
-	Type      string              `json:"type"`
-	CallID    string              `json:"call_id"`
-	Name      string              `json:"name"`
-	Arguments string              `json:"arguments"`
-	Content   []outputContentPart `json:"content"`
+	Type      string `json:"type"`
+	CallID    string `json:"call_id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 type outputContentPart struct {
@@ -125,7 +124,13 @@ func normalizeOutput(output []json.RawMessage) (string, []agent.ToolCall, error)
 
 		switch item.Type {
 		case "message":
-			for _, part := range item.Content {
+			var message struct {
+				Content []outputContentPart `json:"content"`
+			}
+			if err := json.Unmarshal(raw, &message); err != nil {
+				return "", nil, fmt.Errorf("decode message content %d: %w", index, err)
+			}
+			for _, part := range message.Content {
 				switch part.Type {
 				case "output_text":
 					text.WriteString(part.Text)

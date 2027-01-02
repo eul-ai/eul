@@ -199,3 +199,23 @@ func TestBuildCompactRequest(t *testing.T) {
 		t.Fatalf("compact trigger = %s, error = %v", wire.Input[1], err)
 	}
 }
+
+func TestHostedToolsRequireAgentRequestAndBackendSupport(t *testing.T) {
+	for _, test := range []struct {
+		agentRequest bool
+		hostedTools  []string
+	}{
+		{hostedTools: []string{"web_search"}},
+		{agentRequest: true},
+	} {
+		codec := Codec{Options: func(agent.Request) (RequestOptions, error) { return RequestOptions{HostedTools: test.hostedTools}, nil }}
+		req := agent.Request{WebTools: test.agentRequest, Tools: []agent.ToolDefinition{strictTestTool("read")}}
+		wire, _, err := codec.build(req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(wire.Tools) != 1 || wire.Tools[0].Type != "function" || wire.Instructions != req.Instructions {
+			t.Fatalf("wire = %+v", wire)
+		}
+	}
+}

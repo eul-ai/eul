@@ -62,14 +62,18 @@ func requestOptions(model backend.ModelMetadata, request agent.Request) (respons
 	if request.FastMode {
 		serviceTier = fastServiceTier
 	}
-	return responses.RequestOptions{
+	options := responses.RequestOptions{
 		Reasoning:         reasoning,
 		ServiceTier:       serviceTier,
 		TextVerbosity:     "low",
 		Include:           []string{"reasoning.encrypted_content"},
 		ToolChoice:        "auto",
 		ParallelToolCalls: true,
-	}, nil
+	}
+	if model.WebSearch {
+		options.HostedTools = []string{"web_search"}
+	}
+	return options, nil
 }
 
 func resolveCredential(ctx context.Context, manager *oauth.Manager) (oauth.AccessCredential, error) {

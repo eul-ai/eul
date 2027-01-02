@@ -32,6 +32,7 @@ type config struct {
 	reportsCost        bool
 	sendsSessionID     bool
 	encryptedReasoning bool
+	hostedTools        []string
 }
 
 type account struct {
@@ -105,7 +106,7 @@ func (config config) requestOptions(model backend.ModelMetadata, request agent.R
 		return responses.RequestOptions{}, err
 	}
 
-	options := responses.RequestOptions{ToolChoice: "auto", ParallelToolCalls: true}
+	options := responses.RequestOptions{ToolChoice: "auto", ParallelToolCalls: true, HostedTools: config.hostedTools}
 	if config.sendsSessionID {
 		options.SessionID = request.SessionID
 	}

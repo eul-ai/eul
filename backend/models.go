@@ -13,6 +13,7 @@ type ModelMetadata struct {
 	// it, which is empty when the provider does not take one.
 	ThinkingLevels agent.ThinkingLevelMap
 	FastMode       bool
+	WebSearch      bool
 }
 
 func (metadata ModelMetadata) ClampThinkingLevel(level agent.ThinkingLevel) agent.ThinkingLevel {

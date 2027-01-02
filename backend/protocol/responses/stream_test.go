@@ -189,3 +189,33 @@ func TestClientRejectsMalformedResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedWebItemsAreDisplayedAndRetainedWithoutLocalCalls(t *testing.T) {
+	body := strings.Join([]string{
+		`data: {"type":"response.output_item.added","item":{"id":"ws","type":"web_search_call","status":"in_progress"}}`,
+		`data: {"type":"response.output_item.done","item":{"id":"ws","type":"web_search_call","action":{"type":"open_page","url":"https://example.com"}}}`,
+		`data: {"type":"response.output_item.done","output_index":1,"item":{"id":"search","type":"openrouter:web_search","action":{"query":"example domains"}}}`,
+		`data: {"type":"response.output_item.done","output_index":2,"item":{"id":"fetch","type":"openrouter:web_fetch","url":"https://example.com","content":"fetched text"}}`,
+		`data: {"type":"response.output_item.done","output_index":3,"item":{"id":"failed","type":"openrouter:web_fetch","status":"failed"}}`,
+		`data: {"type":"response.output_item.done","output_index":4,"item":{"type":"message","content":[{"type":"output_text","text":"answer"}]}}`,
+		`data: {"type":"response.completed","response":{"status":"completed"}}`,
+	}, "\n\n") + "\n\n"
+	var snapshots []agent.HostedToolSnapshot
+	result, err := (createResponseRequest{}).Read(strings.NewReader(body), agent.StreamObserver{HostedTool: func(item agent.HostedToolSnapshot) { snapshots = append(snapshots, item) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []agent.HostedToolSnapshot{
+		{ID: "ws", Name: "web_search"},
+		{ID: "ws", Name: "web_search", Arguments: "https://example.com", Done: true},
+		{ID: "search", Name: "web_search", Arguments: "example domains", Done: true},
+		{ID: "fetch", Name: "web_fetch", Arguments: "https://example.com", Done: true},
+		{ID: "failed", Name: "web_fetch", Done: true, Failed: true},
+	}
+	if !slices.Equal(snapshots, want) {
+		t.Fatalf("snapshots = %+v", snapshots)
+	}
+	if len(result.ToolCalls) != 0 || result.Text != "answer" || len(result.Output) != 5 || !strings.Contains(string(result.Output[2]), "fetched text") {
+		t.Fatalf("result = %+v", result)
+	}
+}

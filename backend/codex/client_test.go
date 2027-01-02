@@ -75,6 +75,7 @@ func TestClientUsesOAuthEndpointHeadersShapeAndSSE(t *testing.T) {
 			t.Errorf("request body leaked auth: %s", body)
 		}
 		var wire struct {
+			Tools             []json.RawMessage `json:"tools"`
 			Input             []json.RawMessage `json:"input"`
 			Stream            bool              `json:"stream"`
 			Store             bool              `json:"store"`
@@ -92,6 +93,9 @@ func TestClientUsesOAuthEndpointHeadersShapeAndSSE(t *testing.T) {
 		}
 		if err := json.Unmarshal(body, &wire); err != nil {
 			t.Error(err)
+		}
+		if len(wire.Tools) != 2 || string(wire.Tools[1]) != `{"type":"web_search"}` {
+			t.Errorf("tools = %s", wire.Tools)
 		}
 		if !wire.Stream || wire.Store || wire.ServiceTier != "priority" || len(wire.Include) != 1 || wire.Include[0] != "reasoning.encrypted_content" || wire.Text == nil || wire.Text.Verbosity != "low" || wire.Reasoning == nil || wire.Reasoning.Effort != "xhigh" || wire.Reasoning.Summary != "auto" || wire.ToolChoice != "auto" || !wire.ParallelToolCalls || len(wire.Input) != 2 {
 			t.Errorf("Codex request shape = %+v", wire)
@@ -120,7 +124,8 @@ func TestClientUsesOAuthEndpointHeadersShapeAndSSE(t *testing.T) {
 			agent.NewTextInput("hello"),
 			agent.NewInboxInput("subagent result"),
 		},
-		Tools: []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		WebTools: true,
+		Tools:    []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}, agent.StreamObserver{
 		Text:      func(text string) { delivered += text },
 		Reasoning: func(text string) { reasoning += text },

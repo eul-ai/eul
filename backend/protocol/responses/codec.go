@@ -8,6 +8,7 @@ import (
 )
 
 type RequestOptions struct {
+	HostedTools       []string
 	SessionID         string
 	Reasoning         *Reasoning
 	ServiceTier       string
@@ -49,14 +50,20 @@ func (codec Codec) build(request agent.Request, history []json.RawMessage) (crea
 	input = append(input, history...)
 	input = append(input, newItems...)
 
-	tools := make([]functionTool, len(request.Tools))
+	tools := make([]responseTool, len(request.Tools))
 	for i, definition := range request.Tools {
-		tools[i] = functionTool{
+		tools[i] = responseTool{
 			Type:        "function",
 			Name:        definition.Name,
 			Description: definition.Description,
 			Parameters:  definition.Parameters,
 			Strict:      true,
+		}
+	}
+
+	if request.WebTools {
+		for _, kind := range options.HostedTools {
+			tools = append(tools, responseTool{Type: kind})
 		}
 	}
 

@@ -64,6 +64,21 @@ func (tracker *toolEventTracker) observeSnapshot(snapshot ToolCallSnapshot) {
 	}
 }
 
+func (tracker *toolEventTracker) observeHostedTool(snapshot HostedToolSnapshot) {
+	if !snapshot.Done {
+		tracker.observeSnapshot(ToolCallSnapshot{ID: snapshot.ID, Name: snapshot.Name})
+		return
+	}
+
+	call := ToolCall{ID: snapshot.ID, Name: snapshot.Name}
+	tracker.end(call, ToolResult{
+		CallID:       call.ID,
+		Tool:         call.Name,
+		IsError:      snapshot.Failed,
+		Presentation: &ToolPresentation{Arguments: snapshot.Arguments},
+	})
+}
+
 func (tracker *toolEventTracker) beginExecution(call ToolCall) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()

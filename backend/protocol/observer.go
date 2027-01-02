@@ -28,3 +28,9 @@ func (observer Observer) ToolCall(id, name, arguments string) {
 		observer.sinks.ToolCall(agent.ToolCallSnapshot{ID: id, Name: name, RawArguments: arguments})
 	}
 }
+
+func (observer Observer) HostedTool(snapshot agent.HostedToolSnapshot) {
+	if snapshot.ID != "" && observer.sinks.HostedTool != nil {
+		observer.sinks.HostedTool(snapshot)
+	}
+}

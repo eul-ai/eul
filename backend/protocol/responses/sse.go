@@ -2,6 +2,7 @@ package responses
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/eul-ai/eul/agent"
 	"github.com/eul-ai/eul/backend/protocol"
+	"github.com/eul-ai/eul/clip"
 )
 
 type responseStreamResult struct {
@@ -79,13 +81,13 @@ func (decoder *responseStreamDecoder) handleData(data []byte) (bool, error) {
 			decoder.observer.Reasoning("\n\n")
 		}
 	case "response.output_item.added":
-		decoder.deliverToolCall(decoder.toolCalls.start(event.OutputIndex, event.Item))
+		decoder.observeItem(event, false)
 	case "response.function_call_arguments.delta":
 		decoder.deliverToolCall(decoder.toolCalls.extend(event.OutputIndex, event.Delta))
 	case "response.function_call_arguments.done":
 		decoder.deliverToolCall(decoder.toolCalls.replace(event.OutputIndex, event.Arguments))
 	case "response.output_item.done":
-		decoder.deliverToolCall(decoder.toolCalls.finish(event.OutputIndex, event.Item))
+		decoder.observeItem(event, true)
 		decoder.output = append(decoder.output, streamedOutputItem{index: event.OutputIndex, item: event.Item})
 	case "response.completed", "response.done", "response.incomplete", "response.failed":
 		response, err := decoder.terminal(event)
@@ -93,6 +95,48 @@ func (decoder *responseStreamDecoder) handleData(data []byte) (bool, error) {
 		return err == nil, err
 	}
 	return false, nil
+}
+
+func (decoder *responseStreamDecoder) observeItem(event responseStreamEvent, done bool) {
+	var item struct {
+		outputItem
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		URL    string `json:"url"`
+		Action struct {
+			Query   string `json:"query"`
+			URL     string `json:"url"`
+			Pattern string `json:"pattern"`
+		} `json:"action"`
+	}
+	if json.Unmarshal(event.Item, &item) != nil {
+		return
+	}
+
+	switch item.Type {
+	case "function_call":
+		if done {
+			decoder.deliverToolCall(decoder.toolCalls.finish(event.OutputIndex, item.outputItem))
+		} else {
+			decoder.deliverToolCall(decoder.toolCalls.start(event.OutputIndex, item.outputItem))
+		}
+	case "web_search_call", "openrouter:web_search", "openrouter:web_fetch":
+		name := "web_search"
+		if item.Type == "openrouter:web_fetch" {
+			name = "web_fetch"
+		}
+		detail := cmp.Or(item.URL, item.Action.Query, item.Action.URL)
+		if item.Action.Pattern != "" {
+			detail = item.Action.Pattern + " in " + item.Action.URL
+		}
+		decoder.observer.HostedTool(agent.HostedToolSnapshot{
+			ID:        item.ID,
+			Name:      name,
+			Arguments: clip.SingleLine(detail, 500),
+			Done:      done,
+			Failed:    item.Status == "failed",
+		})
+	}
 }
 
 func (decoder *responseStreamDecoder) deliverToolCall(call streamedToolCall, changed bool) {

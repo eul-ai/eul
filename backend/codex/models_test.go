@@ -19,7 +19,7 @@ const testModel = "gpt-5.6-sol"
 
 const testModelsJSON = `{"models":[
 	{"slug":"gpt-6-astra","visibility":"list","context_window":500000,"supported_reasoning_levels":[{"effort":"low"},{"effort":"high"},{"effort":"ultra"}],"service_tiers":[]},
-	{"slug":"gpt-5.6-sol","visibility":"list","context_window":272000,"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}],"service_tiers":[{"id":"priority","name":"Fast"}]},
+	{"slug":"gpt-5.6-sol","supports_search_tool":true,"visibility":"list","context_window":272000,"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}],"service_tiers":[{"id":"priority","name":"Fast"}]},
 	{"slug":"codex-auto-review","visibility":"hide","context_window":272000,"supported_reasoning_levels":[{"effort":"low"}]}
 ]}`
 

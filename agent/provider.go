@@ -20,6 +20,14 @@ type ToolCallSnapshot struct {
 	RawArguments string
 }
 
+type HostedToolSnapshot struct {
+	ID        string
+	Name      string
+	Arguments string
+	Done      bool
+	Failed    bool
+}
+
 type Usage struct {
 	InputTokens  int64 `json:"input_tokens"`
 	OutputTokens int64 `json:"output_tokens"`
@@ -34,6 +42,7 @@ type Request struct {
 	Instructions  string
 	Inputs        []Input
 	Tools         []ToolDefinition
+	WebTools      bool
 	State         []byte
 }
 
@@ -57,9 +66,10 @@ type ToolCallSink func(ToolCallSnapshot)
 
 // StreamObserver callbacks may be called concurrently while Generate is running.
 type StreamObserver struct {
-	Text      TextSink
-	Reasoning TextSink
-	ToolCall  ToolCallSink
+	Text       TextSink
+	Reasoning  TextSink
+	ToolCall   ToolCallSink
+	HostedTool func(HostedToolSnapshot)
 }
 
 // Provider reports failures that have a known remedy as a RetryableError or

@@ -8,7 +8,7 @@ type createResponseRequest struct {
 	ServiceTier       string            `json:"service_tier,omitempty"`
 	Instructions      string            `json:"instructions"`
 	Input             []json.RawMessage `json:"input"`
-	Tools             []functionTool    `json:"tools"`
+	Tools             []responseTool    `json:"tools"`
 	Store             bool              `json:"store"`
 	Stream            bool              `json:"stream"`
 	Include           []string          `json:"include,omitempty"`
@@ -27,12 +27,12 @@ type Reasoning struct {
 	Summary string `json:"summary,omitempty"`
 }
 
-type functionTool struct {
+type responseTool struct {
 	Type        string          `json:"type"`
-	Name        string          `json:"name"`
+	Name        string          `json:"name,omitempty"`
 	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters"`
-	Strict      bool            `json:"strict"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+	Strict      bool            `json:"strict,omitempty"`
 }
 
 type inputMessage struct {

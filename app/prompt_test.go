@@ -30,3 +30,12 @@ func TestSystemPrompt(t *testing.T) {
 		t.Fatalf("prompt omits skills:\n%s", prompt)
 	}
 }
+
+func TestWebInstructionsRequireWebSearch(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		prompt := systemPrompt(mainAgentInstructions, resolvedConfig{webSearch: enabled})
+		if strings.Contains(prompt, webInstructions) != enabled {
+			t.Fatalf("unexpected web guidance with web search enabled=%t", enabled)
+		}
+	}
+}

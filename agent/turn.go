@@ -111,6 +111,7 @@ func (t *turn) generate() (Response, error) {
 }
 
 func (t *turn) generateWithRetry(request Request) (Response, bool, error) {
+	request.WebTools = true
 	for failedAttempts := 1; ; failedAttempts++ {
 		tools := newToolEventTracker(t.engine.tools, t.sink)
 		t.tools = tools
@@ -121,7 +122,8 @@ func (t *turn) generateWithRetry(request Request) (Response, bool, error) {
 			Reasoning: func(text string) {
 				tools.emitProvider(Event{Kind: EventAssistantReasoning, Text: text})
 			},
-			ToolCall: tools.observeSnapshot,
+			ToolCall:   tools.observeSnapshot,
+			HostedTool: tools.observeHostedTool,
 		})
 		if err == nil {
 			return response, false, nil

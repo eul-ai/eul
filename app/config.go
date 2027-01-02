@@ -46,6 +46,7 @@ type Keychain interface {
 type resolvedConfig struct {
 	session.Settings
 	projectInstructions string
+	webSearch           bool
 	skills              []skill.Skill
 	warnings            []string
 }

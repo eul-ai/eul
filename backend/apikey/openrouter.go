@@ -24,6 +24,7 @@ var openRouter = config{
 	reportsCost:        true,
 	sendsSessionID:     true,
 	encryptedReasoning: true,
+	hostedTools:        []string{"openrouter:web_search", "openrouter:web_fetch"},
 }
 
 func OpenRouter() backend.Backend {
@@ -54,6 +55,7 @@ func loadOpenRouterModels(ctx context.Context, account account) (map[string]back
 		}
 		models[model.ID] = backend.ModelMetadata{
 			ContextWindow:  model.ContextLength,
+			WebSearch:      len(account.config.hostedTools) > 0,
 			ThinkingLevels: model.thinkingLevels(),
 		}
 	}

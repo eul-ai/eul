@@ -34,6 +34,7 @@ func TestOpenRouterRequest(t *testing.T) {
 		}
 
 		var wire struct {
+			Tools             []json.RawMessage `json:"tools"`
 			SessionID         string            `json:"session_id"`
 			Model             string            `json:"model"`
 			Stream            bool              `json:"stream"`
@@ -45,6 +46,9 @@ func TestOpenRouterRequest(t *testing.T) {
 		}
 		if err := json.NewDecoder(request.Body).Decode(&wire); err != nil {
 			t.Error(err)
+		}
+		if len(wire.Tools) != 3 || string(wire.Tools[1]) != `{"type":"openrouter:web_search"}` || string(wire.Tools[2]) != `{"type":"openrouter:web_fetch"}` {
+			t.Errorf("tools = %s", wire.Tools)
 		}
 		if wire.SessionID != "session-123" || wire.Model != "vendor/model" || !wire.Stream || wire.Reasoning["effort"] != "high" || len(wire.Include) != 1 || wire.Include[0] != "reasoning.encrypted_content" || wire.ServiceTier != "" || wire.ToolChoice != "auto" || !wire.ParallelToolCalls {
 			t.Errorf("request = %+v", wire)
@@ -61,6 +65,7 @@ func TestOpenRouterRequest(t *testing.T) {
 		SessionID:     "session-123",
 		Model:         "vendor/model",
 		ThinkingLevel: agent.ThinkingHigh,
+		WebTools:      true,
 		Tools:         []agent.ToolDefinition{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}, agent.StreamObserver{})
 	if err != nil || calls != 1 {
@@ -135,7 +140,7 @@ func TestOpenRouterChecksCredentialsLoadsModelsAndCreatesProvider(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reasoning.ContextWindow != 128000 || !slices.Equal(reasoning.ThinkingLevels.SupportedLevels(), []agent.ThinkingLevel{agent.ThinkingLow, agent.ThinkingMedium, agent.ThinkingHigh}) || reasoning.FastMode {
+	if !reasoning.WebSearch || reasoning.ContextWindow != 128000 || !slices.Equal(reasoning.ThinkingLevels.SupportedLevels(), []agent.ThinkingLevel{agent.ThinkingLow, agent.ThinkingMedium, agent.ThinkingHigh}) || reasoning.FastMode {
 		t.Fatalf("reasoning metadata = %+v", reasoning)
 	}
 	plain, err := opened.Model("vendor/plain")

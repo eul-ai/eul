@@ -171,6 +171,9 @@ func TestEngineCompactsBeforeNextUserGeneration(t *testing.T) {
 		Provider: scripted,
 		compact: func(_ context.Context, request Request) (CompactResponse, error) {
 			compactCalls++
+			if request.WebTools {
+				t.Fatal("compaction requested web tools")
+			}
 			if string(request.State) != "full state" {
 				t.Fatalf("compact state = %q", request.State)
 			}

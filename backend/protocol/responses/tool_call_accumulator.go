@@ -1,9 +1,6 @@
 package responses
 
-import (
-	"cmp"
-	"encoding/json"
-)
+import "cmp"
 
 type streamedToolCall struct {
 	id        string
@@ -21,9 +18,8 @@ func newToolCallAccumulator() toolCallAccumulator {
 	return toolCallAccumulator{streams: make(map[int]streamedToolCall)}
 }
 
-func (calls *toolCallAccumulator) start(index int, raw json.RawMessage) (streamedToolCall, bool) {
-	item, ok := decodeFunctionCall(raw)
-	if !ok || item.CallID == "" || item.Name == "" {
+func (calls *toolCallAccumulator) start(index int, item outputItem) (streamedToolCall, bool) {
+	if item.CallID == "" || item.Name == "" {
 		return streamedToolCall{}, false
 	}
 
@@ -47,12 +43,7 @@ func (calls *toolCallAccumulator) replace(index int, arguments string) (streamed
 	return call, true
 }
 
-func (calls *toolCallAccumulator) finish(index int, raw json.RawMessage) (streamedToolCall, bool) {
-	item, ok := decodeFunctionCall(raw)
-	if !ok {
-		return streamedToolCall{}, false
-	}
-
+func (calls *toolCallAccumulator) finish(index int, item outputItem) (streamedToolCall, bool) {
 	previous := calls.streams[index]
 	delete(calls.streams, index)
 	call := streamedToolCall{
@@ -61,10 +52,4 @@ func (calls *toolCallAccumulator) finish(index int, raw json.RawMessage) (stream
 		arguments: cmp.Or(item.Arguments, previous.arguments),
 	}
 	return call, call.id != "" && call.name != "" && call != previous
-}
-
-func decodeFunctionCall(raw json.RawMessage) (outputItem, bool) {
-	var item outputItem
-	err := json.Unmarshal(raw, &item)
-	return item, err == nil && item.Type == "function_call"
 }

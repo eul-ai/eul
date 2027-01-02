@@ -31,10 +31,11 @@ type modelsResponse struct {
 }
 
 type modelResponse struct {
-	Slug            string `json:"slug"`
-	Visibility      string `json:"visibility"`
-	ContextWindow   int64  `json:"context_window"`
-	ReasoningLevels []struct {
+	Slug               string `json:"slug"`
+	SupportsSearchTool bool   `json:"supports_search_tool"`
+	Visibility         string `json:"visibility"`
+	ContextWindow      int64  `json:"context_window"`
+	ReasoningLevels    []struct {
 		Effort string `json:"effort"`
 	} `json:"supported_reasoning_levels"`
 	ServiceTiers []struct {
@@ -68,6 +69,7 @@ func (model modelResponse) metadata() backend.ModelMetadata {
 	}
 	metadata := backend.ModelMetadata{
 		ContextWindow:  model.ContextWindow,
+		WebSearch:      model.SupportsSearchTool,
 		ThinkingLevels: backend.ThinkingEfforts(efforts),
 	}
 	if slices.Contains(thinkingOptional, model.Slug) {
